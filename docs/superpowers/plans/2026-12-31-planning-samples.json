@@ -1,0 +1,245 @@
+{
+  "note": "Invented German sample documents. All people, companies and numbers are fictional.",
+  "folders": [
+    {
+      "name": "Arbeit",
+      "description": "Arbeitsverträge, Gehaltsabrechnungen, Schreiben vom Arbeitgeber"
+    },
+    {
+      "name": "Auto",
+      "description": "Alles rund ums eigene Fahrzeug: Werkstatt, TÜV, Bußgeld, Kfz-Steuer"
+    },
+    {
+      "name": "Bank & Finanzen",
+      "description": "Kontoauszüge, Depot, Kredite, Schreiben der Bank"
+    },
+    {
+      "name": "Behörden",
+      "description": "Ausweise, Urkunden, Schreiben von Ämtern außer dem Finanzamt"
+    },
+    {
+      "name": "Gesundheit",
+      "description": "Arztrechnungen, Befunde, Krankenkasse"
+    },
+    {
+      "name": "Rechnungen & Garantien",
+      "description": "Kaufbelege und Garantien für gekaufte Produkte"
+    },
+    {
+      "name": "Steuern",
+      "description": "Einkommensteuer, Finanzamt, Bescheinigungen für die Steuererklärung"
+    },
+    {
+      "name": "Versicherungen",
+      "description": "Haftpflicht, Hausrat, Kfz-Versicherung und andere Policen"
+    },
+    {
+      "name": "Wohnen",
+      "description": "Miete, Nebenkosten, Strom, Internet"
+    }
+  ],
+  "documents": [
+    {
+      "id": "hausrat",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Musterhaus",
+      "date": "2026-03-14",
+      "text": "Musterhaus Versicherung AG, Postfach 10 20 30, 50667 Köln\nFrau Erika Mustermann, Gänseblümchenweg 7, 53113 Bonn\nKöln, 14. März 2026\nBeitragsrechnung zu Ihrer Hausratversicherung\nVersicherungsschein-Nr.: HR 4711-0815-22\nfür den Zeitraum vom 01.04.2026 bis 31.03.2027 berechnen wir Ihnen einen Jahresbeitrag in Höhe von 128,47 EUR einschließlich 19 % Versicherungsteuer. Wir buchen den Betrag zum 01.04.2026 von Ihrem Konto ab."
+    },
+    {
+      "id": "arzt",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Beispiel",
+      "date": "2026-02-07",
+      "text": "Dr. med. Jürgen Beispiel, Facharzt für Innere Medizin\nSchloßstraße 12, 70173 Stuttgart\nRechnung Nr. 2026/00392 Datum: 07.02.2026\nPatient: Max Mustermann, geb. 05.11.1984\nDiagnose: Verdacht auf Schilddrüsenunterfunktion\n03.02.2026 Beratung 10,72 €, Untersuchung 10,72 €, Blutentnahme 4,20 €\nGesamtbetrag: 25,64 €. Zahlbar innerhalb von 30 Tagen."
+    },
+    {
+      "id": "steuerbescheid",
+      "acceptedFolders": [
+        "Steuern"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Finanzamt",
+      "date": "2026-06-22",
+      "text": "Finanzamt Musterstadt, Steuernummer 123/456/78901\nBescheid für 2025 über Einkommensteuer und Solidaritätszuschlag\nFestsetzung vom 22.06.2026\nDie Einkommensteuer wird festgesetzt auf 7.318,00 €. Abzug vom Lohn 7.902,00 €.\nDas Guthaben von 584,00 € wird auf Ihr Konto überwiesen.\nRechtsbehelfsbelehrung: Die Frist beträgt einen Monat nach Bekanntgabe."
+    },
+    {
+      "id": "kfzsteuer",
+      "acceptedFolders": [
+        "Auto",
+        "Steuern"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Hauptzollamt",
+      "date": "2026-05-04",
+      "text": "Hauptzollamt Beispielhausen\nBescheid über Kraftfahrzeugsteuer\nDatum: 04.05.2026   Kennzeichen: BN-XY 123\nFür das Halten des Fahrzeugs wird die Kraftfahrzeugsteuer ab dem 28.04.2026 auf jährlich 142,00 EUR festgesetzt. Der Betrag wird am 28.05.2026 von Ihrem Konto eingezogen."
+    },
+    {
+      "id": "kfzversicherung",
+      "acceptedFolders": [
+        "Versicherungen",
+        "Auto"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Nordlicht",
+      "date": "2025-11-18",
+      "text": "Nordlicht Autoversicherung a.G.\nHamburg, 18.11.2025\nIhre Kfz-Versicherung: Beitrag ab 01.01.2026\nFahrzeug: Kombi, amtliches Kennzeichen BN-XY 123\nHaftpflicht SF 14, Vollkasko SF 12, Selbstbeteiligung 300 EUR\nNeuer Jahresbeitrag: 612,90 EUR (bisher 588,40 EUR). Sie können bis zum 30.11.2025 kündigen."
+    },
+    {
+      "id": "werkstatt",
+      "acceptedFolders": [
+        "Auto",
+        "Rechnungen & Garantien"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Schrauber",
+      "date": "2026-09-02",
+      "text": "Autohaus Schrauber GmbH, Meisterbetrieb\nRechnung 26-10457 vom 02.09.2026\nFahrzeug: BN-XY 123, km-Stand 84.210\nInspektion nach Herstellervorgabe 189,00\nBremsbeläge vorn ersetzt 142,50\nMotoröl 5W-30, 4,5 l 67,05\nNetto 398,55  MwSt. 19 % 75,72  Gesamt 474,27 EUR"
+    },
+    {
+      "id": "kontoauszug",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Sparbank",
+      "date": "2026-07-31",
+      "text": "Sparbank Musterstadt eG\nKontoauszug 7/2026  Konto DE00 0000 0000 0000 0000 00\nAlter Kontostand vom 30.06.2026: 2.114,09 H\n01.07. Miete Hausverwaltung Klee -890,00\n03.07. Strom Stadtwerke -74,00\n28.07. Gehalt Beispiel Software GmbH 3.012,44\nNeuer Kontostand vom 31.07.2026: 3.480,12 H"
+    },
+    {
+      "id": "depot",
+      "acceptedFolders": [
+        "Bank & Finanzen",
+        "Steuern"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Depotbank",
+      "date": "2026-01-20",
+      "text": "Depotbank Beispiel AG, Frankfurt am Main\n20.01.2026\nJahressteuerbescheinigung für das Kalenderjahr 2025\nBescheinigung für alle Privatkonten und Depots\nHöhe der Kapitalerträge 412,18 EUR\nIn Anspruch genommener Sparer-Pauschbetrag 412,18 EUR\nKapitalertragsteuer 0,00 EUR"
+    },
+    {
+      "id": "gehalt",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Beispiel Software",
+      "date": "2026-07-28",
+      "text": "Beispiel Software GmbH, Personalabteilung\nEntgeltabrechnung Juli 2026, erstellt am 28.07.2026\nPersonalnummer 00417  Steuerklasse I  Eintritt 01.02.2021\nGrundgehalt 4.850,00  Gesamtbrutto 4.850,00\nLohnsteuer 721,33  Rentenversicherung 451,05  Krankenversicherung 397,70\nAuszahlungsbetrag 3.012,44 EUR"
+    },
+    {
+      "id": "lohnsteuerbesch",
+      "acceptedFolders": [
+        "Steuern",
+        "Arbeit"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Beispiel Software",
+      "date": "2026-01-15",
+      "text": "Ausdruck der elektronischen Lohnsteuerbescheinigung für 2025\nArbeitgeber: Beispiel Software GmbH, 53113 Bonn\nDatum: 15.01.2026\nBruttoarbeitslohn 57.600,00\nEinbehaltene Lohnsteuer 7.902,00\nArbeitnehmeranteil zur gesetzlichen Rentenversicherung 5.356,80"
+    },
+    {
+      "id": "mieterhoehung",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Klee",
+      "date": "2026-10-05",
+      "text": "Hausverwaltung Klee, Rosenallee 3, 53111 Bonn\n05.10.2026\nBetriebskostenabrechnung 2025, Wohnung 2. OG links\nAbrechnungszeitraum 01.01.2025 bis 31.12.2025\nHeizung und Warmwasser 812,40  Müllabfuhr 143,20  Grundsteuer 201,15\nIhre Vorauszahlungen 1.440,00\nNachzahlung 96,35 EUR, fällig zum 05.11.2026"
+    },
+    {
+      "id": "strom",
+      "acceptedFolders": [
+        "Wohnen",
+        "Rechnungen & Garantien"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Stadtwerke",
+      "date": "2026-04-11",
+      "text": "Stadtwerke Musterstadt GmbH\nJahresabrechnung Strom, Rechnungsdatum 11.04.2026\nLieferstelle: Gänseblümchenweg 7, Zähler 1ESY1160\nVerbrauch 2.310 kWh  Rechnungsbetrag 861,55 EUR\nBereits gezahlte Abschläge 888,00 EUR. Guthaben 26,45 EUR.\nNeuer monatlicher Abschlag ab Mai: 74,00 EUR"
+    },
+    {
+      "id": "waschmaschine",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Elektro Blitz",
+      "date": "2026-08-19",
+      "text": "Elektro Blitz Fachmarkt, Filiale Bonn\nKassenbon 19.08.2026 14:32\nWaschmaschine WX 800 Serien-Nr. 7788-1234  549,00\nLieferung und Anschluss  39,90\nSumme EUR 588,90  Kartenzahlung\nBitte bewahren Sie den Beleg für Ihre Garantie (2 Jahre) auf."
+    },
+    {
+      "id": "personalausweis",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Bürgeramt",
+      "date": "2026-02-26",
+      "text": "Stadt Musterstadt, Bürgeramt\n26.02.2026\nIhr neuer Personalausweis liegt zur Abholung bereit\nSehr geehrter Herr Mustermann, Ihr am 02.02.2026 beantragter Personalausweis kann während der Öffnungszeiten abgeholt werden. Bitte bringen Sie den alten Ausweis mit."
+    },
+    {
+      "id": "bussgeld",
+      "acceptedFolders": [
+        "Auto",
+        "Behörden"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Ordnungsamt",
+      "date": "2026-06-09",
+      "text": "Stadt Beispielhausen, Ordnungsamt, Bußgeldstelle\nDatum 09.06.2026\nVerwarnung mit Verwarnungsgeld\nIhnen wird vorgeworfen, am 21.05.2026 um 10:14 Uhr mit dem Pkw BN-XY 123 die zulässige Höchstgeschwindigkeit innerorts um 8 km/h überschritten zu haben. Verwarnungsgeld: 30,00 EUR"
+    },
+    {
+      "id": "krankenkasse",
+      "acceptedFolders": [
+        "Gesundheit",
+        "Versicherungen"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Muster-BKK",
+      "date": "2026-11-23",
+      "text": "Muster-BKK, Ihre Krankenkasse\n23.11.2026\nKostenübernahme für Ihre Zahnersatzbehandlung\nwir haben den Heil- und Kostenplan Ihrer Zahnarztpraxis geprüft und übernehmen einen Festzuschuss von 387,20 EUR. Der Zuschuss gilt sechs Monate ab Ausstellung dieses Schreibens."
+    },
+    {
+      "id": "arbeitsvertrag",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "belongsInReview": false,
+      "senderContains": "Beispiel Software",
+      "date": "2021-01-12",
+      "text": "Arbeitsvertrag\nzwischen der Beispiel Software GmbH, Bonn, und Herrn Max Mustermann\nDas Arbeitsverhältnis beginnt am 01.02.2021. Die Probezeit beträgt sechs Monate.\nDie regelmäßige Arbeitszeit beträgt 38,5 Stunden pro Woche. Urlaub: 30 Tage.\nBonn, den 12.01.2021"
+    },
+    {
+      "id": "rezept",
+      "acceptedFolders": [],
+      "belongsInReview": true,
+      "senderContains": "",
+      "date": "",
+      "text": "Omas Apfelkuchen\nZutaten: 250 g Mehl, 125 g Butter, 100 g Zucker, 1 Ei, 1 kg Äpfel, Zimt\nMürbeteig kneten und 30 Minuten kühlen. Äpfel schälen und in Spalten schneiden.\nBei 180 °C Ober-/Unterhitze etwa 50 Minuten backen."
+    },
+    {
+      "id": "verein",
+      "acceptedFolders": [],
+      "belongsInReview": true,
+      "senderContains": "Turnverein",
+      "date": "2026-03-01",
+      "text": "Turnverein Musterstadt 1898 e.V.\nEinladung zur Jahreshauptversammlung\nMusterstadt, 01.03.2026\nLiebe Mitglieder, wir laden euch herzlich am 27.03.2026 um 19 Uhr ins Vereinsheim ein.\nTagesordnung: Bericht des Vorstands, Kassenbericht, Wahl der Kassenprüfer, Verschiedenes"
+    },
+    {
+      "id": "unleserlich",
+      "acceptedFolders": [],
+      "belongsInReview": true,
+      "senderContains": "",
+      "date": "",
+      "text": "...ehr geehr...\nSch... ...ung ... 12.0?.20\n...trag ... EUR\nMit fr...ndl... Gr..."
+    }
+  ]
+}
