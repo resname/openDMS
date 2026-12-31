@@ -25,6 +25,9 @@ private let car = FolderID()
     #expect(AutomaticFiling.isSameKind(bill, document("MÜLLER", "rechnung")))
     #expect(!AutomaticFiling.isSameKind(bill, document("Müller Nord GmbH", "Rechnung")))
     #expect(!AutomaticFiling.isSameKind(bill, document("Müller GmbH", "Stromrechnung")))
+    // One letter can be another company, and so can a lost umlaut.
+    #expect(!AutomaticFiling.isSameKind(document("Kellermann", "Rechnung"), document("Hellermann", "Rechnung")))
+    #expect(!AutomaticFiling.isSameKind(bill, document("Muller GmbH", "Rechnung")))
     #expect(!AutomaticFiling.isSameKind(document(nil, "Rechnung"), document(nil, "Rechnung")))
     #expect(!AutomaticFiling.isSameKind(document("Müller", ""), document("Müller", "")))
 }

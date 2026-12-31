@@ -13,13 +13,14 @@ public enum AutomaticFiling {
         decisions.count >= neededDecisions && decisions.allSatisfy { $0 == folder }
     }
 
-    /// Whether two documents count as the same sender and type. Another word for the same type is
-    /// another type, so the app asks once more.
+    /// Whether two documents count as the same sender and type. A sender with one other letter can
+    /// be somebody else, and another word for the same type is another type: the app then asks once
+    /// more.
     public static func isSameKind(_ a: DocumentMetadata, _ b: DocumentMetadata) -> Bool {
-        func key(_ metadata: DocumentMetadata) -> [String] {
-            [metadata.sender ?? "", metadata.documentType].map(SenderMatcher.normalize)
-        }
-        return key(a) == key(b) && !key(a).contains("")
+        guard let senderA = a.sender.flatMap(SenderMatcher.filingKey), let senderB = b.sender.flatMap(SenderMatcher.filingKey)
+        else { return false }
+        let type = SenderMatcher.normalize(a.documentType)
+        return senderA == senderB && !type.isEmpty && type == SenderMatcher.normalize(b.documentType)
     }
 }
 
