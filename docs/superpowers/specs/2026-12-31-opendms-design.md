@@ -281,7 +281,8 @@ Review shows the reason in plain words. The thresholds are starting values and a
 **If something cannot be checked. [Call]** Nothing is moved on a guess.
 
 - A folder that matters cannot be read: the entry is closed without a move, and the app says so. An open entry would block other moves for good.
-- The file or a folder is only in iCloud: the app requests the download. The entry stays `planned` until recovery runs again.
+- A folder that has to be checked is only in iCloud, or the file of a confirmed move that has to be repeated: the app requests the download. The entry stays `planned` until recovery runs again.
+- Any other file that is only in iCloud is recognized by its file ID, without a download. If iCloud gave it a new ID, its content cannot be compared: at the target or in the inbox, it then counts as neither.
 - Library or inbox is not accessible: all entries stay `planned`.
 
 ### 6.7 Undo
