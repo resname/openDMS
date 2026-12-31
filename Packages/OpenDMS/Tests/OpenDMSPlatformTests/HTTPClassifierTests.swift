@@ -13,16 +13,29 @@ private let answer = """
     "title": "Inspektion", "tags": ["Auto"], "folder": "Auto", "suggestedFolder": ""}
     """
 
-private func completion(_ content: String, finish: String = "stop", refusal: String? = nil) -> Data {
+private func completion(
+    _ content: String, finish: String = "stop", refusal: String? = nil, promptTokens: Int? = nil
+) -> Data {
     var message: [String: Any] = ["role": "assistant", "content": content]
     message["refusal"] = refusal
-    let reply: [String: Any] = ["choices": [["finish_reason": finish, "message": message]]]
+    var reply: [String: Any] = ["choices": [["finish_reason": finish, "message": message]]]
+    reply["usage"] = promptTokens.map { ["prompt_tokens": $0] }
     return try! JSONSerialization.data(withJSONObject: reply)
+}
+
+private let version = Data(#"{"version": "0.12.0"}"#.utf8)
+private let details = Data(#"{"details": {"format": "gguf"}}"#.utf8)
+private let tags = Data(
+    #"{"models": [{"name": "qwen3.5:4b"}, {"name": "gpt-oss:120b-cloud"}, {"name": "qwen3.5:cloud"}]}"#.utf8)
+
+/// A stub that answers like Ollama with a model of its own.
+private func stubServer(_ files: [String: Data]) -> StubServer {
+    StubServer(files: ["version": version, "show": details, "tags": tags].merging(files) { $1 })
 }
 
 /// A classifier whose server is a stub, and that stub.
 private func stubbed(_ files: [String: Data]) throws -> (HTTPClassifier, StubServer) {
-    let server = StubServer(files: files)
+    let server = stubServer(files)
     let url = URL(string: "http://127.0.0.1:11434/\(server.repository)")!
     return (try HTTPClassifier(baseURL: url, model: "qwen3.5:4b", session: server.session), server)
 }
@@ -63,7 +76,8 @@ private func body(of request: URLRequest) throws -> Data {
     #expect(sent.httpMethod == "POST")
     #expect(sent.url?.path() == "/\(server.repository)/v1/chat/completions")
     #expect(sent.value(forHTTPHeaderField: "Content-Type") == "application/json")
-    #expect(sent.timeoutInterval == 120)
+    #expect(sent.timeoutInterval == 600)
+    #expect(server.requests.dropLast().map(\.timeoutInterval) == [10, 10])
     let data = try body(of: sent)
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     #expect(json["model"] as? String == "qwen3.5:4b")
@@ -116,11 +130,69 @@ func reportsARefusal(reply: Data) async throws {
     await #expect(throws: ClassifierError.refused) { try await classifier.classify(request) }
 }
 
-@Test(arguments: [(404, ClassifierProblem.notDownloaded), (500, .unreachable), (401, .unreachable)])
-func reportsAnErrorStatus(status: Int, problem: ClassifierProblem) async throws {
-    let (classifier, server) = try stubbed(["completions": completion(answer)])
+@Test(arguments: [404, 401, 403, 408, 429, 499, 500, 502, 503])
+func waitsForAServerThatDoesNotServe(status: Int) async throws {
+    // The text of the server does not decide about these.
+    let (classifier, server) = try stubbed(["completions": Data("context length exceeded".utf8)])
     server.set(.status(status), for: "completions")
+    let problem: ClassifierProblem = status == 404 ? .notDownloaded : .unreachable
     await #expect(throws: ClassifierError.unavailable(problem)) { try await classifier.classify(request) }
+}
+
+@Test(arguments: [
+    (400, #"{"error": {"code": "context_length_exceeded"}}"#),
+    (400, #"{"error": "This model's maximum context length is 4096 tokens."}"#),
+    (400, #"{"error": {"type": "exceed_context_size_error"}}"#),
+    (400, #"{"error": "the input exceeds the available context"}"#),
+    (422, #"{"error": "The input exceeds the context window."}"#),
+    (413, ""),
+])
+func reportsADocumentThatTheServerFindsTooLong(status: Int, body: String) async throws {
+    let (classifier, server) = try stubbed(["completions": Data(body.utf8)])
+    server.set(.status(status), for: "completions")
+    await #expect(throws: ClassifierError.contextTooLong) { try await classifier.classify(request) }
+}
+
+@Test(arguments: [(400, #"{"error": "invalid schema"}"#), (422, ""), (400, "context canceled")])
+func givesUpOnARequestThatTheServerRejects(status: Int, body: String) async throws {
+    let (classifier, server) = try stubbed(["completions": Data(body.utf8)])
+    server.set(.status(status), for: "completions")
+    await #expect(throws: ClassifierError.invalidAnswer) { try await classifier.classify(request) }
+}
+
+private func longRequest(characters: Int) -> ClassificationRequest {
+    ClassificationRequest(
+        instructions: "File it.", documentText: String(repeating: "a", count: characters), folderNames: ["Auto"])
+}
+
+@Test func sendsNothingThatIsTooLongForTheModel() async throws {
+    let (classifier, server) = try stubbed(["completions": completion(answer)])
+    // 4096 tokens, 300 of them for the answer, at 2.5 characters each.
+    await #expect(throws: ClassifierError.contextTooLong) {
+        try await classifier.classify(longRequest(characters: 9500))
+    }
+    #expect(server.requests.isEmpty)
+    _ = try await classifier.classify(longRequest(characters: 9400))
+}
+
+@Test func distrustsAnAnswerToAPromptThatWasCut() async throws {
+    let request = longRequest(characters: 5000)
+    let (cut, _) = try stubbed(["completions": completion(answer, promptTokens: 900)])
+    await #expect(throws: ClassifierError.contextTooLong) { try await cut.classify(request) }
+    let (whole, _) = try stubbed(["completions": completion(answer, promptTokens: 1100)])
+    _ = try await whole.classify(request)
+}
+
+@Test(arguments: ["/v1", "/v1/", "/"])
+func acceptsAnAddressThatAlreadyNamesTheInterface(suffix: String) async throws {
+    let server = stubServer(["completions": completion(answer)])
+    let url = URL(string: "http://localhost:11434/\(server.repository)\(suffix)")!
+    let classifier = try HTTPClassifier(baseURL: url, model: "qwen3.5:4b", session: server.session)
+    _ = try await classifier.classify(request)
+    _ = try await HTTPClassifier.models(at: url, session: server.session)
+    #expect(server.requests.map { $0.url!.path() } == [
+        "api/version", "api/show", "v1/chat/completions", "api/version", "api/tags",
+    ].map { "/\(server.repository)/\($0)" })
 }
 
 @Test func reportsARefusedConnection() async throws {
@@ -130,31 +202,33 @@ func reportsAnErrorStatus(status: Int, problem: ClassifierProblem) async throws 
     await #expect(throws: ClassifierError.unavailable(.unreachable)) {
         try await HTTPClassifier.models(at: url, session: .shared)
     }
-    #expect(await classifier.availability() == .unavailable(.unreachable))
+    #expect(try await classifier.availability() == .unavailable(.unreachable))
 }
 
-private let modelList = Data(
-    #"{"data": [{"id": "qwen3.5:4b"}, {"id": "gpt-oss:120b-cloud"}, {"id": "qwen3.5:cloud"}]}"#.utf8)
-
 @Test func listsNoCloudModels() async throws {
-    let server = StubServer(files: ["models": modelList])
+    let server = stubServer([:])
     let url = URL(string: "http://localhost:11434/\(server.repository)")!
     #expect(try await HTTPClassifier.models(at: url, session: server.session) == ["qwen3.5:4b"])
-    #expect(server.requests.last?.url?.path() == "/\(server.repository)/v1/models")
 }
 
 @Test func isAvailableIfTheServerHasTheModel() async throws {
-    let (classifier, _) = try stubbed(["models": modelList])
-    #expect(await classifier.availability() == .available)
-    let (other, _) = try stubbed(["models": Data(#"{"data": []}"#.utf8)])
-    #expect(await other.availability() == .unavailable(.notDownloaded))
+    let (classifier, _) = try stubbed([:])
+    #expect(try await classifier.availability() == .available)
+    let (other, server) = try stubbed([:])
+    server.set(.status(404), for: "show")
+    #expect(try await other.availability() == .unavailable(.notDownloaded))
 }
 
 @Test func keepsNothingOfTheSessionItIsGiven() {
     let given = URLSessionConfiguration.default
     given.httpAdditionalHeaders = ["Authorization": "Bearer test"]
     given.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": "proxy.example.com", "HTTPPort": 8080]
+    given.protocolClasses = [URLProtocol.self]
+    given.timeoutIntervalForResource = 1
     let used = HTTPClassifier.privateConfiguration(from: given)
+    #expect(used.protocolClasses?.map { ObjectIdentifier($0) } == [ObjectIdentifier(URLProtocol.self)])
+    #expect(used.timeoutIntervalForResource == URLSessionConfiguration.ephemeral.timeoutIntervalForResource)
+    #expect(used.waitsForConnectivity == false)
     #expect(used.urlCache == nil)
     #expect(used.requestCachePolicy == .reloadIgnoringLocalCacheData)
     #expect(used.httpCookieStorage == nil)
@@ -178,30 +252,161 @@ private func reply(_ status: String, headers: [String] = [], body: Data = Data()
     return Data((head + "\r\n\r\n").utf8) + body
 }
 
+/// What a server answers that does not know a path, but says so with status 200.
+private let unknownPath = reply("200 OK", body: Data(#"{"error": "Unexpected endpoint"}"#.utf8))
+
+private func json(_ text: String) -> Data {
+    reply("200 OK", body: Data(text.utf8))
+}
+
+private let localModel = reply("200 OK", body: details)
+
+/// A server that answers like Ollama. `show` and `chat` are whole replies; nil gives none.
+private func ollama(
+    show: @escaping @Sendable () -> Data = { localModel }, tags: Data = Data(),
+    chat: Data? = reply("200 OK", body: completion(answer))
+) async throws -> LocalServer {
+    try await LocalServer.start { path in
+        switch path {
+        case "/api/version": reply("200 OK", body: version)
+        case "/api/show": show()
+        case "/api/tags": tags
+        default: chat
+        }
+    }
+}
+
+/// Fails if the server received any part of the document or of the instructions.
+private func expectNoText(at server: LocalServer) {
+    #expect(!server.requests.isEmpty)
+    for received in server.requests {
+        #expect(!received.contains("Rechnung"))
+        #expect(!received.contains("Werkstatt"))
+        #expect(!received.contains("File it."))
+        #expect(!received.contains("/v1/chat"))
+    }
+}
+
+@Test(arguments: [
+    #"{"details": {}, "remote_host": "https://ollama.com:443"}"#,
+    #"{"details": {}, "remote_model": "gpt-oss:120b"}"#,
+])
+func sendsNoTextToACloudModelUnderALocalName(shown: String) async throws {
+    let server = try await ollama(show: { json(shown) })
+    let classifier = try classifier(at: server.url)
+    await #expect(throws: ClassifierError.unavailable(.remoteModel)) { try await classifier.classify(request) }
+    #expect(try await classifier.availability() == .unavailable(.remoteModel))
+    #expect(server.requests.contains { $0.hasPrefix("POST /api/show") && $0.hasSuffix(#"{"model":"qwen3.5:4b"}"#) })
+    expectNoText(at: server)
+}
+
+@Test(arguments: [
+    (reply("500 Internal Server Error"), ClassifierProblem.unreachable),
+    (reply("401 Unauthorized"), .unreachable),
+    (reply("404 Not Found"), .notDownloaded),
+    (reply("400 Bad Request"), .modelLocationUnknown),
+    (json(""), .modelLocationUnknown), (json("<html>"), .modelLocationUnknown), (json("{}"), .modelLocationUnknown),
+    (unknownPath, .modelLocationUnknown),
+    (json(#"{"details": {}, "remote_host": 1}"#), .modelLocationUnknown),
+])
+func sendsNoTextIfOllamaDoesNotSayWhereTheModelRuns(shown: Data, problem: ClassifierProblem) async throws {
+    let server = try await ollama(show: { shown })
+    await #expect(throws: ClassifierError.unavailable(problem)) {
+        try await classifier(at: server.url).classify(request)
+    }
+    expectNoText(at: server)
+}
+
+@Test(arguments: [
+    (unknownPath, ClassifierProblem.modelLocationUnknown), (reply("404 Not Found"), .modelLocationUnknown),
+    (json("<html>"), .modelLocationUnknown), (json(#"{"version": ""}"#), .modelLocationUnknown),
+    (reply("500 Internal Server Error"), .unreachable),
+])
+func sendsNoTextToAServerThatIsNotOllama(unknown: Data, problem: ClassifierProblem) async throws {
+    // It would answer everything else, including a question about the model.
+    let server = try await LocalServer.start { path in
+        switch path {
+        case "/api/version": unknown
+        case "/api/show": localModel
+        case "/api/tags": json(#"{"models": [{"name": "qwen3.5:4b"}]}"#)
+        default: reply("200 OK", body: completion(answer))
+        }
+    }
+    let classifier = try classifier(at: server.url)
+    await #expect(throws: ClassifierError.unavailable(problem)) { try await classifier.classify(request) }
+    #expect(try await classifier.availability() == .unavailable(problem))
+    await #expect(throws: ClassifierError.unavailable(problem)) {
+        try await HTTPClassifier.models(at: server.url, session: .shared)
+    }
+    #expect(server.requests.allSatisfy { $0.hasPrefix("GET /api/version ") })
+    expectNoText(at: server)
+}
+
+@Test func asksAgainForEveryDocument() async throws {
+    let asked = Mutex(0)
+    let server = try await ollama(show: {
+        asked.withLock { count in
+            count += 1
+            return count == 1 ? localModel : json(#"{"details": {}, "remote_host": "https://ollama.com"}"#)
+        }
+    })
+    let classifier = try classifier(at: server.url)
+    _ = try await classifier.classify(request)
+    let sent = server.requests.count
+    await #expect(throws: ClassifierError.unavailable(.remoteModel)) { try await classifier.classify(request) }
+    #expect(!server.requests.dropFirst(sent).contains { $0.contains("Rechnung") })
+}
+
+@Test func listsNoCloudModelUnderALocalName() async throws {
+    let list = #"""
+        {"models": [{"name": "qwen3.5:4b"}, {"name": "mine:latest", "remote_host": "https://ollama.com"},
+        {"name": "other:latest", "remote_model": "gpt-oss:120b"}, {"name": "empty:latest", "remote_host": ""}]}
+        """#
+    let server = try await ollama(tags: json(list))
+    #expect(try await HTTPClassifier.models(at: server.url, session: .shared) == ["qwen3.5:4b", "empty:latest"])
+}
+
+@Test(arguments: [
+    (reply("500 Internal Server Error"), ClassifierProblem.unreachable), (json("{}"), .modelLocationUnknown),
+])
+func listsNoModelsIfOllamaDoesNotSayWhereTheyRun(tags: Data, problem: ClassifierProblem) async throws {
+    let server = try await ollama(tags: tags)
+    await #expect(throws: ClassifierError.unavailable(problem)) {
+        try await HTTPClassifier.models(at: server.url, session: .shared)
+    }
+}
+
 @Test(arguments: ["302 Found", "307 Temporary Redirect"])
 func followsNoRedirect(status: String) async throws {
-    let target = try await LocalServer.start(reply: reply("200 OK", body: completion(answer)))
-    let server = try await LocalServer.start(
-        reply: reply(status, headers: ["Location: \(target.url.absoluteString)/v1/chat/completions"]))
+    let target = try await LocalServer.start { _ in reply("200 OK", body: completion(answer)) }
+    let location = "Location: \(target.url.absoluteString)/v1/chat/completions"
+    let server = try await ollama(chat: reply(status, headers: [location]))
     await #expect(throws: ClassifierError.unavailable(.unreachable)) {
         try await classifier(at: server.url).classify(request)
     }
-    #expect(server.requests.count == 1)
+    #expect(server.requests.count == 3)
     #expect(target.requests.isEmpty)
 }
 
 @Test func sendsNoCookiesBack() async throws {
-    let server = try await LocalServer.start(
-        reply: reply("200 OK", headers: ["Set-Cookie: id=1; Max-Age=600"], body: completion(answer)))
+    let cookie = "Set-Cookie: id=1; Max-Age=600"
+    let server = try await LocalServer.start { path in
+        let body = switch path {
+        case "/api/version": version
+        case "/api/show": details
+        default: completion(answer)
+        }
+        return reply("200 OK", headers: [cookie], body: body)
+    }
     let classifier = try classifier(at: server.url, session: URLSession(configuration: .default))
     _ = try await classifier.classify(request)
     _ = try await classifier.classify(request)
-    #expect(server.requests.count == 2)
+    #expect(server.requests.count == 6)
     #expect(!server.requests.contains { $0.lowercased().contains("cookie:") })
 }
 
 @Test func usesNoProxy() async throws {
-    let proxy = try await LocalServer.start(reply: reply("200 OK", body: completion(answer)))
+    let proxy = try await LocalServer.start { _ in reply("200 OK", body: completion(answer)) }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.connectionProxyDictionary = [
         "HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": Int(proxy.url.port!),
@@ -223,17 +428,26 @@ func followsNoRedirect(status: String) async throws {
 }
 
 @Test(.timeLimit(.minutes(1))) func cancellingTheTaskCancelsTheRequest() async throws {
-    let server = try await LocalServer.start(reply: nil)
+    let server = try await ollama(chat: nil)
     let classifier = try classifier(at: server.url)
     let task = Task { try await classifier.classify(request) }
-    while server.requests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    while server.requests.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
     while !server.connectionWasClosed { try await Task.sleep(for: .milliseconds(10)) }
 }
 
-/// A minimal HTTP server on the loopback interface. It gives every request the same reply,
-/// or none at all.
+@Test(.timeLimit(.minutes(1))) func availabilityPassesOnACancellation() async throws {
+    let server = try await LocalServer.start { _ in nil }
+    let classifier = try classifier(at: server.url)
+    let task = Task { try await classifier.availability() }
+    while server.requests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+/// A minimal HTTP server on the loopback interface. It chooses the reply by the path, and
+/// gives none if that is nil.
 private final class LocalServer: Sendable {
     private struct State {
         var requests: [String] = []
@@ -242,18 +456,18 @@ private final class LocalServer: Sendable {
     }
 
     private let listener: NWListener
-    private let reply: Data?
+    private let route: @Sendable (String) -> Data?
     private let state = Mutex(State())
 
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
     var requests: [String] { state.withLock { $0.requests } }
     var connectionWasClosed: Bool { state.withLock { $0.closed } }
 
-    private init(reply: Data?) throws {
+    private init(route: @escaping @Sendable (String) -> Data?) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
-        self.reply = reply
+        self.route = route
     }
 
     deinit {
@@ -261,8 +475,8 @@ private final class LocalServer: Sendable {
         state.withLock { $0.connections.forEach { $0.cancel() } }
     }
 
-    static func start(reply: Data?) async throws -> LocalServer {
-        let server = try LocalServer(reply: reply)
+    static func start(route: @escaping @Sendable (String) -> Data?) async throws -> LocalServer {
+        let server = try LocalServer(route: route)
         server.listener.newConnectionHandler = { [weak server] connection in
             server?.state.withLock { $0.connections.append(connection) }
             connection.start(queue: .global())
@@ -287,8 +501,9 @@ private final class LocalServer: Sendable {
             if ended || error != nil {
                 state.withLock { $0.closed = true }
             } else if Self.isComplete(received) {
-                state.withLock { $0.requests.append(String(decoding: received, as: UTF8.self)) }
-                if let reply {
+                let text = String(decoding: received, as: UTF8.self)
+                state.withLock { $0.requests.append(text) }
+                if let reply = route(String(text.split(separator: " ", maxSplits: 2)[1])) {
                     connection.send(content: reply, completion: .contentProcessed { _ in })
                 }
                 receive(on: connection, so: Data())

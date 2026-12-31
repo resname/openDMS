@@ -61,8 +61,11 @@ func refusesOtherSchemesAndIncompleteAddresses(address: String) {
 @Test(arguments: [
     "gpt-oss:120b-cloud", "qwen3.5:cloud", "QWEN3.5:CLOUD", "glm-4.6:cloud ", "library/kimi:1t-Cloud",
     "gpt-oss-cloud", "qwen3.5:cloud:latest", "gpt-oss-cloud:latest",
+    // Ollama reads past white space, so no name with it or with a control character is trusted.
+    "qwen3.5: cloud", "qwen3.5 :4b", " qwen3.5:4b", "qwen3.5:4b\n", "qwen3.5:\tcloud", "qwen3.5:\u{A0}cloud",
+    "qwen3.5:cloud\u{0}", "qwen3.5:\u{200B}cloud",
 ])
-func recognizesACloudModel(name: String) {
+func refusesACloudOrUnclearModelName(name: String) {
     #expect(LocalAddressRule.isCloudModel(name))
 }
 

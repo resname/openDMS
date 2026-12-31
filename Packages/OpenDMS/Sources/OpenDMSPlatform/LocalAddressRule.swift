@@ -22,8 +22,12 @@ public enum LocalAddressRule {
     }
 
     /// Ollama runs a model whose tag is `cloud` or ends in `-cloud` on its own servers.
+    /// It reads past white space, so a name with white space or a control character is
+    /// taken for one too.
     public static func isCloudModel(_ name: String) -> Bool {
-        var name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let unclear = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        if name.unicodeScalars.contains(where: unclear.contains) { return true }
+        var name = name.lowercased()
         if name.hasSuffix(":latest") { name.removeLast(":latest".count) }
         return name.hasSuffix(":cloud") || name.hasSuffix("-cloud")
     }
@@ -50,7 +54,8 @@ public enum LocalAddressRule {
         return isLoopback || bytes[0] & 0xfe == 0xfc || (bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80)
     }
 
-    /// A name that is looked up in the own network only, such as `studio.local`.
+    /// A name of the own network, such as `studio.local`. Any device in that network can
+    /// answer for it.
     private static func isMulticastName(_ host: String) -> Bool {
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         return labels.count > 1 && labels.last == "local" && !labels.contains("")
