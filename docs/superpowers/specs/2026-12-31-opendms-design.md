@@ -277,7 +277,7 @@ Review shows the reason in plain words. The thresholds are starting values and a
 | Only the original | Nothing happened. Mark as not moved. If the user had confirmed the move, repeat it with the same target. If it was automatic filing, process the document again. If it was an undo or a correction, leave the file where it is and tell the user. A folder rename is repeated; if it was an undo, the folder keeps its name. **[Call]** |
 | Only the target, with the same file ID or, if no file has that ID any more, the same SHA-256 | The move worked, even if the document was edited after the crash. Mark as `done`. **[Call]** |
 | Both | Touch nothing. Mark as not moved and show the document in review. |
-| Only a different file at the target, and the original is nowhere | Another app may have saved the document into a new file. Touch nothing. Show the document in review with the place of that file. It keeps its old file ID, size and checksum until the user has confirmed the file. **[Call]** |
+| Only a different file at the target, and the original is nowhere | Another app may have saved the document into a new file. Touch nothing. Show the document in review with the place of that file. It keeps its old file ID, size and checksum until the user has confirmed the file by filing or correcting it. Until then, undo and automatic filing refuse it. If the original turns up again, it counts. **[Call]** |
 | Neither | Touch nothing. Show a warning with both paths. A different file at the target also counts as neither if something is at the original path, if the original is somewhere else, or if the file belongs to another document. **[Call]** |
 
 **If something cannot be checked. [Call]** Nothing is moved on a guess.
@@ -292,14 +292,14 @@ Review shows the reason in plain words. The thresholds are starting values and a
 | Found | Action |
 |---|---|
 | The file is where the index says | Nothing to do |
-| Nothing is there, and the file with the same ID is at the old place of one of these moves | This move and all newer ones become `notMoved`. The index gets the place where the file is, and the document goes to review. The file is not moved |
+| The file with the same ID is at the old place of one of these moves | This move and all newer ones become `notMoved`. The index gets the place where the file is, and the document goes to review. The file is not moved. If an unknown file is where the index says, the review mentions that too |
 | Anything else, for example moved elsewhere or deleted | Change nothing. The comparison in section 8 deals with it |
 
-- "Nothing is there" includes a file that is known to be another document. It could take the place only because this one had left it.
-- A configured folder is checked in the same way. If it has its old name, the index follows, together with everything inside. Folders come before the documents in them.
+- A configured folder is checked in the same way. If it has its old name, the index follows, together with everything inside. Folders come before the documents in them. If folders had swapped their names, all of them are corrected in one step.
+- Exception: if another folder in the index has the old path by now and keeps it, nothing changes, because two folders with one path would mix up their documents. The app names the folder and its real path at every launch until this is solved. It never files into a folder that it knows to be another one of the list.
 - An undo that was lost does not count: the move that it took back can be undone again. A move that was lost cannot be undone.
 - An interrupted move is settled before the finished moves of the same document.
-- If a place cannot be read now, the check waits for the next launch and blocks nothing.
+- If a place cannot be read now, the check waits for the next launch and blocks nothing. Only if that place is a renamed folder, an interrupted move waits too, if its file seems to be gone or if it would have to be repeated: the index may have a wrong path for the folder.
 - If the user has moved a file back by hand to exactly its old place, the app cannot tell the difference. The result is right for that as well: the index says where the file is.
 - The check needs a restart. If a disk loses power while the Mac keeps running, only step 3 protects the move.
 - No real power failure was tested, see [results](../../experiments/results.md#e4-in-the-development-vm).
@@ -318,7 +318,7 @@ If the file was moved or renamed outside the app, the app looks for it by file I
 
 **Edits, downloads and interruptions. [Call]**
 
-- A document that is already filed may be edited and can still be corrected and undone. The app recognizes it by its file ID, or by its place if no file has that ID any more, and records the new checksum. Only in the inbox must the content be the one that was read; otherwise the document is processed again.
+- A document that is already filed may be edited and can still be corrected and undone. The app recognizes it by its file ID, or by its place if no file has that ID any more, and records the new checksum. The place is not enough for a file that the user has to confirm after a crash (6.6). Only in the inbox must the content be the one that was read; otherwise the document is processed again.
 - A document whose content is only in iCloud is downloaded first. Until then the app refuses the move and changes nothing.
 - An open journal entry blocks further moves of its document and all folder renames until recovery has closed it. An open folder rename blocks all moves.
 - After a power failure, a move or an undo can turn out not to have happened although it was `done`. Section 6.6 describes how the app finds out.

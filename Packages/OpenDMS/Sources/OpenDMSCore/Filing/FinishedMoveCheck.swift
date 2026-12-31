@@ -14,137 +14,205 @@ struct FinishedMoveCheck: Sendable {
     let filer: Filer
     let finder: FileFinder
 
+    /// What the index knows about the folders after their check.
+    enum FolderPaths {
+        case right
+        /// At least one path is wrong and cannot be corrected.
+        case wrong
+        /// At least one folder could not be checked now. Its path can change in the next run.
+        case unknown
+    }
+
     private enum Finding {
         case atNewPlace
-        /// The move with this number and all newer ones are lost.
-        case atOldPlace(Int, FileEntry)
+        /// The move with this number and all newer ones are lost. Something else can be at the
+        /// new place.
+        case atOldPlace(Int, FileEntry, atNewPlace: FileEntry?)
         /// At neither. If a folder around it has a wrong path in the index, that can change.
         case unclear
     }
 
     // MARK: Folders
 
+    /// A folder that is at an old place.
+    private struct LostRename {
+        /// Of this folder, newest first.
+        let renames: [JournalEntry]
+        /// This one and all newer ones are lost.
+        let number: Int
+        /// With the path and the file ID that it really has.
+        let folder: Folder
+        let wrongPath, path: RelativePath
+    }
+
     /// Folders come before documents, whose places depend on them.
     ///
-    /// - Parameter entries: Renames, newest first.
-    /// - Returns: False if at least one folder has to wait for the next run.
-    func checkFolders(_ entries: [JournalEntry], _ report: inout RecoveryReport) async -> Bool {
-        // Again after each success: a folder can wait for the one around it, or for another one
-        // to give its old path back.
-        var waiting = groups(of: entries), hasProblem = false, hasProgress = true
-        while hasProgress, !waiting.isEmpty {
+    /// - Parameters:
+    ///   - entries: Renames, newest first.
+    ///   - isLast: False if an interrupted rename is settled afterwards. What is unclear then
+    ///     stays noted and is not reported.
+    func checkFolders(_ entries: [JournalEntry], isLast: Bool, _ report: inout RecoveryReport) async -> FolderPaths {
+        var waiting = groups(of: entries), arrived: [JournalEntry] = [], lost: [LostRename] = []
+        var hasProblem = false, hasCorrected = true
+        // Again after each correction: a folder can wait for the one around it.
+        while hasCorrected, !waiting.isEmpty {
             var unclear: [[JournalEntry]] = []
-            hasProblem = false
+            (lost, hasProblem) = ([], false)
             for renames in waiting {
-                guard let isSettled = await report.attempt({ outcomes in try settleFolder(renames, &outcomes) }) else {
-                    hasProblem = true
-                    unclear.append(renames)
-                    continue
+                let found = await report.attempt { _ in try findFolder(renames) }
+                if found == nil { hasProblem = true }
+                switch found {
+                case .atNewPlace: arrived += renames
+                case .atOldPlace(let rename): lost.append(rename)
+                case .unclear, nil: unclear.append(renames)
                 }
-                if !isSettled { unclear.append(renames) }
             }
-            hasProgress = unclear.count < waiting.count
-            waiting = unclear
+            let corrected = await report.attempt { outcomes in try correct(lost, &outcomes) }
+            if corrected == nil { hasProblem = true }
+            hasCorrected = corrected?.isEmpty == false
+            lost.removeAll { corrected?.contains($0.renames[0].id) == true }
+            waiting = unclear + lost.map(\.renames)
         }
-        if hasProblem { return false }
-        for renames in waiting {
-            if await report.attempt({ _ in try giveUp(renames) }) == nil { hasProblem = true }
+        let isSettled = isLast && !hasProblem
+        // If a folder keeps a wrong path, others inside it can be unclear because of that.
+        let gone = isSettled && lost.isEmpty ? waiting.flatMap { $0 } : []
+        if await !close(arrived, gone: gone, &report) || hasProblem { return .unknown }
+        guard isSettled, !lost.isEmpty else { return .right }
+        _ = await report.attempt { outcomes in
+            outcomes += lost.map { .folderPathTaken($0.renames[$0.number].id, path: $0.path.text) }
         }
-        return !hasProblem
+        return .wrong
+    }
+
+    private enum FolderFinding {
+        case atNewPlace, atOldPlace(LostRename), unclear
     }
 
     /// - Parameter renames: Of one folder, newest first.
-    /// - Returns: False if the folder is at neither place.
-    private func settleFolder(_ renames: [JournalEntry], _ outcomes: inout [RecoveryOutcome]) throws -> Bool {
-        let folders = try store.folders(), newest = renames[0]
-        guard var folder = folders.first(where: { $0.id == newest.folderID }), let path = RelativePath(folder.path)
-        else { return false }
+    private func findFolder(_ renames: [JournalEntry]) throws -> FolderFinding {
+        let newest = renames[0]
+        guard var folder = try store.folders().first(where: { $0.id == newest.folderID }),
+              let path = RelativePath(folder.path)
+        else { return .unclear }
         let later = try store.entries(after: newest.sequence).contains {
             $0.documentID == nil && $0.folderID == folder.id && $0.state == .done
         }
-        if later {
-            // It started where these ended.
-            try close(renames)
-            return true
-        }
+        // It started where these ended.
+        if later { return .atNewPlace }
         // A rename changes only the last name. The folder around it can have another one by now.
-        let oldPaths = renames.map { rename -> RelativePath? in
-            guard case .library(let source) = rename.source, let name = RelativePath(source)?.names.last else { return nil }
-            return path.parent.appending(name: name)
-        }
-        let finding = try find(
-            renames, at: oldPaths.map { $0?.url(in: roots.library) }, orAt: path.url(in: roots.library)
-        ) { item in folders.contains { $0.id != folder.id && $0.fileID == item.fileID } }
-        switch finding {
-        case .atNewPlace:
-            try close(renames)
-        case .atOldPlace(let number, let item):
-            guard let old = oldPaths[number], !folders.contains(where: { other in
-                other.id != folder.id && other.path.lowercased() == old.text.lowercased()
-            }) else { return false }
+        let oldPaths = renames.map { $0.source.lastName.map { path.parent.appending(name: $0) } }
+        let places = oldPaths.map { $0?.url(in: roots.library) }
+        switch try find(renames, at: places, orAt: path.url(in: roots.library)) {
+        case .atNewPlace: return .atNewPlace
+        case .unclear: return .unclear
+        case .atOldPlace(let number, let item, _):
+            guard let old = oldPaths[number] else { return .unclear }
             folder.path = old.text
             folder.fileID = item.fileID
-            try store.finishCheck(
-                of: renames.map(\.id), notMoved: renames[...number].map(\.id), document: nil, folder: folder)
-            outcomes.append(.foundAtOldPlace(renames[number].id))
-        case .unclear:
-            return false
+            return .atOldPlace(LostRename(renames: renames, number: number, folder: folder, wrongPath: path, path: old))
         }
-        return true
+    }
+
+    /// Gives folders their real paths, all in one step, because each can have the path that
+    /// another one needs.
+    ///
+    /// - Returns: The newest rename of each corrected folder. Another folder has the path of the
+    ///   others, or the one around them was corrected first.
+    private func correct(_ lost: [LostRename], _ outcomes: inout [RecoveryOutcome]) throws -> Set<JournalID> {
+        let folders = try store.folders()
+        // Only folders in the same one can need each other's paths. What is inside a folder that
+        // moves is looked at again afterwards.
+        let siblings = Dictionary(grouping: lost) { $0.path.parent.text }.values
+            .sorted { $0[0].path.names.count < $1[0].path.names.count }
+        var free: [LostRename] = []
+        for group in siblings where !free.contains(where: { group[0].wrongPath.rest(after: $0.wrongPath) != nil }) {
+            free += withFreePath(group, folders)
+        }
+        guard !free.isEmpty else { return [] }
+        try store.finishCheck(
+            of: free.flatMap { $0.renames.map(\.id) }, notMoved: free.flatMap { $0.renames[...$0.number].map(\.id) },
+            document: nil, folders: free.map(\.folder))
+        outcomes += free.map { .foundAtOldPlace($0.renames[$0.number].id) }
+        return Set(free.map { $0.renames[0].id })
+    }
+
+    /// Without those whose path would belong to two folders, also after all others were corrected.
+    /// Two folders with one path would mix up their documents.
+    private func withFreePath(_ group: [LostRename], _ folders: [Folder]) -> [LostRename] {
+        var free = group
+        func isTaken(_ rename: LostRename) -> Bool {
+            folders.contains { other in
+                guard other.id != rename.folder.id else { return false }
+                let moved = free.first { $0.folder.id == other.id }
+                    ?? free.first { RelativePath(other.path) == $0.wrongPath }
+                // One with the same path as this folder moves along with it.
+                if moved?.folder.id == rename.folder.id { return false }
+                return (moved?.folder.path ?? other.path).lowercased() == rename.folder.path.lowercased()
+            }
+        }
+        while let taken = free.firstIndex(where: isTaken) { free.remove(at: taken) }
+        return free
     }
 
     // MARK: Documents
 
     /// - Parameters:
     ///   - entries: Moves, newest first.
-    ///   - foldersAreKnown: What `checkFolders` returned.
-    func checkDocuments(_ entries: [JournalEntry], foldersAreKnown: Bool, _ report: inout RecoveryReport) async {
+    ///   - folders: What `checkFolders` returned.
+    func checkDocuments(_ entries: [JournalEntry], _ folders: FolderPaths, _ report: inout RecoveryReport) async {
         guard let oldest = entries.last,
               let newer = await report.attempt({ _ in try store.entries(after: oldest.sequence) })
         else { return }
         let renames = newer.filter { $0.documentID == nil }
+        var arrived: [JournalEntry] = [], unclear: [JournalEntry] = []
         for moves in groups(of: entries) {
-            _ = await report.attempt { outcomes in
-                try await settleDocument(moves, renames, foldersAreKnown: foldersAreKnown, &outcomes)
+            switch await report.attempt({ outcomes in try await checkDocument(moves, renames, &outcomes) }) {
+            case .atNewPlace: arrived += moves
+            case .unclear: unclear += moves
+            case .atOldPlace, nil: break
             }
         }
+        // Otherwise a folder around a document can have a wrong path in the index.
+        _ = await close(arrived, gone: folders == .right ? unclear : [], &report)
     }
 
+    /// Corrects a document that is at an old place.
+    ///
     /// - Parameter moves: Of one document, newest first.
-    private func settleDocument(
-        _ moves: [JournalEntry], _ renames: [JournalEntry], foldersAreKnown: Bool, _ outcomes: inout [RecoveryOutcome]
-    ) async throws {
-        guard let id = moves[0].documentID, var document = try store.document(id) else { return }
+    private func checkDocument(
+        _ moves: [JournalEntry], _ renames: [JournalEntry], _ outcomes: inout [RecoveryOutcome]
+    ) async throws -> Finding {
+        guard let id = moves[0].documentID, let location = try store.document(id)?.location else { return .unclear }
         // Until that is settled, nobody knows where the document should be.
         try await filer.requireNothingUnfinished(for: id)
+        // A later move started where these ended.
         if let last = try store.journal(for: id).first(where: { $0.state == .done }), last.id != moves[0].id {
-            // It started where these ended.
-            return try close(moves)
+            return .atNewPlace
         }
         let folders = try store.folders()
         let oldPlaces = moves.map { move in
             FolderRenames(renames.filter { $0.sequence > move.sequence }).currentLocation(of: move.source, folders)
         }
         let finding = try find(
-            moves, at: oldPlaces.map { roots.url(for: $0, folders: folders) }, orAt: roots.url(for: document.location, folders: folders)
-        ) { item in try store.document(fileID: item.fileID).map { $0.id != id } ?? false }
-        switch finding {
-        case .atNewPlace:
-            try close(moves)
-        case .atOldPlace(let number, let file):
-            document.place(at: roots.location(of: file.url, folders: folders) ?? oldPlaces[number])
-            document.sha256 = try await finder.currentChecksum(of: file, moves[number])
-            document.fileID = file.fileID
-            document.size = file.size
-            document.state = .review
-            document.reasons = [.foundAtOldPlace]
-            try store.finishCheck(
-                of: moves.map(\.id), notMoved: moves[...number].map(\.id), document: document, folder: nil)
-            outcomes.append(.foundAtOldPlace(moves[number].id))
-        case .unclear:
-            // Otherwise a folder around it can have a wrong path in the index.
-            if foldersAreKnown { try giveUp(moves) }
-        }
+            moves, at: oldPlaces.map { roots.url(for: $0, folders: folders) },
+            orAt: roots.url(for: location, folders: folders))
+        guard case .atOldPlace(let number, let file, let other) = finding else { return finding }
+        // The file of another document could only come here because this one had left.
+        var hasStranger = false
+        if let other { hasStranger = try store.document(fileID: other.fileID).map { $0.id == id } ?? true }
+        let sha256 = try await finder.currentChecksum(of: file, moves[number])
+        // That took time, and something else may have been saved.
+        guard var document = try store.document(id) else { return .unclear }
+        document.place(at: roots.location(of: file.url, folders: folders) ?? oldPlaces[number])
+        document.sha256 = sha256
+        document.fileID = file.fileID
+        document.size = file.size
+        document.state = .review
+        document.reasons = hasStranger ? [.foundAtOldPlace, .bothCopiesFound] : [.foundAtOldPlace]
+        try store.finishCheck(
+            of: moves.map(\.id), notMoved: moves[...number].map(\.id), document: document, folders: [])
+        outcomes.append(.foundAtOldPlace(moves[number].id))
+        return finding
     }
 
     // MARK: Looking
@@ -153,12 +221,10 @@ struct FinishedMoveCheck: Sendable {
     ///   - moves: Of one item, newest first.
     ///   - oldPlaces: Where the source of each one is now.
     ///   - newPlace: Where the index says.
-    ///   - isKnown: True for an item that is certainly another document or folder of the index.
     /// - Throws: If something cannot be read that could change the answer.
-    private func find(
-        _ moves: [JournalEntry], at oldPlaces: [URL?], orAt newPlace: URL?, isKnown: (FileEntry) throws -> Bool
-    ) throws -> Finding {
+    private func find(_ moves: [JournalEntry], at oldPlaces: [URL?], orAt newPlace: URL?) throws -> Finding {
         let isDirectory = moves[0].documentID == nil
+        var other: FileEntry?
         if let newPlace, let item = try finder.entry(at: newPlace) {
             if item.fileID == moves[0].fileID, item.isDirectory == isDirectory {
                 // Reading the names takes time, and they matter only if a move changed the case.
@@ -169,9 +235,8 @@ struct FinishedMoveCheck: Sendable {
                 if try !isAmbiguous || finder.names(of: item, beside: newPlace).contains(finder.composedName(newPlace)) {
                     return .atNewPlace
                 }
-            } else if try !isKnown(item) {
-                // An app may have replaced the file when it saved it.
-                return .unclear
+            } else {
+                other = item
             }
         }
         for (number, place) in oldPlaces.enumerated() {
@@ -179,22 +244,28 @@ struct FinishedMoveCheck: Sendable {
                   item.isDirectory == isDirectory,
                   try finder.names(of: item, beside: place).contains(finder.composedName(place))
             else { continue }
-            return .atOldPlace(number, item)
+            return .atOldPlace(number, item, atNewPlace: other)
         }
         return .unclear
     }
 
-    /// The item is at neither place, so it was not a power failure. Whatever happened, the
-    /// comparison of index and library has to deal with it.
-    private func giveUp(_ moves: [JournalEntry]) throws {
-        // Without the disk, everything would look like this.
-        try finder.checkRoots()
-        try close(moves)
-    }
-
-    /// Ends the check without a change.
-    private func close(_ moves: [JournalEntry]) throws {
-        try store.finishCheck(of: moves.map(\.id), notMoved: [], document: nil, folder: nil)
+    /// Ends the check of all these moves without a change, in one step, because the store waits
+    /// for the disk every time.
+    ///
+    /// - Parameter gone: Their items are at neither place, so it was not a power failure. Whatever
+    ///   happened, the comparison of index and library has to deal with it.
+    /// - Returns: False after a problem.
+    private func close(_ arrived: [JournalEntry], gone: [JournalEntry], _ report: inout RecoveryReport) async -> Bool {
+        var closed = arrived, isComplete = true
+        if !gone.isEmpty {
+            // Without the disk, everything would look like this.
+            if await report.attempt({ _ in try finder.checkRoots() }) == nil { isComplete = false } else { closed += gone }
+        }
+        guard !closed.isEmpty else { return isComplete }
+        let isClosed: Void? = await report.attempt { _ in
+            try store.finishCheck(of: closed.map(\.id), notMoved: [], document: nil, folders: [])
+        }
+        return isComplete && isClosed != nil
     }
 
     /// One group for each document or folder, in the order of their newest entries.
@@ -215,4 +286,24 @@ struct FinishedMoveCheck: Sendable {
 extension JournalEntry {
     /// Of the document or the folder.
     var itemID: UUID? { documentID?.rawValue ?? folderID?.rawValue }
+
+    /// An interrupted folder rename as it would be now. The folder around it can have another path
+    /// than at that time, but a rename changes only the last name.
+    func inCurrentFolder(_ folders: [Folder]) -> JournalEntry {
+        guard documentID == nil, let folder = folders.first(where: { $0.id == folderID }),
+              let parent = RelativePath(folder.path)?.parent, let old = source.lastName, let new = target.lastName
+        else { return self }
+        var entry = self
+        entry.source = .library(path: parent.appending(name: old).text)
+        entry.target = .library(path: parent.appending(name: new).text)
+        return entry
+    }
+}
+
+extension Location {
+    /// `nil` if it is not in the library, or not plainly.
+    fileprivate var lastName: String? {
+        guard case .library(let path) = self else { return nil }
+        return RelativePath(path)?.names.last
+    }
 }

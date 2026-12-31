@@ -205,7 +205,7 @@ public actor Filer {
         guard let folder = folders.first(where: { $0.id == id }), let old = RelativePath(folder.path)
         else { throw FilingError.folderMissing(id) }
         guard RelativePath(name)?.names.count == 1, !roots.inboxIsInside(old) else { throw FilingError.store(.other(EINVAL)) }
-        guard let item = try self.folder(at: old) else { throw FilingError.folderMissing(id) }
+        guard let item = try directory(of: folder, at: old, folders) else { throw FilingError.folderMissing(id) }
         let new = old.parent.appending(name: name)
         if new == old { return folder }
         // Also one that is missing on the disk: its documents would seem to be in this folder.
@@ -246,12 +246,21 @@ public actor Filer {
         return item
     }
 
+    /// `nil` also if the index has a wrong path, and another folder of the list is there.
+    private func directory(of folder: Folder, at path: RelativePath, _ folders: [Folder]) throws -> FileEntry? {
+        guard let item = try self.folder(at: path) else { return nil }
+        // An unknown ID says nothing, because iCloud can change it. The one of another folder does.
+        let isOther = folder.fileID != nil && folder.fileID != item.fileID
+            && folders.contains { $0.id != folder.id && $0.fileID == item.fileID }
+        return isOther ? nil : item
+    }
+
     private func requireFolder(of target: Location, _ folders: [Folder]) throws {
         switch target {
         case .inbox: break
         case .folder(let id, _):
-            guard let path = folders.first(where: { $0.id == id }).flatMap({ RelativePath($0.path) }),
-                  try folder(at: path) != nil
+            guard let folder = folders.first(where: { $0.id == id }), let path = RelativePath(folder.path),
+                  try directory(of: folder, at: path, folders) != nil
             else { throw FilingError.folderMissing(id) }
         case .library: break  // Missing folders are created.
         }

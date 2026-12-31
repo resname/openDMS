@@ -320,10 +320,10 @@ struct PoweredStore: Store {
         try base.finish(id, state: state, document: document, folder: folder)
     }
     func entriesToCheck() throws -> [JournalEntry] { try power.use(); return try base.entriesToCheck() }
-    func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folder: Folder?) throws {
+    func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]) throws {
         try power.use()
         if notMoved.isEmpty == false, refusedState == .notMoved { throw Power.Cut() }
-        try base.finishCheck(of: entries, notMoved: notMoved, document: document, folder: folder)
+        try base.finishCheck(of: entries, notMoved: notMoved, document: document, folders: folders)
     }
     func plannedEntries() throws -> [JournalEntry] { try power.use(); return try base.plannedEntries() }
     func journal(for document: DocumentID) throws -> [JournalEntry] { try power.use(); return try base.journal(for: document) }

@@ -148,7 +148,7 @@ func findsADocumentWhoseMoveWasLost(isPlaceholder: Bool) async throws {
     try library.expectConsistentIndex(library.store, [filed.id])
 }
 
-enum Fate: CaseIterable, Sendable { case movedElsewhere, deleted, replacedAtTheNewPlace, replacedAtTheOldPlace, bothPlaces }
+enum Fate: CaseIterable, Sendable { case movedElsewhere, deleted, replacedAtTheNewPlace, replacedAtTheOldPlace }
 
 /// Nothing of this comes from a power failure, and the comparison with the library handles it.
 @Test(arguments: Fate.allCases) func changesNothingInEveryOtherCase(fate: Fate) async throws {
@@ -161,15 +161,42 @@ enum Fate: CaseIterable, Sendable { case movedElsewhere, deleted, replacedAtTheN
     case .replacedAtTheOldPlace:
         try library.moveByHand("A/Name.pdf", to: "B/elsewhere.pdf")
         try library.addFile("_Inbox/Scan 1.pdf")
-    case .bothPlaces:
-        try library.moveByHand("A/Name.pdf", to: "_Inbox/Scan 1.pdf")
-        try library.addFile("A/Name.pdf")
     }
     let before = library.checksums(), paths = library.paths()
     #expect(try await filed.recover() == [])
     #expect(try filed.document() == document && filed.journal() == journal)
     #expect(library.paths() == paths && library.checksums() == before)
     try await filed.expectNothingLeft()
+}
+
+/// The original is known by its ID, so the index follows it. The user has to look at the other file.
+@Test func followsTheOriginalIfAStrangerIsAtTheNewPlace() async throws {
+    let filed = try await Filed(isCorrected: true), library = filed.library, journal = try filed.journal()
+    try library.moveByHand("B/Better.pdf", to: "A/Name.pdf")
+    try library.addFile("B/Better.pdf", "a stranger's file")
+    let before = library.checksums(), paths = library.paths()
+    #expect(try await filed.recover() == [.foundAtOldPlace(journal[0].id)])
+    let document = try filed.document()
+    #expect(document.location == .folder(library.a.id, path: "Name.pdf") && document.state == .review)
+    #expect(document.reasons == [.foundAtOldPlace, .bothCopiesFound])
+    #expect(try filed.journal().map(\.state) == [.notMoved, .done])
+    try library.expectConsistentIndex(library.store, [filed.id])
+    #expect(library.paths() == paths && library.checksums() == before)
+    try await filed.expectNothingLeft()
+}
+
+/// Reading a large file takes time, and the app can note something about the document meanwhile.
+@Test func keepsWhatWasSavedDuringTheCheck() async throws {
+    let filed = try await Filed(), library = filed.library
+    try library.moveByHand("A/Name.pdf", to: "_Inbox/Scan 1.pdf")
+    let files = TestFiles(beforeEntry: { url in
+        guard url.lastPathComponent == "Scan 1.pdf", var document = try? library.store.document(filed.id) else { return }
+        document.originalName = "saved meanwhile"
+        try? library.store.save(document)
+    })
+    _ = try await library.services(files: files, store: library.restartedStore()).recovery.run()
+    #expect(try filed.document().originalName == "saved meanwhile")
+    try await filed.expect(scan, [.notMoved])
 }
 
 /// The first document made room for the second one. Both moves were lost, so the place of the
@@ -333,19 +360,163 @@ enum Fate: CaseIterable, Sendable { case movedElsewhere, deleted, replacedAtTheN
     #expect(library.checksums() == before)
 }
 
+/// Each folder has the old name of another one, and none can be corrected alone. Everything is in
+/// a folder whose rename was lost as well.
+private struct Ring {
+    let library = try! TestLibrary()
+    var folders: [Folder] = []
+    var documents: [DocumentID] = []
+    let before: [String: Int]
+    let index: [Document?]
+
+    init(count: Int) async throws {
+        let filer = library.services().filer
+        for name in (1...count).map({ "A/\($0)" }) {
+            try library.addFolder(name)
+            try library.addFolder(name + "/N")
+            for path in [name, name + "/N"] {
+                let folder = Folder(id: FolderID(), path: path, fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+                try library.store.save(folder)
+                documents.append(try await library.addDocument(at: .folder(folder.id, path: "x.pdf"), state: .filed))
+                if path == name { folders.append(folder) }
+            }
+        }
+        before = library.checksums()
+        index = try documents.map { [library] in try library.store.document($0) }
+        _ = try await filer.renameFolder(folders[0].id, to: "T")
+        for number in 1..<count { _ = try await filer.renameFolder(folders[number].id, to: "\(number)") }
+        _ = try await filer.renameFolder(folders[0].id, to: "\(count)")
+        _ = try await filer.renameFolder(library.a.id, to: "C")
+        // Nothing of this reached the disk.
+        try library.moveByHand("C", to: "A")
+        try library.moveByHand("A/\(count)", to: "A/T")
+        for number in (1..<count).reversed() { try library.moveByHand("A/\(number)", to: "A/\(number + 1)") }
+        try library.moveByHand("A/T", to: "A/1")
+    }
+
+    func expectCorrected(_ comment: Comment? = nil) throws {
+        let paths = (1...folders.count).flatMap { ["A/\($0)", "A/\($0)/N"] }
+        #expect(try library.store.folders().map(\.path) == ["A", "B"] + paths, comment)
+        #expect(try documents.map { try library.store.document($0) } == index, comment)
+        #expect(try library.store.entries(after: 0).allSatisfy { $0.state == .notMoved }, comment)
+        #expect(try library.restartedStore().entriesToCheck().isEmpty, comment)
+        try library.expectConsistentIndex(library.store, documents)
+        #expect(library.checksums() == before, comment)
+    }
+}
+
+@Test(arguments: [2, 3]) func findsFoldersThatSwappedTheirNames(count: Int) async throws {
+    let ring = try await Ring(count: count), library = ring.library, renames = try library.store.entries(after: 0)
+    let outcomes = try await library.services(store: library.restartedStore()).recovery.run()
+    // One for each folder: its oldest rename.
+    let oldest = [renames[0]] + renames.dropFirst(2)
+    #expect(outcomes.count == count + 1 && oldest.allSatisfy { outcomes.contains(.foundAtOldPlace($0.id)) })
+    try ring.expectCorrected()
+    let id = try await library.addDocument()
+    _ = try await library.services().filer
+        .move(id, to: ring.folders[0].id, subfolder: nil, name: "new.pdf", kind: .filing, trigger: .user)
+    #expect(library.paths().contains("A/1/new.pdf"))
+}
+
+/// All of them get their old paths, or none.
+@Test func correctsSwappedFoldersInOneStep() async throws {
+    var calls = 0, seen: Set<[String]> = []
+    while true {
+        let ring = try await Ring(count: 2), library = ring.library
+        let store = try library.restartedStore(), power = Power(calls: calls)
+        _ = try? await library.services(
+            files: PoweredFiles(base: library.files, power: power), store: PoweredStore(base: store, power: power)
+        ).recovery.run()
+        seen.insert(try library.store.folders().filter { folder in ring.folders.contains { $0.id == folder.id } }.map(\.path))
+        _ = try await library.services(store: store).recovery.run()
+        try ring.expectCorrected("\(calls) calls")
+        if power.isOn { break }
+        calls += 1
+    }
+    // Before anything, after the folder around them, and after both.
+    #expect(seen == [["C/2", "C/1"], ["A/2", "A/1"], ["A/1", "A/2"]])
+}
+
 /// The user gave the free name to another folder. Two folders with one path would mix up
-/// their documents.
+/// their documents, so nothing changes, and the user is told until it is solved.
 @Test func neverGivesTwoFoldersOnePath() async throws {
-    let library = try TestLibrary()
-    _ = try await library.services().filer.renameFolder(library.a.id, to: "C")
+    let library = try TestLibrary(), filer = library.services().filer
+    try library.addFolder("A/N")
+    let nested = Folder(id: FolderID(), path: "A/N", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+    try library.store.save(nested)
+    _ = try await filer.renameFolder(nested.id, to: "M")
+    _ = try await filer.renameFolder(library.a.id, to: "C")
+    let renames = try library.store.entries(after: 0), rename = renames[0]
+    try library.moveByHand("C/M", to: "C/N")
     try library.moveByHand("C", to: "A")
-    let other = Folder(id: FolderID(), path: "a", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+    var other = Folder(id: FolderID(), path: "a", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
     try library.store.save(other)
-    let folders = try library.store.folders()
-    #expect(try await library.services(store: library.restartedStore()).recovery.run() == [])
-    #expect(try library.store.folders() == folders)
-    #expect(try library.store.journal(before: nil, limit: 9).map(\.state) == [.done])
-    #expect(try library.restartedStore().entriesToCheck().isEmpty)
+    let folders = try library.store.folders(), store = try library.restartedStore()
+    for _ in 1...2 {
+        #expect(try await library.services(store: store).recovery.run() == [.folderPathTaken(rename.id, path: "A")])
+        #expect(try library.store.folders() == folders)
+        // The folder in it cannot be checked either.
+        #expect(try library.store.entries(after: 0) == renames && store.entriesToCheck() == renames)
+    }
+    other.path = "B/a"
+    try library.store.save(other)
+    #expect(try await library.services(store: store).recovery.run() == renames.map { .foundAtOldPlace($0.id) })
+    #expect(try library.store.folders().map(\.path) == ["A", "B", "A/N", "B/a"])
+}
+
+/// On most Macs, the folder inside is found under both names of the one around it.
+@Test func findsAFolderInsideALostChangeOfCase() async throws {
+    let library = try TestLibrary(), filer = library.services().filer
+    try library.addFolder("A/N")
+    let nested = Folder(id: FolderID(), path: "A/N", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+    try library.store.save(nested)
+    let id = try await library.addDocument(at: .folder(nested.id, path: "x.pdf"), state: .filed)
+    _ = try await filer.renameFolder(library.a.id, to: "a")
+    _ = try await filer.renameFolder(nested.id, to: "M")
+    try library.moveByHand("a/M", to: "a/N")
+    try library.moveByHand("a", to: "A")
+    #expect(try await library.services(store: library.restartedStore()).recovery.run().count == 2)
+    #expect(try library.store.folders().map(\.path) == ["A", "B", "A/N"])
+    #expect(library.paths() == ["A/N/x.pdf"])
+    try library.expectConsistentIndex(library.store, [id])
+}
+
+/// The place of the first folder depends on the second one, which cannot be corrected.
+@Test func neverFilesIntoTheFolderOfAnotherOne() async throws {
+    let library = try TestLibrary(), services = library.services()
+    _ = try await services.filer.renameFolder(library.a.id, to: "T")
+    _ = try await services.filer.renameFolder(library.b.id, to: "A")
+    let renames = try library.store.entries(after: 0)
+    try library.moveByHand("A", to: "B")
+    try library.moveByHand("T", to: "A")
+    try library.store.save(
+        Folder(id: FolderID(), path: "B", fileID: nil, details: "", subfolderPerYear: false, isActive: true))
+    let id = try await library.addDocument(), document = try library.store.document(id), store = try library.restartedStore()
+    #expect(try await library.services(store: store).recovery.run()
+        == [.folderPathTaken(renames[0].id, path: "B"), .folderPathTaken(renames[1].id, path: "A")])
+    // In the index, `b` has the path at which `a` is.
+    for folder in [library.a, library.b] {
+        await #expect(throws: FilingError.folderMissing(folder.id)) {
+            try await services.filer.move(id, to: folder.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+        }
+    }
+    await #expect(throws: FilingError.folderMissing(library.b.id)) {
+        try await services.filer.renameFolder(library.b.id, to: "D")
+    }
+    #expect(library.paths() == ["_Inbox/Scan 1.pdf"])
+    #expect(try library.store.document(id) == document)
+}
+
+/// The app or the user made another folder with the new name.
+@Test func findsAFolderAlthoughItsNewNameIsTaken() async throws {
+    let filed = try await Filed(), library = filed.library
+    _ = try await filed.services.filer.renameFolder(library.a.id, to: "C")
+    let rename = try #require(try library.store.entries(after: 0).first)
+    try library.moveByHand("C", to: "A")
+    try library.addFolder("C")
+    #expect(try await filed.recover() == [.foundAtOldPlace(rename.id)])
+    #expect(try library.store.folders().map(\.path) == ["A", "B"])
+    try library.expectConsistentIndex(library.store, [filed.id])
 }
 
 @Test func leavesAFolderThatWasMovedByHand() async throws {
@@ -428,6 +599,60 @@ enum Fate: CaseIterable, Sendable { case movedElsewhere, deleted, replacedAtTheN
     #expect(library.checksums() == before)
 }
 
+/// The folder has a wrong path in the index, so the file of the interrupted move seems to be gone.
+@Test(arguments: [JournalEntry.Kind.filing, .correction, .undo], [false, true])
+func waitsWithAnInterruptedMoveInAnUncheckedFolder(kind: JournalEntry.Kind, hasMoved: Bool) async throws {
+    let library = try TestLibrary(), filer = library.services().filer
+    let id = try await library.addDocument(at: .folder(library.b.id, path: "x.pdf"), state: .filed)
+    let before = library.checksums()
+    _ = try await filer.renameFolder(library.b.id, to: "C")
+    let rename = try #require(try library.store.entries(after: 0).first)
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "y.pdf"), kind: kind)
+    try library.moveByHand("C", to: "B")
+    if hasMoved { try library.moveByHand("B/x.pdf", to: "B/y.pdf") }
+    let document = try library.store.document(id), store = try library.restartedStore(), paths = library.paths()
+
+    let refusing = PoweredStore(base: store, power: Power(), refusedState: .notMoved)
+    let error = await #expect(throws: RecoveryInterrupted.self) { try await library.services(store: refusing).recovery.run() }
+    #expect(error?.outcomes == [])
+    #expect(try store.plannedEntries() == [entry] && store.entriesToCheck() == [rename])
+    #expect(try library.store.document(id) == document && library.paths() == paths)
+
+    let outcome = hasMoved ? RecoveryOutcome.completed(entry.id) : kind == .filing ? .repeated(entry.id) : .leftInPlace(entry.id)
+    #expect(try await library.services(store: store).recovery.run() == [.foundAtOldPlace(rename.id), outcome])
+    #expect(library.paths() == [hasMoved || kind == .filing ? "B/y.pdf" : "B/x.pdf"])
+    #expect(try library.store.document(id)?.state == .filed)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// A move that the user confirmed is not repeated into a folder whose place is unclear. If the
+/// document is gone, a file in that folder is not offered as the replaced one either.
+@Test(arguments: [false, true]) func waitsWithAMoveIntoAnUncheckedFolder(isGone: Bool) async throws {
+    let library = try TestLibrary(), id = try await library.addDocument()
+    _ = try await library.services().filer.renameFolder(library.a.id, to: "C")
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
+    try library.moveByHand("C", to: "A")
+    // Something else has the new name.
+    try library.addFolder("C")
+    if isGone {
+        try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
+        try library.addFile("C/Name.pdf", "a stranger's file")
+    }
+    let paths = library.paths(), store = try library.restartedStore(), refusing = PoweredStore(base: store, power: Power(), refusedState: .notMoved)
+    await #expect(throws: RecoveryInterrupted.self) { try await library.services(store: refusing).recovery.run() }
+    #expect(try store.plannedEntries() == [entry] && library.paths() == paths)
+    let outcome = try #require(try await library.services(store: store).recovery.run().last)
+    if isGone {
+        guard case .neitherFound(entry.id, _, _) = outcome else { Issue.record("\(outcome)"); return }
+        #expect(library.paths() == paths)
+        return
+    }
+    #expect(outcome == .repeated(entry.id))
+    #expect(library.paths() == ["A/Name.pdf"])
+    try library.expectConsistentIndex(library.store, [id])
+}
+
 @Test func checksNothingWithoutTheLibrary() async throws {
     let filed = try await Filed(), library = filed.library, away = library.root.appending(path: "away")
     let document = try filed.document(), journal = try filed.journal()
@@ -493,6 +718,61 @@ private func plan(_ filed: Filed, to target: Location, kind: JournalEntry.Kind, 
     #expect(library.checksums() == filed.before)
 }
 
+/// The folder is in another one whose rename was lost. The journal has the path from before.
+@Test(arguments: [false, true], [false, true])
+func settlesAnInterruptedRenameInAFolderThatWasFound(hasMoved: Bool, isRefusedFirst: Bool) async throws {
+    let filed = try await Filed(), library = filed.library
+    try library.addFolder("A/N")
+    let nested = Folder(id: FolderID(), path: "A/N", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+    try library.store.save(nested)
+    let id = try await library.addDocument(at: .folder(nested.id, path: "x.pdf"), state: .filed), before = library.checksums()
+    _ = try await filed.services.filer.renameFolder(library.a.id, to: "C")
+    let lost = try #require(try library.store.entries(after: 0).first)
+    let item = try #require(try library.files.entry(at: library.url.appending(path: "C/N")))
+    let open = try library.store.append(JournalEntry(
+        id: JournalID(), sequence: 0, kind: .folderRename, trigger: .user, documentID: nil, folderID: nested.id,
+        source: .library(path: "C/N"), target: .library(path: "C/M"), fileID: item.fileID, size: 0, sha256: nil, undoes: nil,
+        state: .planned, createdAt: Date(), finishedAt: nil))
+    if hasMoved { try library.moveByHand("C/N", to: "C/M") }
+    try library.moveByHand("C", to: "A")
+    let store = try library.restartedStore()
+    if isRefusedFirst {
+        let refusing = PoweredStore(base: store, power: Power(), refusedState: .notMoved)
+        await #expect(throws: RecoveryInterrupted.self) { try await library.services(store: refusing).recovery.run() }
+        #expect(try store.plannedEntries() == [open])
+        #expect(try store.entriesToCheck().contains(lost))
+    }
+
+    #expect(try await filed.recover(store) == [.foundAtOldPlace(lost.id), hasMoved ? .completed(open.id) : .repeated(open.id)])
+
+    #expect(try library.store.folders().map(\.path) == ["A", "B", "A/M"])
+    #expect(library.paths() == ["A/Name.pdf", "A/M/x.pdf"])
+    try library.expectConsistentIndex(library.store, [filed.id, id])
+    #expect(library.checksums() == before)
+}
+
+/// The other way round: until the interrupted rename is settled, nobody knows where the lost one was.
+@Test func findsAFolderInsideAnInterruptedRename() async throws {
+    let library = try TestLibrary()
+    try library.addFolder("A/N")
+    let nested = Folder(id: FolderID(), path: "A/N", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+    try library.store.save(nested)
+    let id = try await library.addDocument(at: .folder(nested.id, path: "x.pdf"), state: .filed)
+    _ = try await library.services().filer.renameFolder(nested.id, to: "M")
+    let lost = try #require(try library.store.entries(after: 0).first)
+    let item = try #require(try library.files.entry(at: library.url.appending(path: "A")))
+    let open = try library.store.append(JournalEntry(
+        id: JournalID(), sequence: 0, kind: .folderRename, trigger: .user, documentID: nil, folderID: library.a.id,
+        source: .library(path: "A"), target: .library(path: "C"), fileID: item.fileID, size: 0, sha256: nil, undoes: nil,
+        state: .planned, createdAt: Date(), finishedAt: nil))
+    try library.moveByHand("A/M", to: "A/N")
+    try library.moveByHand("A", to: "C")
+    let outcomes = try await library.services(store: library.restartedStore()).recovery.run()
+    #expect(outcomes == [.completed(open.id), .foundAtOldPlace(lost.id)])
+    #expect(try library.store.folders().map(\.path) == ["C", "B", "C/N"])
+    try library.expectConsistentIndex(library.store, [id])
+}
+
 @Test(arguments: [false, true]) func settlesAnInterruptedMoveFirst(hasMoved: Bool) async throws {
     let filed = try await Filed(), library = filed.library
     let entry = try plan(filed, to: .folder(library.b.id, path: "Better.pdf"), kind: .correction)
@@ -554,6 +834,30 @@ private func plan(_ filed: Filed, to target: Location, kind: JournalEntry.Kind, 
     #expect(library.paths() == ["C/Name.pdf"])
     try library.expectConsistentIndex(library.store, [filed.id])
     #expect(library.checksums() == filed.before)
+}
+
+// MARK: Many moves
+
+/// Writing to the disk and reading whole folders take time, so neither happens once for each document.
+@Test(arguments: [false, true]) func checksManyMovesInOneStep(areDeleted: Bool) async throws {
+    func calls(count: Int) async throws -> (writes: Int, reads: Int) {
+        let library = try TestLibrary(), filer = library.services().filer
+        for number in 1...count {
+            let id = try await library.addDocument(at: .inbox(name: "\(number).pdf"))
+            _ = try await filer.move(
+                id, to: library.a.id, subfolder: nil, name: "\(number).pdf", kind: .filing, trigger: .user)
+            if areDeleted { try FileManager.default.removeItem(at: library.url.appending(path: "A/\(number).pdf")) }
+        }
+        let store = try library.restartedStore(), power = Power()
+        let outcomes = try await library.services(
+            files: PoweredFiles(base: library.files, power: power), store: PoweredStore(base: store, power: power)
+        ).recovery.run()
+        #expect(try outcomes.isEmpty && store.entriesToCheck().isEmpty)
+        let calls = power.calls
+        return (calls.count { $0.hasPrefix("finish") }, calls.count { $0.hasPrefix("list") })
+    }
+    let few = try await calls(count: 2), many = try await calls(count: 9)
+    #expect(few == many && many.writes == 1)
 }
 
 // MARK: Crashes

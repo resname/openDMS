@@ -126,15 +126,15 @@ private func entry(
     // The second one has no note, so nothing changes at all.
     #expect(throws: SQLiteStore.Failure.notToCheck) {
         try later.finishCheck(
-            of: [entries[2].id], notMoved: [entries[2].id, entries[1].id], document: file, folder: nil)
+            of: [entries[2].id], notMoved: [entries[2].id, entries[1].id], document: file, folders: [])
     }
     #expect(throws: SQLiteStore.Failure.notToCheck) {
-        try later.finishCheck(of: [entries[2].id, entries[1].id], notMoved: [entries[2].id], document: file, folder: nil)
+        try later.finishCheck(of: [entries[2].id, entries[1].id], notMoved: [entries[2].id], document: file, folders: [])
     }
     #expect(try store.journal(for: file.id) == journal && store.document(file.id)?.state == .filed)
     #expect(try later.entriesToCheck().count == 2)
 
-    try later.finishCheck(of: entries.map(\.id).filter { $0 != entries[1].id }, notMoved: [entries[2].id], document: file, folder: nil)
+    try later.finishCheck(of: entries.map(\.id).filter { $0 != entries[1].id }, notMoved: [entries[2].id], document: file, folders: [])
     #expect(try later.entriesToCheck().isEmpty)
     #expect(try store.document(file.id) == file)
     var expected = journal
@@ -142,7 +142,7 @@ private func entry(
     #expect(try store.journal(for: file.id) == expected)
     // Without its note, an entry is closed for good.
     #expect(throws: SQLiteStore.Failure.notToCheck) {
-        try later.finishCheck(of: [], notMoved: [entries[0].id], document: nil, folder: nil)
+        try later.finishCheck(of: [], notMoved: [entries[0].id], document: nil, folders: [])
     }
 }
 

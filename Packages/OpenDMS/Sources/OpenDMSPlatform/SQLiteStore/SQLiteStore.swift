@@ -155,7 +155,7 @@ public final class SQLiteStore: Store {
                 try Self.insert(
                     into: "finished_move", ["entry_id": id.rawValue.uuidString, "boot_session": bootSession], db)
             }
-            try Self.save(document, folder, db)
+            try Self.save(document, folder.map { [$0] } ?? [], db)
         }
     }
 
@@ -168,7 +168,7 @@ public final class SQLiteStore: Store {
     }
 
     public func finishCheck(
-        of entries: [JournalID], notMoved: [JournalID], document: Document?, folder: Folder?
+        of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]
     ) throws {
         try database.write { db in
             for id in notMoved {
@@ -183,23 +183,24 @@ public final class SQLiteStore: Store {
                 try db.execute(sql: "DELETE FROM finished_move WHERE entry_id = ?", arguments: [id.rawValue.uuidString])
                 guard db.changesCount == 1 else { throw Failure.notToCheck }
             }
-            try Self.save(document, folder, db)
+            try Self.save(document, folders, db)
         }
     }
 
-    private static func save(_ document: Document?, _ folder: Folder?, _ db: Database) throws {
+    private static func save(_ document: Document?, _ folders: [Folder], _ db: Database) throws {
         if let document { try save(document, db) }
-        if let folder {
-            let change = FolderPathChange(of: folder, in: try folders(db))
+        guard !folders.isEmpty else { return }
+        // All of them start from the old paths. One after the other, a folder could take along
+        // what is in another one that had its new path.
+        let old = try Self.folders(db), changes = folders.compactMap { FolderPathChange(of: $0, in: old) }
+        for folder in changes.flatMap(\.movedFolders) where !folders.contains(where: { $0.id == folder.id }) {
             try save(folder, db)
-            if let change { try apply(change, db) }
         }
-    }
-
-    private static func apply(_ change: FolderPathChange, _ db: Database) throws {
-        for folder in change.movedFolders { try save(folder, db) }
+        for folder in folders { try save(folder, db) }
+        guard !changes.isEmpty else { return }
         for var document in try documents(db, "WHERE location_kind != 'inbox'") {
-            guard let location = change.location(replacing: document.location) else { continue }
+            guard let location = changes.lazy.compactMap({ $0.location(replacing: document.location) }).first
+            else { continue }
             document.location = location
             try save(document, db)
         }
