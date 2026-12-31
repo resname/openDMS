@@ -70,8 +70,20 @@ struct Worker {
         for case .neitherFound(_, let source, let target) in outcomes {
             throw Unexpected(what: "recovery found nothing at \(source) and \(target)")
         }
-        Message.send(.recovered, outcomes.map { String("\($0)".prefix { $0 != "(" }) }.joined(separator: " "))
+        Message.send(.recovered, outcomes.map(Self.text).joined(separator: " "))
         Self.waitForTheParent()
+    }
+
+    /// The outcome and what it is about, for the verifier.
+    private static func text(_ outcome: RecoveryOutcome) -> String {
+        switch outcome {
+        case .completed(let id): "completed:\(id.rawValue)"
+        case .repeated(let id): "repeated:\(id.rawValue)"
+        case .reprocess(let id): "reprocess:\(id.rawValue)"
+        case .leftInPlace(let id): "leftInPlace:\(id.rawValue)"
+        case .bothFound(let id): "bothFound:\(id.rawValue)"
+        case .neitherFound(let id, _, _): "neitherFound:\(id.rawValue)"
+        }
     }
 
     // MARK: Waiting
@@ -90,23 +102,57 @@ struct Worker {
 
     private struct Operation {
         let kind: OperationKind
+        /// The document or the folder.
+        let item: UUID
+        var trigger = JournalEntry.Trigger.user
         let description: String
         /// The only error that is expected: a folder gets a name that a foreign item has.
         var nameIsTaken = false
+        /// Also compares the result with what was asked for.
         let run: () async throws -> Void
     }
 
     private mutating func runOperation() async throws {
         let operation = try nextOperation()
         running.kind.withLock { $0 = operation.kind }
+        let last = try store.journal(before: nil, limit: 1).first?.sequence ?? 0
         Message.send(.started, "\(operation.kind) \(operation.description)")
         do {
             try await operation.run()
             if operation.nameIsTaken { throw Unexpected(what: "a taken name was accepted") }
+            try requireAttempt(of: operation, after: last, state: .done)
             Message.send(.ended)
         } catch FilingError.nameTaken where operation.nameIsTaken {
+            try requireAttempt(of: operation, after: last, state: .failed)
             Message.send(.ended, "name taken, as expected")
         }
+    }
+
+    /// Whatever was returned: without its own entry in the journal, nothing was tried.
+    private func requireAttempt(of operation: Operation, after last: Int64, state: JournalEntry.State) throws {
+        let kind: JournalEntry.Kind = switch operation.kind {
+        case .filing: .filing
+        case .correction: .correction
+        case .undo, .folderUndo: .undo
+        case .folderRename: .folderRename
+        }
+        let entries = try store.journal(before: nil, limit: 2).filter { $0.sequence > last }
+        guard entries.count == 1, let entry = entries.first, entry.kind == kind, entry.trigger == operation.trigger,
+              (entry.documentID?.rawValue ?? entry.folderID?.rawValue) == operation.item, entry.state == state
+        else { throw Unexpected(what: "\(operation.kind) has no matching entry in the journal, but \(entries)") }
+    }
+
+    /// The place that was asked for, in the answer and in the index.
+    private func require(_ document: Document, at place: Location) throws {
+        guard isPlace(document.location, place)
+        else { throw Unexpected(what: "a document went to \(document.location) instead of \(place)") }
+        guard try store.document(document.id)?.location == document.location
+        else { throw Unexpected(what: "the index does not know that a document is at \(document.location)") }
+    }
+
+    private func require(_ folder: Folder, _ id: FolderID, at path: String) throws {
+        guard folder.id == id, folder.path == path, try store.folders().first(where: { $0.id == id })?.path == path
+        else { throw Unexpected(what: "a folder is called \(folder.path) instead of \(path)") }
     }
 
     /// Half of the draws are filings, a fifth each corrections and undos, a tenth folder
@@ -131,10 +177,12 @@ struct Worker {
         let (folder, subfolder, name) = try randomTarget()
         let trigger = document.state == .pending ? JournalEntry.Trigger.automatic : .user
         return Operation(
-            kind: .filing, description: "\(trigger) \(document.location) to \(folder.path)/\(subfolder ?? ""): \(name)"
-        ) { [filer] in
-            _ = try await filer.move(
+            kind: .filing, item: document.id.rawValue, trigger: trigger,
+            description: "\(trigger) \(document.location) to \(folder.path)/\(subfolder ?? ""): \(name)"
+        ) { [self] in
+            let moved = try await filer.move(
                 document.id, to: folder.id, subfolder: subfolder, name: name, kind: .filing, trigger: trigger)
+            try require(moved, at: Self.location(folder, subfolder, name))
         }
     }
 
@@ -150,25 +198,27 @@ struct Worker {
         }
         let target = (folder: folder, subfolder: subfolder, name: name)
         return Operation(
-            kind: .correction, description: "\(path) to \(folder.path)/\(subfolder ?? ""): \(name)"
-        ) { [filer] in
-            _ = try await filer.move(
+            kind: .correction, item: document.id.rawValue,
+            description: "\(path) to \(folder.path)/\(subfolder ?? ""): \(name)"
+        ) { [self] in
+            let moved = try await filer.move(
                 document.id, to: target.folder.id, subfolder: target.subfolder, name: target.name, kind: .correction,
                 trigger: .user)
+            try require(moved, at: Self.location(target.folder, target.subfolder, target.name))
         }
     }
 
     private mutating func documentUndo() throws -> Operation? {
         guard let document = try filedDocuments().randomElement(using: &random) else { return nil }
-        return Operation(kind: .undo, description: "\(document.location)") { [self] in try await undoNewestMove(of: document) }
+        return Operation(kind: .undo, item: document.id.rawValue, description: "\(document.location)") { [self] in
+            try await undoNewestMove(of: document)
+        }
     }
 
     private func undoNewestMove(of document: Document) async throws {
         guard let entry = try undo.undoableEntry(for: document.id)
         else { throw Unexpected(what: "nothing to undo for a document at \(document.location)") }
-        let returned = try await undo.undo(entry.id)
-        guard Self.isSamePlace(returned.location, entry.source)
-        else { throw Unexpected(what: "undo led to \(returned.location) instead of \(entry.source)") }
+        try require(try await undo.undo(entry.id), at: entry.source)
     }
 
     private func filedDocuments() throws -> [Document] {
@@ -203,8 +253,10 @@ struct Worker {
         let free = TestFolder.folderNames.filter { Self.isFree(parent + $0, folders) }.randomElement(using: &random)!
         let isTaken = choice < 5
         let name = isTaken ? foreign : choice < 8 ? Self.otherCase(current) : free
-        return Operation(kind: .folderRename, description: "\(folder.path) to \(name)", nameIsTaken: isTaken) { [filer] in
-            _ = try await filer.renameFolder(folder.id, to: name)
+        return Operation(
+            kind: .folderRename, item: folder.id.rawValue, description: "\(folder.path) to \(name)", nameIsTaken: isTaken
+        ) { [self] in
+            try require(try await filer.renameFolder(folder.id, to: name), folder.id, at: parent + name)
         }
     }
 
@@ -219,8 +271,10 @@ struct Worker {
         let (parent, _) = Self.split(folder.path), (_, name) = Self.split(path)
         // Another folder can have the name by now. That is refused at once.
         guard Self.isFree(parent + name, folders.filter { $0.id != folder.id }) else { return nil }
-        return Operation(kind: .folderUndo, description: "\(folder.path) to \(name)") { [undo] in
-            _ = try await undo.undoFolderRename(entry.id)
+        return Operation(
+            kind: .folderUndo, item: folder.id.rawValue, description: "\(folder.path) to \(name)"
+        ) { [self] in
+            try require(try await undo.undoFolderRename(entry.id), folder.id, at: parent + name)
         }
     }
 
@@ -253,12 +307,15 @@ struct Worker {
 
     private static func withoutSuffix(_ path: String) -> String { path.replacing(/(\ \([0-9]+\))+(?=\.[A-Za-z]+$)/, with: "") }
 
-    /// Except for the suffix of a taken name.
-    private static func isSamePlace(_ a: Location, _ b: Location) -> Bool {
-        switch (a, b) {
-        case (.inbox(let a), .inbox(let b)): withoutSuffix(a) == withoutSuffix(b)
-        case (.folder(let folderA, let a), .folder(let folderB, let b)):
-            folderA == folderB && withoutSuffix(a) == withoutSuffix(b)
+    private static func location(_ folder: Folder, _ subfolder: String?, _ name: String) -> Location {
+        .folder(folder.id, path: (subfolder.map { $0 + "/" } ?? "") + name)
+    }
+
+    private func isPlace(_ location: Location, _ wanted: Location) -> Bool {
+        switch (location, wanted) {
+        case (.inbox(let name), .inbox(let other)): Suffix.isSame(name, orNumbered: other)
+        case (.folder(let folder, let path), .folder(let otherFolder, let other)):
+            folder == otherFolder && Suffix.isSame(path, orNumbered: other)
         default: false
         }
     }
@@ -289,6 +346,7 @@ struct Message {
     }
     let name: Name
     let text: String
+    var words: [String] { text.split(separator: " ").map(String.init) }
 
     init?(line: String) {
         let parts = line.split(separator: " ", maxSplits: 1)

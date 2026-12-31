@@ -9,7 +9,7 @@ The experiments are described in section 13 of the
 | # | Question | Guide | Status | Date | Result |
 |---|---|---|---|---|---|
 | E1 | Are all scans in iCloud Drive found in time and read completely? | [E1](E1-icloud-inbox.md) | open | – | – |
-| E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,653 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
+| E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,668 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
 | E5 | Does the app keep its folder access after an update? | [E5](E5-folder-access.md) | open | – | – |
 | E7 | Does Qwen run reliably inside the app? | [E7](E7-qwen-in-app.md) | passed in the VM, open on the owner's Mac | 2026-12-31 | see below |
 
@@ -24,36 +24,41 @@ downloads were too slow, the owner and the developer decide together.
 in a temporary folder, while the process is killed with `SIGKILL`. Release build, all five
 seeds at the same time, on a virtual M1 Max with 8 cores.
 
-| Seed | Operations | Kills | Lost | Duplicated | Unresolved | Checks | Seconds |
-|---|---|---|---|---|---|---|---|
-| 1 | 1000 | 334 | 0 | 0 | 0 | 637 | 92 |
-| 2 | 1000 | 346 | 0 | 0 | 0 | 638 | 91 |
-| 3 | 1000 | 356 | 0 | 0 | 0 | 678 | 93 |
-| 4 | 1000 | 332 | 0 | 0 | 0 | 619 | 91 |
-| 5 | 1000 | 285 | 0 | 0 | 0 | 547 | 82 |
+| Seed | Operations | Kills | With an open entry | Lost | Duplicated | Unresolved | Checks | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 1000 | 329 | 256 | 0 | 0 | 0 | 621 | 95 |
+| 2 | 1000 | 330 | 248 | 0 | 0 | 0 | 614 | 94 |
+| 3 | 1000 | 364 | 265 | 0 | 0 | 0 | 697 | 99 |
+| 4 | 1000 | 348 | 278 | 0 | 0 | 0 | 653 | 98 |
+| 5 | 1000 | 297 | 227 | 0 | 0 | 0 | 571 | 89 |
+
+"With an open entry" counts the kills that left recovery something to do, 1,274 of 1,668.
+The others came before the journal entry, after `done` or between two operations.
 
 Each check looks at every file, the index and the journal: after every kill, after every
-recovery, and while every document is finally undone step by step back to the inbox.
+recovery, and while every document is finally undone step by step back to the inbox. Every
+result of an operation is compared with what was asked for, and everything that recovery
+does and reports with the table in section 6.6 of the design.
 
-**Where the process was killed**, all seeds together. 827 kills came exactly at a fault
-point, 826 after a random time of 0 to 40 ms:
+**Where the process was killed**, all seeds together. 831 kills came exactly at a fault
+point, 837 after a random time of 0 to 40 ms:
 
 | Interrupted | Operations started | After the entry | After a new suffix | After the move | Before `done` | Timed |
 |---|---|---|---|---|---|---|
-| Filing | 1749 | 60 | 102 | 66 | 68 | 193 |
-| Correction | 1340 | 44 | 74 | 54 | 56 | 133 |
-| Undo of a move | 1075 | 39 | 19 | 39 | 38 | 160 |
-| Folder rename | 667 | 23 | – | 14 | 18 | 63 |
-| Undo of a folder rename | 169 | 8 | – | 9 | 12 | 17 |
-| Recovery | – | 25 | – | 29 | 30 | 147 |
-| Between two operations | – | – | – | – | – | 113 |
+| Filing | 1748 | 58 | 101 | 65 | 65 | 199 |
+| Correction | 1339 | 41 | 81 | 48 | 65 | 146 |
+| Undo of a move | 1082 | 39 | 15 | 47 | 40 | 175 |
+| Folder rename | 655 | 24 | – | 11 | 19 | 65 |
+| Undo of a folder rename | 176 | 9 | – | 10 | 12 | 11 |
+| Recovery | – | 28 | – | 24 | 29 | 137 |
+| Between two operations | – | – | – | – | – | 104 |
 
 Every seed interrupted every fault point in every kind of operation at least once. Folders
 never get a suffix. Recovery repeats a move only if its target is free, so it never needed
 a new suffix either. Filings are fewer than half of the operations, because 200 files leave
 the inbox faster than undos bring them back.
 
-**The test can fail:** eleven deliberate mistakes in copies of the code, for example the
+**The test can fail:** twenty deliberate mistakes in copies of the code, for example the
 move before the journal entry, were each found with all three seeds that were tried, after
 1 to 332 operations.
 

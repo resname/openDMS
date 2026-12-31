@@ -1,6 +1,5 @@
 import Foundation
 import OpenDMSCore
-import OpenDMSPlatform
 
 /// Experiment E4: files, corrects, undoes and renames at random while the process is killed.
 /// Works only in a temporary folder of its own.
@@ -91,142 +90,16 @@ struct Options {
     }
 }
 
-// MARK: Test folder
-
-/// The only place where the tool works. The database, the inbox of every second seed and some
-/// foreign files are outside the library.
-struct TestFolder {
-    /// Items in the library that belong to nobody. Folder renames collide with them.
-    static let foreignNames = ["Archive", "Empty", "Link", "Notes.txt"], foreignNamesInside = ["Drafts"]
-    static let folderNames = [
-        "Agreements", "Bistró", "Café", "Car", "Contracts", "Insurance",
-        "Levies", "Office", "Policies", "Taxes", "Vehicle", "Work",
-    ]
-    static let years = ["2025", "2026"]
-    private static let marker = ".opendms-crashtest"
-
-    let root: URL
-    let libraryName = "Library"
-    /// Relative to the test folder.
-    let inboxName: String
-
-    var library: URL { root.appending(path: libraryName, directoryHint: .isDirectory) }
-    var inbox: URL { root.appending(path: inboxName, directoryHint: .isDirectory) }
-    var database: URL { root.appending(path: "Database/openDMS.sqlite") }
-    var list: URL { root.appending(path: "originals.json") }
-    /// Files that the tool writes itself.
-    let ownFiles: Set = [
-        "originals.json", "Database/openDMS.sqlite", "Database/openDMS.sqlite-wal", "Database/openDMS.sqlite-shm",
-    ]
-    var ownFolders: Set<String> { [libraryName, inboxName, "Database"] }
-
-    /// Opens a folder that `init(documents:seed:)` has created, and refuses everything else.
-    init(library path: String) throws {
-        let library = URL(filePath: path, directoryHint: .isDirectory)
-        root = library.deletingLastPathComponent()
-        let marker = try? DiskItem(at: library.appending(path: Self.marker).path(percentEncoded: false)).content
-        guard marker == .file(sha256: DiskItem.sha256(Data(Self.markerText(library).utf8))) else {
-            throw UsageError(message: "\(path) was not created by this tool. The worker moves files at random.")
-        }
-        let inside = library.appending(path: "_Inbox").path(percentEncoded: false)
-        inboxName = FileManager.default.fileExists(atPath: inside) ? "Library/_Inbox" : "Inbox"
-        guard FileManager.default.fileExists(atPath: database.path(percentEncoded: false))
-        else { throw UsageError(message: "\(path) has no database.") }
-    }
-
-    /// Creates everything in a new temporary folder and writes the list of all originals.
-    init(documents: Int, seed: UInt64) throws {
-        root = URL.temporaryDirectory
-            .appending(path: "opendms-crashtest-\(seed)-\(UUID().uuidString)", directoryHint: .isDirectory)
-        inboxName = seed.isMultiple(of: 2) ? "Inbox" : "Library/_Inbox"
-        var random = SeededGenerator(seed: seed), originals: [Original] = []
-        func add(_ path: String, _ place: Original.Place? = nil) throws -> DiskItem {
-            let item = try DiskItem(at: url(path).path(percentEncoded: false))
-            originals.append(Original(
-                place: place ?? .fixed(path: path), content: item.content, fileID: item.fileID, modified: item.modified))
-            return item
-        }
-        func url(_ path: String) -> URL { root.appending(path: path) }
-        func createFolder(_ path: String) throws {
-            try FileManager.default.createDirectory(at: url(path), withIntermediateDirectories: true)
-        }
-        /// Every content is different, but many have the same size.
-        func write(_ path: String) throws {
-            let size = [2_000, 2_000, 30_000, 400_000].randomElement(using: &random)!
-            var data = Data("%PDF-1.4 \(path) \(seed)\n".utf8)
-            while data.count < size { withUnsafeBytes(of: random.next()) { data.append(contentsOf: $0) } }
-            try data.write(to: url(path), options: .withoutOverwriting)
-        }
-
-        for folder in ownFolders { try createFolder(folder) }
-        for folder in ["Outside", "Library/Archive", "Library/Empty", "Library/.cache"] {
-            try createFolder(folder)
-            _ = try add(folder)
-        }
-        let marker = "Library/\(Self.marker)"
-        try Data(Self.markerText(library).utf8).write(to: url(marker), options: .withoutOverwriting)
-        _ = try add(marker)
-        try FileManager.default.createSymbolicLink(
-            atPath: url("Library/Link").path(percentEncoded: false), withDestinationPath: "../Outside")
-        _ = try add("Library/Link")
-        for file in [
-            "Outside/Neighbour.pdf", "Outside/.hidden", "Library/Notes.txt", "Library/.hidden.pdf", "Library/Archive/Old.pdf",
-            "Library/.cache/Keep.pdf", "\(inboxName)/.DS_Store",
-        ] {
-            try write(file)
-            _ = try add(file)
-        }
-
-        // IDs from the seed, so that the store returns everything in the same order in every run.
-        func id() -> UUID {
-            withUnsafeBytes(of: (random.next(), random.next())) { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
-        }
-        let foreignFiles = [
-            "Work": ["Drafts/Draft.pdf"], "Car": [".hidden.pdf"], "Taxes": ["Already here.pdf", "2025/Already here.pdf"],
-        ]
-        let store = try SQLiteStore(url: database)
-        for path in ["Work", "Work/Contracts", "Car", "Café", "Taxes", "Insurance"] {
-            let folder = Folder(
-                id: FolderID(rawValue: id()), path: path, fileID: nil, details: "", subfolderPerYear: path == "Taxes",
-                isActive: true)
-            try createFolder("Library/\(path)")
-            try store.save(folder)
-            for foreign in foreignFiles[path] ?? [] {
-                if let slash = foreign.firstIndex(of: "/") {
-                    let subfolder = String(foreign[..<slash])
-                    try createFolder("Library/\(path)/\(subfolder)")
-                    _ = try add("Library/\(path)/\(subfolder)", .folder(id: folder.id.rawValue.uuidString, path: subfolder))
-                }
-                try write("Library/\(path)/\(foreign)")
-                _ = try add("Library/\(path)/\(foreign)", .folder(id: folder.id.rawValue.uuidString, path: foreign))
-            }
-        }
-        for number in 1...documents {
-            let name = "Scan \(number).pdf", document = DocumentID(rawValue: id())
-            try write("\(inboxName)/\(name)")
-            let item = try add("\(inboxName)/\(name)", .document(id: document.rawValue.uuidString, inboxName: name))
-            guard case .file(let sha256) = item.content else { continue }
-            // One half is filed automatically, the other one after the user confirmed.
-            let isCertain = number.isMultiple(of: 2)
-            try store.save(Document(
-                id: document, state: isCertain ? .pending : .review, location: .inbox(name: name), originalName: name,
-                fileID: item.fileID, size: item.size, sha256: sha256, reasons: isCertain ? [] : [.needsConfirmation],
-                metadata: nil, folderID: nil, receivedAt: Date(), filedAt: nil))
-        }
-        try JSONEncoder().encode(originals).write(to: list, options: .withoutOverwriting)
-    }
-
-    /// Names the place, so that a copy of the marker somewhere else is worth nothing.
-    private static func markerText(_ library: URL) -> String {
-        "Created by opendms-crashtest at \(library.path(percentEncoded: false))\n"
-    }
-}
-
-// MARK: Parent
-
 /// Starts one worker after the other, kills them and checks the files each time.
 struct Parent {
     private struct Failure: Error { let reason: String }
+    private struct SetupFailed: Error, CustomStringConvertible {
+        let folder: TestFolder
+        let reason: any Error
+        var description: String {
+            "Could not create the test folder \(folder.root.path(percentEncoded: false)): \(reason)"
+        }
+    }
 
     /// How a worker ends. A fault point is reached exactly, the time is as good as the system.
     private enum Kill {
@@ -255,7 +128,7 @@ struct Parent {
     private var started = 0, kills = 0, checks = 0
     private var startedKinds: [String: Int] = [:], recoveryOutcomes: [String: Int] = [:]
     private var faultKills: [Phase: Int] = [:], timedKills: [Phase: Int] = [:]
-    private var openEntriesAtRecovery = 0
+    private var killsWithOpenEntry = 0
     private var findings = Verifier.Findings()
     private var lastMessages: [String] = []
     private let start = ContinuousClock.now
@@ -263,8 +136,13 @@ struct Parent {
     init(operations: Int, seed: UInt64) throws {
         self.operations = operations
         self.seed = seed
-        folder = try TestFolder(documents: 200, seed: seed)
-        verifier = try Verifier(folder: folder)
+        folder = TestFolder(seed: seed)
+        do {
+            try folder.create(documents: 200, seed: seed)
+            verifier = try Verifier(folder: folder)
+        } catch {
+            throw SetupFailed(folder: folder, reason: error)
+        }
         // Not the same numbers as for the files.
         random = SeededGenerator(seed: ~seed)
     }
@@ -275,7 +153,7 @@ struct Parent {
         // A worker that is gone must not end the parent as well.
         signal(SIGPIPE, SIG_IGN)
         do {
-            try check(.afterRecovery)
+            try check(.afterRecovery(outcomes: []))
             while started < operations { try runWorker(nextKill(), limit: operations - started) }
             try runWorker(.none, limit: 0, undoesAll: true)
             try check(.afterUndoingAll)
@@ -310,7 +188,7 @@ struct Parent {
             // Taken names are rare, and only a repeated move passes fault points during recovery.
             return .atFaultPoint(point, in: nil, skip: point == .afterRetarget || verifier.expectsRepeatedMove ? 0 : skip)
         }
-        if isDuringRecovery, verifier.hasUnfinishedEntries { return .duringRecovery(delay: delay) }
+        if isDuringRecovery, verifier.hasOpenEntries { return .duringRecovery(delay: delay) }
         return .afterStart(skip: skip, delay: delay)
     }
 
@@ -320,7 +198,9 @@ struct Parent {
         guard findings.isClean else {
             let reasons = findings.problems.isEmpty ? ["\(findings.unresolved) entries still planned"] : findings.problems
             let more = reasons.count > 10 ? "\n  and \(reasons.count - 10) more" : ""
-            throw Failure(reason: "\(moment), check \(checks):\n  " + reasons.prefix(10).joined(separator: "\n  ") + more)
+            let name = "\(moment)".prefix { $0 != "(" }
+            throw Failure(
+                reason: "\(name), check \(checks):\n  " + reasons.prefix(10).joined(separator: "\n  ") + more)
         }
     }
 
@@ -354,11 +234,10 @@ struct Parent {
                 try follow(message, &phase)
                 switch message.name {
                 case .recovering:
-                    if verifier.hasUnfinishedEntries { openEntriesAtRecovery += 1 }
                     if case .duringRecovery(let time) = kill { deadline = .now + time }
                 case .recovered:
                     deadline = nil
-                    try check(.afterRecovery)
+                    try check(.afterRecovery(outcomes: message.words))
                     worker.goOn()
                 case .started:
                     if let delay, deadline == nil {
@@ -367,7 +246,7 @@ struct Parent {
                     }
                 case .stopped: break loop
                 case .roundUndone:
-                    try check(.afterRecovery)
+                    try check(.afterRecovery(outcomes: []))
                     worker.goOn()
                 case .finished:
                     worker.goOn(isLast: true)
@@ -380,12 +259,18 @@ struct Parent {
 
         worker.kill()
         // What it still said before it died counts as well.
-        while case .message(let message) = try worker.next(until: nil) { try follow(message, &phase) }
+        // If recovery was over, the worker did nothing afterwards but wait.
+        var moment = Verifier.Moment.afterKill
+        while case .message(let message) = try worker.next(until: nil) {
+            try follow(message, &phase)
+            if message.name == .recovered { moment = .afterRecovery(outcomes: message.words) }
+        }
         guard worker.waitForEnd() == .killed else { throw Failure(reason: "a worker ended before it could be killed") }
         kills += 1
         note("-- killed, \(phase.work ?? "between operations") \(phase.passed)")
         if case .atFaultPoint = kill { faultKills[phase, default: 0] += 1 } else { timedKills[phase, default: 0] += 1 }
-        try check(.afterKill)
+        try check(moment)
+        if verifier.hasOpenEntries { killsWithOpenEntry += 1 }
     }
 
     private mutating func follow(_ message: Message, _ phase: inout Phase) throws {
@@ -399,7 +284,7 @@ struct Parent {
             phase = Phase(work: kind)
         case .passed, .stopped: phase.passed = message.text
         case .recovered:
-            for outcome in message.text.split(separator: " ") { recoveryOutcomes[String(outcome), default: 0] += 1 }
+            for outcome in message.words { recoveryOutcomes[String(outcome.prefix { $0 != ":" }), default: 0] += 1 }
             phase = Phase()
         case .ended, .roundUndone, .finished: phase = Phase()
         case .failed: throw Failure(reason: "unexpected error in a worker: \(message.text)")
@@ -435,7 +320,7 @@ struct Parent {
             + "\(findings.unresolved) unresolved" + (failed ? ", FAILED" : ""))
         print("\(checks) checks, \((ContinuousClock.now - start).components.seconds) seconds")
         print("started: " + list(startedKinds, OperationKind.allCases.map(\.rawValue)))
-        print("recovery: \(openEntriesAtRecovery) runs with open entries; "
+        print("\(killsWithOpenEntry) kills left an open entry; recovery: "
             + list(recoveryOutcomes, recoveryOutcomes.keys.sorted()))
         for (title, kills) in [("at a fault point", faultKills), ("after a random time", timedKills)] {
             print("killed \(title): \(kills.values.reduce(0, +))")
@@ -450,70 +335,5 @@ struct Parent {
 
     private func list(_ counts: [String: Int], _ names: [String]) -> String {
         names.map { "\($0) \(counts[$0] ?? 0)" }.joined(separator: ", ")
-    }
-}
-
-/// This tool once more, as a worker, and the two pipes to it.
-final class WorkerProcess {
-    enum Event { case message(Message), timeIsUp, ended }
-    enum End: Equatable { case exited(Int32), killed, crashed(signal: Int32) }
-
-    private let process = Process(), input = Pipe(), output = Pipe()
-    private let events = kqueue()
-    private var received: [UInt8] = []
-
-    init(_ arguments: [String]) throws {
-        var isReadable = kevent(
-            ident: UInt(output.fileHandleForReading.fileDescriptor), filter: Int16(EVFILT_READ), flags: UInt16(EV_ADD), fflags: 0,
-            data: 0, udata: nil)
-        guard kevent(events, &isReadable, 1, nil, 0, nil) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
-        process.executableURL = Bundle.main.executableURL
-        process.arguments = arguments
-        process.standardInput = input
-        process.standardOutput = output
-        try process.run()
-    }
-
-    deinit { close(events) }
-
-    /// - Parameter deadline: Counts even if there are messages left. Without one, a minute.
-    func next(until deadline: ContinuousClock.Instant?) throws -> Event {
-        let end = deadline ?? .now + .seconds(60)
-        while true {
-            let left = end - .now
-            if left <= .zero { return .timeIsUp }
-            if let newline = received.firstIndex(of: UInt8(ascii: "\n")) {
-                let line = String(decoding: received[..<newline], as: UTF8.self)
-                received.removeSubrange(...newline)
-                guard let message = Message(line: line) else { throw UsageError(message: "A worker said: \(line)") }
-                return .message(message)
-            }
-            // `poll` knows only whole milliseconds.
-            var time = timespec(left), event = Darwin.kevent()
-            guard kevent(events, nil, 0, &event, 1, &time) > 0 else { continue }
-            var chunk = [UInt8](repeating: 0, count: 1 << 14)
-            let count = read(output.fileHandleForReading.fileDescriptor, &chunk, chunk.count)
-            if count == 0 { return .ended }
-            if count > 0 { received += chunk[..<count] }
-        }
-    }
-
-    func goOn(isLast: Bool = false) {
-        let input = input.fileHandleForWriting
-        if isLast { try? input.close() } else { try? input.write(contentsOf: Data("go\n".utf8)) }
-    }
-
-    func kill() { Darwin.kill(process.processIdentifier, SIGKILL) }
-
-    func waitForEnd() -> End {
-        process.waitUntilExit()
-        if process.terminationReason == .exit { return .exited(process.terminationStatus) }
-        return process.terminationStatus == SIGKILL ? .killed : .crashed(signal: process.terminationStatus)
-    }
-
-    /// Leaves no worker behind, whatever happened.
-    func end() {
-        if process.isRunning { kill() }
-        process.waitUntilExit()
     }
 }

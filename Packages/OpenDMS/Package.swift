@@ -36,6 +36,7 @@ let package = Package(
         ),
         .testTarget(name: "OpenDMSCoreTests", dependencies: ["OpenDMSCore", "OpenDMSSamples"]),
         .testTarget(name: "OpenDMSPlatformTests", dependencies: ["OpenDMSCore", "OpenDMSPlatform"]),
+        .testTarget(name: "CrashTestTests", dependencies: ["OpenDMSCore", "OpenDMSPlatform", "opendms-crashtest"]),
     ],
     swiftLanguageModes: [.v6]
 )

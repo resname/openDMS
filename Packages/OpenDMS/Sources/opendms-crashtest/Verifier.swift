@@ -8,6 +8,8 @@ struct Original: Codable {
     enum Place: Codable {
         /// Moves with its document.
         case document(id: String, inboxName: String)
+        /// A folder in the settings. Only its name and the folder around it can change.
+        case configured(id: String, hasYears: Bool)
         /// Belongs to nobody and must stay in its folder, whatever that is called.
         case folder(id: String, path: String)
         /// Relative to the test folder. Must never move.
@@ -69,7 +71,8 @@ struct Verifier {
     enum Moment {
         /// A move can be half done, but every file has to be at one of its two places.
         case afterKill
-        case afterRecovery
+        /// With what recovery reported, as `outcome:ID`.
+        case afterRecovery(outcomes: [String])
         /// All documents are back in the inbox.
         case afterUndoingAll
     }
@@ -84,7 +87,7 @@ struct Verifier {
     private let originals: [Original]
     private var closedEntries: [String: Entry] = [:]
     private var knownEntries: Set<String> = []
-    private var expectations: [(entry: Entry, result: Expectation)] = []
+    private var unfinished: [Unfinished] = []
 
     init(folder: TestFolder) throws {
         self.folder = folder
@@ -92,8 +95,8 @@ struct Verifier {
     }
 
     /// True if the last kill left something for recovery to do.
-    var hasUnfinishedEntries: Bool { !expectations.isEmpty }
-    var expectsRepeatedMove: Bool { expectations.contains { $0.result == .repeated } }
+    var hasOpenEntries: Bool { unfinished.contains { $0.outcome != nil } }
+    var expectsRepeatedMove: Bool { unfinished.contains { $0.outcome != nil && $0.result == .repeated } }
 
     mutating func verify(_ moment: Moment) throws -> Findings {
         let disk = try DiskItem.all(below: folder.root.path(percentEncoded: false)), index = try Index(folder.database)
@@ -101,21 +104,28 @@ struct Verifier {
         count(on: disk, &findings)
 
         let planned = index.entries.filter { $0.state == "planned" }
-        if moment == .afterKill {
+        if case .afterKill = moment {
             // The database cannot know yet if the moves of the open entries happened.
             let possible = [index] + planned.map(index.after)
             let problems = possible.map { placementProblems(on: disk, $0) }
             if !problems.contains([]) { findings.problems += problems[0] }
-            // If recovery itself was killed, what it had to do still holds.
-            let known = Set(expectations.map { $0.entry.id })
-            expectations += planned.filter { !known.contains($0.id) }.map { ($0, expectation(for: $0, on: disk, index)) }
+            let known = Dictionary(uniqueKeysWithValues: unfinished.map { ($0.entry.id, $0.result) })
+            // If recovery itself was killed, what it had to do still holds, but the next run
+            // reports only what is still open.
+            unfinished = unfinished.map { Unfinished(entry: $0.entry, result: $0.result, outcome: nil) }
+                .filter { old in !planned.contains { $0.id == old.entry.id } }
+            unfinished += planned.map { entry in
+                let now = expectation(for: entry, on: disk, index)
+                return Unfinished(entry: entry, result: known[entry.id] ?? now, outcome: outcome(of: now, for: entry, index))
+            }
         } else {
             findings.unresolved = planned.count
             findings.problems += placementProblems(on: disk, index)
-            findings.problems += expectations.compactMap { unmet($0.result, for: $0.entry, index) }
-            expectations = []
+            findings.problems += unfinished.compactMap { unmet($0.result, for: $0.entry, index) }
+            if case .afterRecovery(let outcomes) = moment { findings.problems += differences(in: outcomes) }
+            unfinished = []
         }
-        if moment == .afterUndoingAll {
+        if case .afterUndoingAll = moment {
             findings.problems += index.documents.filter { $0.location.kind != "inbox" }.map { "not in the inbox: \($0.location)" }
         }
         findings.problems += index.damage + historyProblems(index) + changesInClosedEntries(index)
@@ -149,11 +159,16 @@ struct Verifier {
         var problems: [String] = []
         var expected = folder.ownFiles.union(folder.ownFolders)
         let documents = Dictionary(uniqueKeysWithValues: index.documents.map { ($0.id, $0) })
-        var documentCount = 0
+        var documentCount = 0, folderCount = 0
         for original in originals {
             var path: String?
             switch original.place {
             case .fixed(let fixed): path = fixed
+            case .configured(let id, let hasYears):
+                folderCount += 1
+                path = index.folders[id].map { "\(folder.libraryName)/\($0)" }
+                // Created when they are needed.
+                if hasYears, let path { expected.formUnion(TestFolder.years.map { "\(path)/\($0)" }) }
             case .folder(let id, let inFolder): path = index.folders[id].map { "\(folder.libraryName)/\($0)/\(inFolder)" }
             case .document(let id, _):
                 documentCount += 1
@@ -179,14 +194,7 @@ struct Verifier {
             expected.insert(path)
         }
         if documents.count != documentCount { problems.append("\(documents.count) documents in the index") }
-
-        for path in index.folders.values {
-            let inRoot = "\(folder.libraryName)/\(path)"
-            if disk[inRoot]?.content != .directory { problems.append("folder missing: \(path)") }
-            expected.insert(inRoot)
-            // Created when they are needed.
-            expected.formUnion(TestFolder.years.map { "\(inRoot)/\($0)" })
-        }
+        if index.folders.count != folderCount { problems.append("\(index.folders.count) folders in the index") }
         problems += disk.keys.filter { !expected.contains($0) }.sorted().map { "nobody knows \($0)" }
         return problems
     }
@@ -204,33 +212,54 @@ struct Verifier {
 
     /// The entries of a document lead from the inbox to its place without a gap, and undoing
     /// them one by one leads back. The same holds for the name of a folder.
+    ///
+    /// Entries that were interrupted count as well: they have to start at the right place, and
+    /// an undo has to name the newest move and lead back to where that one started.
     private func historyProblems(_ index: Index) -> [String] {
         var problems: [String] = []
-        let done = Dictionary(grouping: index.entries.filter { $0.state == "done" }, by: \.item)
+        let entries = Dictionary(grouping: index.entries, by: \.item)
         for original in originals {
             guard case .document(let id, let inboxName) = original.place,
                   let document = index.documents.first(where: { $0.id == id })
             else { continue }
-            var place = Index.Location(kind: "inbox", folder: nil, path: inboxName), undoable: [String] = []
-            for entry in done[id] ?? [] {
+            var place = Index.Location(kind: "inbox", folder: nil, path: inboxName), undoable: [Entry] = []
+            for entry in entries[id] ?? [] {
                 if entry.source != place { problems.append("gap in the journal before entry \(entry.sequence)") }
-                if let undone = entry.undoes {
-                    if undoable.popLast() != undone { problems.append("wrong order of undos at entry \(entry.sequence)") }
-                } else {
-                    undoable.append(entry.id)
-                }
+                // The folder is known by its ID, so its present name does not matter.
+                problems += undoProblems(entry, undoable.last) { entry.target.isPlace($0.source) }
+                guard entry.state == "done" else { continue }
+                if entry.undoes == nil { undoable.append(entry) } else { _ = undoable.popLast() }
                 place = entry.target
             }
             if document.location != place { problems.append("the journal does not lead to \(document.location)") }
             if undoable.isEmpty != (place.kind == "inbox") { problems.append("cannot be undone to the inbox: \(place)") }
         }
         for (id, path) in index.folders {
-            guard let last = done[id]?.last else { continue }
-            if last.target.name != path.split(separator: "/").last.map(String.init) {
+            var name: String?, undoable: [Entry] = []
+            for entry in entries[id] ?? [] {
+                if let name, entry.source.name != name { problems.append("gap in the journal before entry \(entry.sequence)") }
+                // The folder around it can have another name by now. It gets back only its own.
+                problems += undoProblems(entry, undoable.last) { entry.target.name == $0.source.name }
+                if entry.source.parent != entry.target.parent {
+                    problems.append("entry \(entry.sequence) moves a folder to another one")
+                }
+                guard entry.state == "done" else { continue }
+                if entry.undoes == nil { undoable.append(entry) } else { _ = undoable.popLast() }
+                name = entry.target.name
+            }
+            if let name, name != Index.Location(kind: "library", folder: nil, path: path).name {
                 problems.append("the journal does not lead to the folder \(path)")
             }
         }
         return problems
+    }
+
+    /// - Parameter leadsBack: If the target fits to the move that is undone.
+    private func undoProblems(_ entry: Entry, _ newest: Entry?, leadsBack: (Entry) -> Bool) -> [String] {
+        if (entry.kind == "undo") != (entry.undoes != nil) { return ["entry \(entry.sequence) is half an undo"] }
+        guard let undone = entry.undoes else { return [] }
+        guard let newest, newest.id == undone else { return ["wrong order of undos at entry \(entry.sequence)"] }
+        return leadsBack(newest) ? [] : ["undo \(entry.sequence) leads to \(entry.target) instead of \(newest.source)"]
     }
 
     /// A closed entry is history, and no kill may take it back.
@@ -266,22 +295,67 @@ struct Verifier {
         }
     }
 
+    /// What the next run of recovery has to report. The names are those of `RecoveryOutcome`.
+    private func outcome(of expectation: Expectation, for entry: Entry, _ index: Index) -> String {
+        switch expectation {
+        case .done: return "completed:\(entry.id)"
+        case .repeated: return "repeated:\(entry.id)"
+        case .processedAgain: return "reprocess:\(entry.item)"
+        case .inReview: return "bothFound:\(entry.id)"
+        case .leftInPlace: return "leftInPlace:\(entry.id)"
+        case .superseded:
+            let newest = index.entries.last { $0.item == entry.item }
+            return (["planned", "done"].contains(newest?.state) ? "repeated:" : "leftInPlace:") + entry.id
+        }
+    }
+
+    /// Every open entry needs exactly the right outcome, and there is none for anything else.
+    private func differences(in reported: [String]) -> [String] {
+        var additional = reported
+        let missing = unfinished.compactMap(\.outcome).filter { outcome in
+            guard let position = additional.firstIndex(of: outcome) else { return true }
+            additional.remove(at: position)
+            return false
+        }
+        return missing.map { "recovery did not report \($0)" } + additional.map { "recovery reported \($0) without a reason" }
+    }
+
     private func unmet(_ expectation: Expectation, for entry: Entry, _ index: Index) -> String? {
-        let state = index.entries.first { $0.id == entry.id }?.state
+        let now = index.entries.first { $0.id == entry.id }, state = now?.state
         let document = index.documents.first { $0.id == entry.item }
+        // Nothing else has run since, so all of these come from recovery.
+        let newer = index.entries.filter { $0.item == entry.item && $0.sequence > entry.sequence }
+        if now?.isMove(like: entry) != true { return "entry \(entry.sequence) was changed by recovery" }
+        if let other = newer.first(where: { !$0.repeats(entry) }) {
+            return "entry \(other.sequence) to \(other.target) does not repeat entry \(entry.sequence) to \(entry.target)"
+        }
         let isMet = switch expectation {
-        case .done: state == "done"
-        case .repeated:
-            state == "notMoved" && index.entries.contains {
-                $0.item == entry.item && $0.sequence > entry.sequence && $0.state == "done"
-            }
-        case .processedAgain: state == "notMoved" && document?.state == "pending"
-        case .inReview: state == "notMoved" && (document == nil || document?.state == "review")
-        case .leftInPlace, .superseded: state == "notMoved"
+        case .done: state == "done" && newer.isEmpty
+        case .repeated: state == "notMoved" && newer.last?.state == "done"
+        case .processedAgain: state == "notMoved" && newer.isEmpty && document?.state == "pending"
+        case .inReview: state == "notMoved" && newer.isEmpty && (document == nil || document?.state == "review")
+        case .leftInPlace: state == "notMoved" && newer.isEmpty
+        case .superseded: state == "notMoved"
         }
         if isMet { return nil }
         return "entry \(entry.sequence) (\(entry.kind), \(entry.cause)) should be \(expectation.rawValue), "
             + "but is \(state ?? "gone")"
+    }
+
+    private struct Unfinished {
+        /// As the kill left it.
+        let entry: Entry
+        let result: Expectation
+        /// `nil` if it is closed already.
+        let outcome: String?
+    }
+}
+
+/// A taken name gets ` (2)`, ` (3)` and so on before its extension.
+enum Suffix {
+    /// True for the wanted path itself, and for the same one with one number more.
+    static func isSame(_ path: String, orNumbered wanted: String) -> Bool {
+        path == wanted || path.replacing(/\ \(([2-9]|[1-9][0-9]+)\)(?=\.[A-Za-z]+$)/, with: "") == wanted
     }
 }
 
@@ -294,7 +368,12 @@ struct Index {
         let folder: String?
         let path: String
         var name: String? { path.split(separator: "/").last.map(String.init) }
+        var parent: [Substring] { path.split(separator: "/").dropLast() }
         var description: String { "\(kind) \(path)" }
+
+        func isPlace(_ wanted: Location) -> Bool {
+            kind == wanted.kind && folder == wanted.folder && Suffix.isSame(path, orNumbered: wanted.path)
+        }
     }
     struct Document {
         let id: String
@@ -313,6 +392,18 @@ struct Index {
         let source, target: Location
         let fileID: UInt64
         let undoes: String?
+
+        /// The same entry, whatever became of it.
+        func isMove(like other: Entry) -> Bool {
+            (kind, cause, item, fileID) == (other.kind, other.cause, other.item, other.fileID)
+                && (source, target, undoes) == (other.source, other.target, other.undoes)
+        }
+
+        /// The same move once more. Only a document can get a suffix.
+        func repeats(_ other: Entry) -> Bool {
+            (kind, cause, item, fileID) == (other.kind, other.cause, other.item, other.fileID) && source == other.source
+                && undoes == nil && (kind == "folderRename" ? target == other.target : target.isPlace(other.target))
+        }
     }
 
     /// Paths by ID.
