@@ -397,6 +397,20 @@ func knowsTheKind(name: String, kind: FileKind?) throws {
     #expect(throws: FileStoreError.accessLost) { try store.entry(at: closed.appending(path: "a.pdf")) }
 }
 
+@Test func namesItemsThatCannotBeRead() throws {
+    let folder = try TestFolder(), closed = try folder.addFolder("closed")
+    try folder.add("closed/a.pdf")
+    try folder.add("closed/.hidden")
+    #expect(Set(try store.names(in: closed)) == ["a.pdf", ".hidden"])
+    // Names can be read, but nothing about the items.
+    #expect(chmod(closed.path(), 0o400) == 0)
+    defer { chmod(closed.path(), 0o700) }
+    #expect(Set(try store.names(in: closed)) == ["a.pdf", ".hidden"])
+    #expect(throws: FileStoreError.accessLost) { try store.list(closed) }
+    #expect(throws: FileStoreError.notFound) { try store.names(in: folder["missing"]) }
+    #expect(throws: FileStoreError.other(ENOTDIR)) { try store.names(in: folder.add("a.pdf")) }
+}
+
 /// The type is known although the file cannot be opened.
 @Test func neverOpensAFile() throws {
     let folder = try TestFolder()

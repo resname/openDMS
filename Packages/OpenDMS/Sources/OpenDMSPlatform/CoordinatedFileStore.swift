@@ -32,6 +32,10 @@ public struct CoordinatedFileStore: FileStore {
         }
     }
 
+    public func names(in directory: URL) throws -> [String] {
+        try CoordinatedAccess.withoutDownloads { try Self.names(in: CoordinatedAccess.path(of: directory)) }
+    }
+
     public func entry(at url: URL) throws -> FileEntry? {
         try CoordinatedAccess.withoutDownloads { try Self.entry(at: url) }
     }

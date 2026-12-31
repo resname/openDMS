@@ -242,6 +242,11 @@ final class TestFiles: FileStore {
         if state.withLock({ $0.unreadable.contains(directory.lastPathComponent) }) { throw FileStoreError.accessLost }
         return try real.list(directory).map(adjusted)
     }
+    func names(in directory: URL) throws -> [String] {
+        try requireContent(of: directory)
+        if state.withLock({ $0.unreadable.contains(directory.lastPathComponent) }) { throw FileStoreError.accessLost }
+        return try real.names(in: directory)
+    }
     func entry(at url: URL) throws -> FileEntry? {
         beforeEntry(url)
         try requireContent(of: url.deletingLastPathComponent())
@@ -292,6 +297,7 @@ struct PoweredFiles: FileStore {
     let base: any FileStore
     let power: Power
     func list(_ directory: URL) throws -> [FileEntry] { try power.use(); return try base.list(directory) }
+    func names(in directory: URL) throws -> [String] { try power.use(); return try base.names(in: directory) }
     func entry(at url: URL) throws -> FileEntry? { try power.use(); return try base.entry(at: url) }
     func requestDownload(_ url: URL) throws { try power.use(); try base.requestDownload(url) }
     func sha256(of url: URL) async throws -> String { try power.use(); return try await base.sha256(of: url) }

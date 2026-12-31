@@ -60,6 +60,9 @@ public protocol FileStore: Sendable {
     /// All items of one level, hidden ones included, in no particular order. Never
     /// downloads, and does not follow `directory` if it is a symbolic link.
     func list(_ directory: URL) throws -> [FileEntry]
+    /// The names of what `list` returns. Unlike `list`, it does not fail because of a single item
+    /// that cannot be read, so the caller can ask for each one with `entry(at:)`.
+    func names(in directory: URL) throws -> [String]
     /// `nil` if nothing is there. Never downloads. Does not follow a link at the end of `url`.
     func entry(at url: URL) throws -> FileEntry?
     /// Asks iCloud for the content and returns at once.
@@ -90,4 +93,20 @@ public protocol FileStore: Sendable {
     /// - Parameter items: All on one volume.
     func flush(_ items: [URL]) async throws
     func sameVolume(_ a: URL, _ b: URL) throws -> Bool
+}
+
+extension FileStore {
+    /// The folder that has to be downloaded first if a call for `url` throws `.notLocal`: the
+    /// outermost placeholder on the way, or `url` itself. `nil` if there is none.
+    func placeholder(onTheWayTo url: URL) throws -> URL? {
+        var url = url
+        while true {
+            do {
+                return try entry(at: url)?.isLocal == false ? url : nil
+            } catch FileStoreError.notLocal where url.pathComponents.count > 1 {
+                // Something further out is a placeholder too.
+                url.deleteLastPathComponent()
+            }
+        }
+    }
 }
