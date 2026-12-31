@@ -11,7 +11,7 @@
 
 | Package | Content | Built with |
 |---|---|---|
-| `Packages/OpenDMS` | core, platform layer, sample documents | `swift build`, `swift test` |
+| `Packages/OpenDMS` | core, platform layer, sample documents, `opendms-crashtest` | `swift build`, `swift test` |
 | `Packages/OpenDMSMLX` | MLX classifier, `opendms-eval` | `xcodebuild`, because of the Metal shaders |
 
 Run the commands from the repository root.
@@ -31,6 +31,28 @@ together when copying the tool.
 
 Dependencies are pinned with `exact:`, and both `Package.resolved` files are
 committed. Licenses must be MIT, BSD or Apache 2.0.
+
+## Crash test (E4)
+
+```bash
+swift run --package-path Packages/OpenDMS -c release opendms-crashtest run --operations 1000 --seed 1
+```
+
+This moves 200 invented files at random in a temporary folder of its own, kills the process
+that moves them hundreds of times and checks every file each time. It takes about 90 seconds.
+Run it with seeds 1 to 5 after every change to filing, undo, recovery, the store or the file
+store.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | Nothing lost, duplicated or unresolved, and every fault point was interrupted |
+| 1 | A defect. The folder is kept, and its path, the seed and the last steps are printed |
+| 2 | No defect, but the run was too short to interrupt everything. Use more operations |
+
+A seed gives the same files and the same decisions. What a worker gets done before a kill
+after a random time depends on the machine, and everything after that can differ from run
+to run. So a failure may need several attempts with the same seed, and the kept folder is
+the better evidence.
 
 ## Evaluation tool
 

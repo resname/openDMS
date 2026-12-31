@@ -26,6 +26,14 @@ let package = Package(
             dependencies: ["OpenDMSCore"],
             resources: [.process("Resources/samples.json")]
         ),
+        .executableTarget(
+            name: "opendms-crashtest",
+            dependencies: [
+                "OpenDMSCore", "OpenDMSPlatform",
+                // Only for the verifier, which reads the database without the code under test.
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ]
+        ),
         .testTarget(name: "OpenDMSCoreTests", dependencies: ["OpenDMSCore", "OpenDMSSamples"]),
         .testTarget(name: "OpenDMSPlatformTests", dependencies: ["OpenDMSCore", "OpenDMSPlatform"]),
     ],
