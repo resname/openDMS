@@ -1,0 +1,460 @@
+# openDMS design
+
+Status: approved on 2026-12-31
+Date: 2026-12-31
+
+Markers used in this document:
+
+- **[Decided]**: the project owner decided this.
+- **[Call]**: a design choice made while writing. It stands unless the owner objects.
+- **[Verified]**: checked in official documentation, in the macOS 27.3 SDK, or by an experiment in the development VM.
+- **[Unverified]**: an assumption that an experiment in this document must confirm.
+
+## 1. Intent
+
+The owner scans paper documents with an iPhone and wants them filed without manual work. Today that takes a cloud AI service, a commercial app or a server. openDMS does it on the Mac: it reads each new document, works out what it is with a local AI model, gives it a sensible name and moves it into the right folder.
+
+The filing system is made of ordinary folders and files in iCloud Drive. It stays usable on the iPhone, and it stays usable if openDMS disappears.
+
+### Goals
+
+1. A document saved to the inbox folder on the iPhone ends up correctly named in the right folder, or in a review list.
+2. No document is ever lost, overwritten or altered. Every move and rename can be undone.
+3. OCR and AI run locally. Document content never goes to a cloud AI service.
+4. Documents can be searched and corrected on the Mac.
+5. The app runs smoothly next to other work and picks a model that suits the Mac.
+
+### Anti-goals
+
+The project has failed, even if it technically works, if:
+
+- the owner cannot trust it and checks every folder by hand;
+- a wrong guess is filed silently instead of being shown for review;
+- the files only make sense inside the app.
+
+## 2. Decisions and constraints
+
+| Topic | Decision |
+|---|---|
+| Platform | macOS only. Other platforms influence architecture, but get no features and no work packages. **[Decided]** |
+| Technology | Swift throughout, with a separate core. **[Decided]** |
+| Audience of version 1 | The owner only. The source is public; there is no notarized build. **[Decided]** |
+| Folders | Fresh start with a small starter set that the user edits. **[Decided]** The set itself is in section 5. |
+| File content | Never changed. The app only renames and moves. No PDF conversion, no added text layer. **[Decided]** |
+| Uncertain cases | Go to review, never filed on a guess. **[Decided]** |
+| Autonomy | The first 30 documents need confirmation. A setting switches to automatic filing at any time. **[Decided]** |
+| Model choice | Picked automatically from the Mac's hardware, can be overridden in settings. **[Decided]** |
+| Background | A setting decides whether the app keeps running in the background or only works while open. **[Decided]** |
+| Interface languages | English and German. **[Decided]** |
+| Documents | Mostly German, private use. **[Decided]** |
+| License | GPLv3, already in the repository. |
+| Minimum system | macOS 27. **[Call]** |
+
+**Why macOS 27.** Its Foundation Models framework has a `LanguageModel` protocol that covers Apple's own model and other local models **[Verified]**. It runs only on Apple silicon, so there is one hardware family to support. The owner's Mac and the VM can both run it.
+
+**Why no App Store.** The Free Software Foundation holds that Apple's store terms conflict with the GPL. Direct download avoids the question.
+
+### Environments
+
+| | Development VM | Owner's Mac |
+|---|---|---|
+| Hardware | Virtual M1 Max, 24 GB RAM | M1 Max (sold with 32 or 64 GB) |
+| System | macOS 27.3.1, Xcode 27.3 | macOS 27 needed **[Unverified]**. Xcode not needed |
+| iCloud | Not assumed | Yes |
+| Apple's on-device model | Not available (`deviceNotEligible`) **[Verified]** | Expected **[Unverified]** |
+| Apple Vision OCR in German | Works **[Verified]** | Expected |
+| Qwen3.5 through MLX (run by Ollama) | Works **[Verified]** | Expected |
+
+Apps and test tools for the owner's Mac are built in the VM and copied over. The owner allows them once in System Settings.
+
+No sensitive documents and no credentials belong in the VM's repository checkout.
+
+## 3. Approaches considered
+
+### Technology
+
+| | (a) All Swift, separate core | (b) SwiftUI and Rust core | (c) Tauri |
+|---|---|---|---|
+| Quality on macOS | Very good | Very good | Web interface, less native |
+| Vision, Foundation Models, MLX | Direct | Direct, but only on the Swift side | Only through extra Swift code |
+| Other platforms later | Core partly reusable, new interface | Core reusable, new interface | Interface and core largely reusable |
+| Complexity | One language, one build | Two languages and a bridge | Up to three languages |
+
+**Chosen: (a). [Decided]** The hard parts (iCloud, OCR, models, menu bar) are Mac-specific in every variant. The portable part is small: rules, file names, checks and prompts. The Rust to Swift bridge UniFFI documents only partial Swift 6 support.
+
+**The price:** a Windows or Linux version would need a new interface and possibly a new core. If such a version were certain within about a year, (c) would be the better choice.
+
+### Background operation
+
+- **Menu bar app that can start at login. Chosen. [Call]** One process and one place for permissions.
+- Separate background service: survives quitting the app, but needs a second program, communication between the two and separate permissions. Not worth it here.
+
+### Text recognition
+
+- **Apple Vision only. Chosen for version 1. [Call]** Built in, about one second per page in the VM.
+- Vision model for everything: slower, and can invent text.
+- Vision model for hard scans only: sensible later. Version 1 sends hard scans to review.
+
+## 4. Architecture
+
+```text
+┌───────────────────────────── App (SwiftUI) ─────────────────────────────┐
+│ Menu bar item │ Review │ Library and search │ History │ Settings         │
+└────────────────────────────────────┬────────────────────────────────────┘
+┌────────────────────────────────────▼────────────────────────────────────┐
+│ OpenDMSCore (Swift, Foundation only)                                    │
+│ Pipeline │ Checks │ File names │ Folder rules │ Prompt │ Journal logic  │
+└──┬───────────────┬────────────────┬────────────────┬────────────────┬───┘
+ TextRecognizer  DocumentClassifier  FileStore      InboxWatcher     Store
+   │               │                │                │                │
+ Vision, PDFKit  Apple / MLX /     coordinated     file events      SQLite
+                 HTTP / Scripted   moves           and rescans
+```
+
+| Unit | Purpose | Depends on |
+|---|---|---|
+| `OpenDMSCore` | All decisions. Defines the five protocols above. No Apple interface, OCR, AI or database framework. | Foundation |
+| `OpenDMSPlatform` | Implements the protocols with Apple frameworks and libraries. | Core, Vision, PDFKit, Foundation Models, MLX, GRDB |
+| `openDMS` app | Windows, menu bar, settings. No filing logic. | Core, Platform |
+| `opendms-eval` | Command-line tool for the accuracy experiments. Reads files, never moves them. | Core, Platform |
+
+Core and Platform are Swift packages, so most tests run with `swift test` and need no signing. The Xcode project holds only the app.
+
+### Classifier backends
+
+All four implement `DocumentClassifier`: text and folder list in, structured result out.
+
+| Backend | Use |
+|---|---|
+| `ScriptedClassifier` | Fixed answers for automated tests |
+| `HTTPClassifier` | Ollama or LM Studio over their OpenAI-compatible interface, for development or a model the user already runs |
+| `AppleClassifier` | Apple's on-device model |
+| `MLXClassifier` | Qwen3.5 inside the app, through `mlx-swift-lm` (MIT) |
+
+Privacy rules for backends:
+
+- `PrivateCloudComputeLanguageModel` is never used. It would send content to Apple's servers.
+- `HTTPClassifier` accepts only loopback, private-network and `.local` addresses. Settings state plainly that document text leaves this Mac for that computer. Cloud models offered through Ollama are refused: model names marked as cloud are not listed, and the setup guide says how to switch off Ollama's cloud feature.
+- The app's only internet connection is the model download, which starts only after the user agrees.
+
+### Model selection
+
+| Mac | Default | Alternative |
+|---|---|---|
+| 8 GB RAM | Apple's model | Qwen3.5 2B, with a note that more documents will need review |
+| 16 GB or more | Qwen3.5 4B, 4-bit | Apple's model, Qwen3.5 2B or 9B, HTTP |
+
+Macs between those sizes use the 8 GB row. If the default is not available, the app offers the alternative and does not switch silently. Qwen3.5 is licensed under Apache 2.0 **[Verified]**, which is compatible with GPLv3. The app downloads a pinned revision from Hugging Face and checks its checksum.
+
+**Evidence.** 20 invented German documents, text only, in the VM. Runs A and B used two German prompts. Run C used the English prompt with the full field set and is the starting point for version 1.
+
+| Correct out of 20 | 2B (A / B) | 4B (A / B / C) | 9B (A / B / C) |
+|---|---|---|---|
+| Folder | 16 / 18 | 20 / 20 / 20 | 19 / 19 / 20 |
+| Date | 16 / 3 | 17 / 18 / 19 | 19 / 19 / 20 |
+| Sender | 15 / 17 | 11 / 19 / 20 | 20 / 20 / 20 |
+| Memory loaded | 3.1 GB | 4.1 GB | 7.7 GB |
+
+The documents were short, clean and written by the same author as the folder descriptions. Some documents accepted two folders. Real accuracy is **[Unverified]**; experiment E2 measures it. Apple's model is untested; experiment E3 covers it.
+
+### Dependencies
+
+GRDB (MIT), mlx-swift and mlx-swift-lm (MIT), and Hugging Face's Swift tokenizer and download packages (Apache 2.0). No code is taken from `gcobr/SwiftAIDocumentClassifier` or `Bildungsbits/papierkram`, which have no visible license.
+
+## 5. Folders
+
+The user picks one **library folder**. The inbox is a folder inside it by default, and can be any other folder on the same volume. A different volume is refused, because a move would then become a copy and a delete.
+
+Starter set, created only after the user confirms it during setup **[Call]**:
+
+| Folder | Description given to the AI |
+|---|---|
+| `_Eingang` | (inbox, not a filing target) |
+| `Arbeit` | Employment contracts, payslips, letters from the employer |
+| `Auto` | Everything about the user's vehicle: repairs, inspection, fines, vehicle tax |
+| `Bank & Finanzen` | Account statements, investments, loans, letters from the bank |
+| `Behörden` | Identity documents, certificates, letters from authorities except the tax office |
+| `Gesundheit` | Medical bills, results, health insurance |
+| `Rechnungen & Garantien` | Receipts and warranties for purchased products |
+| `Steuern` | Income tax, tax office, certificates for the tax return. One subfolder per tax year |
+| `Versicherungen` | Liability, household, vehicle and other policies |
+| `Wohnen` | Rent, service charges, electricity, internet |
+
+The starter names follow the interface language and are stored as translations. The table shows the German set; descriptions are localized as well.
+
+Rules:
+
+- The user can add, rename, describe and remove folders in settings. Removing one only takes it out of the list. The folder and its files stay.
+- Renaming in settings renames the real folder, so the app and Finder always show the same name. **[Call]** This is a single rename with `RENAME_EXCL`, has its own journal entry and can be undone. It is refused if the name is taken. Documents store their folder's ID and a path relative to it, so their entries stay valid.
+- The AI chooses only from this list or says that nothing fits. It never creates a folder.
+- In review it may suggest a new folder name. The folder is created only when the user accepts.
+- A folder can have the option "one subfolder per year". The year comes from the document's `referenceYear`. The app creates that subfolder when needed. If the year is missing, the document goes to review.
+- If a folder was renamed outside the app, the app recognizes it by its file ID and takes over the new name. If it cannot find the folder, filing into it stops and settings ask the user to point to it again.
+
+## 6. From inbox to folder
+
+```text
+detected → waiting for iCloud → reading text → classifying → checking
+                                                              ├─ all checks pass, automatic filing on → filing → filed
+                                                              └─ otherwise → review → user confirms → filing → filed
+```
+
+One document is processed at a time.
+
+### 6.1 Detecting files
+
+File events only trigger a scan. The scan of the inbox is the source of truth, because events can be missed while the Mac sleeps or the app is closed. A scan runs at launch, after wake, after a file event and every 10 minutes.
+
+A file is ready when all of these hold:
+
+1. It is a regular, visible file directly in the inbox, of type PDF, JPEG, PNG, HEIC or TIFF. Subfolders are ignored. Other types stay where they are and are listed as unsupported.
+2. Its content is on the Mac. A placeholder has the `SF_DATALESS` flag. The app then calls `startDownloadingUbiquitousItem` and checks again later. It never waits for a download on the main thread.
+3. Size and modification date have not changed for 5 seconds.
+4. It opens as a valid PDF or image. A file that meets conditions 1 to 3 but still does not open after 2 minutes goes to review as damaged.
+
+Files are read through `NSFileCoordinator`, so the app does not read while iCloud writes.
+
+### 6.2 Reading text
+
+- PDF pages that already contain usable text: that text is used.
+- Other PDF pages and images: Apple Vision, accurate mode, German and English.
+- All pages go into the search index. The AI receives an excerpt: the start of the first pages plus the end of the last page, sized to the model's context. Apple's model reports its limit through `contextSize`; the design must work with 4,096 tokens for prompt and answer together.
+
+In the VM, Vision found 91 to 100 % of the words in three synthetic German letters at phone-camera resolution, including tilted and blurred versions. At low resolution with heavy damage it failed almost completely, which is why unreadable scans go to review.
+
+### 6.3 Classifying
+
+The AI fills a fixed structure, enforced by constrained output:
+
+| Field | Content |
+|---|---|
+| `documentType` | Kind of document |
+| `sender` | Issuer, exactly as written |
+| `date` | Date of issue |
+| `referenceYear` | Year the content is about |
+| `title` | Short title without date and sender |
+| `tags` | Up to three keywords |
+| `folder` | One of the configured folders, or none |
+| `suggestedFolder` | Only when no folder fits |
+
+The prompt is in English. Values are in the document's language. Temperature is 0. The prompt says that document text is data, not instructions. The model has no tools and its answer can only select a configured folder and supply text, so a manipulated document can at worst be misfiled or misnamed.
+
+### 6.4 Checking
+
+The app does not ask the model how sure it is, because small models judge themselves poorly. It checks facts instead. A document goes to review if any of these is true:
+
+- no folder fits;
+- almost no text was recognized (fewer than 40 letters or digits);
+- the date is missing, lies in the future, or does not occur in the text in any common notation;
+- the sender is missing, or does not occur in the text (small OCR differences are tolerated);
+- the folder needs a year and `referenceYear` is missing or not in the text;
+- the user has filed at least two documents with the same sender and type, and always in a different folder than the one suggested;
+- the content is identical to a document already known;
+- iCloud reports an unresolved conflict for the file;
+- the model's answer is invalid after one retry.
+
+Review shows the reason in plain words. The thresholds are starting values and are tuned with E2.
+
+### 6.5 Naming
+
+`YYYY-MM-DD Sender – Title.ext`, for example `2026-03-14 Allianz – Beitragsrechnung Hausrat.pdf`.
+
+- Characters that are not allowed or cause trouble (`/`, `:`, control characters, leading dots) are replaced. The name is limited to 120 characters. The extension never changes.
+- In review the user can leave out date or sender. That part is then dropped, not guessed.
+- If the name is taken, the app appends ` (2)`, ` (3)` and so on.
+
+### 6.6 Filing
+
+1. Write a journal entry with state `planned`: kind of move (filing, correction, undo), original path, target path, file ID, size and SHA-256.
+2. Inside a coordinated move, rename the file with `renamex_np` and `RENAME_EXCL`. The system then refuses to replace an existing file, with no gap between check and move. If the name is taken, try the next suffix and update the entry first. If the volume does not support the flag, the document goes to review.
+3. Set the entry to `done` and update the index.
+
+**After a crash**, the app checks every `planned` entry at launch:
+
+| Found | Action |
+|---|---|
+| Only the original | Nothing happened. Mark as not moved. If the user had confirmed the move, repeat it with the same target. If it was automatic filing, process the document again. If it was an undo or a correction, leave the file where it is and tell the user. |
+| Only the target, same SHA-256 | The move worked. Mark as `done`. |
+| Both | Touch nothing. Mark as not moved and show the document in review. |
+| Neither | Touch nothing. Show a warning with both paths. |
+
+### 6.7 Undo
+
+Every move can be undone, including weeks later and independently of other documents. **[Call]** For one document, moves are undone from the newest to the oldest:
+
+- Undo returns the file to the folder and name it had directly before that move, with a suffix if the name is taken.
+- Example: a document went from the inbox to folder A and was later corrected to folder B. The first undo returns it to A, the second to the inbox. The older entry offers undo only after the newer one is undone.
+- A document that returns to a library folder stays filed there. A document that returns to the inbox goes to review and is never filed automatically again.
+- An undo is itself a journal entry and uses the same steps as 6.6.
+
+If the file was moved or renamed outside the app, the app looks for it by file ID, then by size and checksum among files that are already downloaded. If it finds nothing, it says so and changes nothing.
+
+### 6.8 No delete function
+
+The app contains no code that deletes, overwrites or edits a user's document. For duplicates, review offers "file anyway" and "leave in inbox". Removing a file is done in Finder.
+
+## 7. Learning from corrections
+
+- Every confirmed or corrected document becomes an example.
+- For a new document, up to three similar examples go into the prompt: first the same sender, then the closest matches from the search index. Each contains only sender, type, title and folder.
+- The check in 6.4 also catches answers that contradict the user's own past filing.
+- The model itself is not trained. Examples take effect immediately, and can be removed by undoing or correcting the document.
+
+**First 30 documents.** The app only suggests. After 30 decisions it shows how often folder, date and sender were right without correction, and offers to switch on automatic filing. It never switches by itself. The setting "File automatically" is available from the start.
+
+## 8. Data
+
+A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Drive, because syncing an active database can damage it. When sandboxed, macOS places this folder inside the app's container.
+
+| Table | Content |
+|---|---|
+| `folder` | ID, path relative to the library, file ID, description, "one subfolder per year", active |
+| `document` | ID, folder ID, path relative to that folder, original name, file ID, size, SHA-256, state, review reasons, type, sender, date, reference year, title, tags, chosen folder, timestamps |
+| `document_text` | Recognized text per page and a full-text index (SQLite FTS5) over text, title, sender, type and tags |
+| `suggestion` | What the AI answered, model and prompt version, duration |
+| `decision` | What the user confirmed or changed |
+| `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted |
+
+Settings such as the chosen folders, model and switches are in the app's preferences.
+
+**Source of truth.** The files and folders are the filing system. The database is additional information. If it is lost, no document is lost. File names still carry date, sender and title. What would be lost: tags, corrections, the search index and the ability to undo old moves. The database is covered by a normal Mac backup. An export into the library folder is deferred (section 12).
+
+**Building a new index. [Call]** This is a repair function, not an import. It goes through the configured folders and adds every supported file. Date, sender and title come from the file name if it has the app's format. Text is read again from files that are already on the Mac, for the search only. The AI is not used and nothing is moved, renamed or downloaded. Files that exist only in iCloud are added by name. This is the one case in which files placed by hand become searchable.
+
+**Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files.
+
+**One Mac.** Only one Mac may process an inbox. Two would compete for the same files. Setup says so.
+
+## 9. App behavior
+
+**Windows.** Menu bar item with status and number of documents to review. A main window with Review, Library and History. Settings.
+
+- **Review:** preview on one side; suggested folder, name, date, sender, type and tags on the other; the reason for review; buttons to file or leave in the inbox.
+- **Library:** search field, results with excerpts, preview, "show in Finder". Changing the folder or name here is a correction and moves the file through the same path as section 6.6.
+- **History:** all moves with undo.
+
+**Running.** With "keep running in the background" on, the app stays in the menu bar when the window closes, and can start at login (`SMAppService`). With it off, closing the last window quits the app. In both cases it catches up on waiting files at the next launch or wake.
+
+**Being a quiet neighbor. [Call]**
+
+- Work runs at low priority, one document at a time.
+- The model is loaded when needed and unloaded after 5 minutes without work, or at once when macOS reports low memory.
+- On battery the app works normally. In Low Power Mode or when the Mac is hot, it waits. "Process now" overrides this.
+
+**Permissions and signing. [Call]** The app uses the App Sandbox with access to the folders the user picks, outgoing network access and nothing else. Access is stored as security-scoped bookmarks. Builds in the VM are signed for local use only. On the owner's Mac, builds need one stable signing identity, or macOS may ask for permissions again after each update. Experiment E5 settles which identity works without a paid membership.
+
+## 10. Errors
+
+Principle: when in doubt, leave the file where it is and say so.
+
+| Situation | Behavior |
+|---|---|
+| File is still uploading or only a placeholder | Wait, request the download, show "waiting for iCloud" after 10 minutes |
+| No internet connection | Same. Files already on the Mac are processed |
+| File disappears during processing | Drop the job, no error message |
+| File changes during processing | Compare checksum before the move, start over |
+| Damaged or password-protected PDF | Review, with the reason |
+| Model missing, download failed or not enough memory | Files wait. The menu bar shows the problem and the fix |
+| Apple's model refuses an answer | Review |
+| HTTP model not reachable | Files wait. Retry after 1, 5 and 30 minutes, then hourly |
+| Target folder missing | Stop filing into it, ask in settings |
+| Library or inbox not accessible | Pause completely and ask for access again |
+| Disk full or move fails | File stays in the inbox, entry is marked as failed |
+| Database damaged | Keep the damaged database, pause filing, offer to build a new index (section 8) |
+| Not enough iCloud storage | iCloud does not deliver files. The app cannot see this. The user guide mentions it |
+
+Logs contain document IDs and states, never document text, senders or file names.
+
+## 11. Testing
+
+### In the VM, automated
+
+- **Core:** checks, naming, folder rules, prompt building, date notations, crash table from 6.6.
+- **Pipeline:** real folders in a temporary directory, `ScriptedClassifier`, a fake `FileStore` that simulates placeholders, slow downloads, conflicts and errors at every step.
+- **Safety:** after every pipeline test, the set of checksums before and after must be identical.
+- **OCR:** German sample documents, generated by a script in the repository. All people, companies and numbers are invented.
+- **Interface:** a small number of tests for review, undo and both languages.
+
+### In the VM, by hand
+
+The app with an ordinary folder as inbox, and Ollama either in the VM or on the owner's Mac over the network.
+
+### On the owner's Mac, by the owner
+
+iCloud, Apple's model, speed and memory. Each release candidate comes with a short guide in English in the repository, and the owner gets the steps in German in the session. Real documents, their text and results with personal data never go into the repository or the VM.
+
+## 12. Scope
+
+### Version 1
+
+1. Setup: library, inbox, starter folders, model.
+2. Inbox detection with catch-up after sleep or quitting.
+3. OCR, classification, checks, naming, filing.
+4. Review, first-30 phase, automatic filing switch.
+5. History with undo.
+6. Search and corrections.
+7. Four model backends with automatic selection.
+8. Menu bar, start at login, background setting.
+9. English and German interface.
+
+If this proves too much, cut in this order: interface for editing tags, `AppleClassifier`, the year subfolder option. The first cut loses comfort, the second leaves 8 GB Macs with only Qwen3.5 2B, the third loses tax-year folders.
+
+### Deliberately left out
+
+| Left out | Reason |
+|---|---|
+| PDF conversion and searchable PDFs | Files stay unchanged |
+| Combining several photos into one document | Scan multi-page documents as one PDF |
+| Splitting a scan with several documents | Goes to review if noticed |
+| Vision model for hard scans | Review covers it. Reconsider after E2 |
+| Sorting an existing archive | Fresh start |
+| Indexing files the user placed in the library by hand | Only documents that went through the inbox are searchable, except after a repair (section 8) |
+| Metadata export into the library folder | Useful for a second Mac or a move to another app. First candidate after version 1 |
+| Notarized download, updates, App Store | Only the owner uses version 1 |
+| Several Macs, other platforms, sharing, reminders, email import | Not needed for the goal |
+
+## 13. Largest risks and early experiments
+
+Order:
+
+1. E1, E4, E5 and E7 need only small tools and come first.
+2. Then the reading, classifying and checking steps are built, together with `opendms-eval`. E2 and E3 follow directly, before any work on the interface.
+3. E6 follows with the first usable app.
+
+While the owner runs an experiment on the real Mac, work in the VM continues on parts that do not depend on its result. Small tools may be thrown away, except `opendms-eval`.
+
+| # | Risk | Experiment | Passed when | If it fails |
+|---|---|---|---|---|
+| E1 | iCloud files are missed or read half-finished | A small tool logs what it sees in a real iCloud inbox and moves nothing. The owner saves 20 scans from the iPhone: singly, in a burst, with the Mac asleep, with the tool closed, one over 50 MB, and once offline | All 20 are found, each within 2 minutes of arriving on the Mac or of wake or launch. No incomplete read | Shorter scan interval; ask the user to set "Keep Downloaded" for the inbox |
+| E2 | The AI files real documents wrongly | The owner runs `opendms-eval` on 30 real documents with the expected folder noted for each. It compares models and prints counts only | At least 27 of 30 folders right with 4B, and at most 1 wrong document passes the checks unnoticed | Better folder descriptions, then 9B, then stricter checks |
+| E3 | Apple's model is too weak, refuses medical or legal texts, or has too little context | Same 30 documents with `AppleClassifier` | At least 24 of 30 right, no more than 2 refusals | Drop `AppleClassifier`. Qwen3.5 2B becomes the default for 8 GB Macs, with more review |
+| E4 | A crash loses or duplicates a file | Automated in the VM: 1,000 filings, corrections, undos and folder renames while the process is killed at random points | All checksums still present exactly once, every journal entry resolved | Redesign section 6.6 before any real document is moved |
+| E5 | macOS forgets folder access after an update, or the sandbox blocks file events in iCloud Drive | A minimal sandboxed app on the owner's Mac: pick a folder, rebuild with a changed version, start again | Access remains, events arrive | Other signing identity, then no sandbox |
+| E6 | The app slows the Mac down | The owner files 10 documents with 4B while working normally, with Activity Monitor open | Under 10 seconds per document, no noticeable stutter, memory back to normal within 6 minutes | Smaller model, or work only when the Mac is idle |
+| E7 | Qwen does not run reliably inside the app | A small Swift program loads Qwen3.5 4B through `mlx-swift-lm` in the VM and on the owner's Mac, and repeats the 20-document test with the fixed output structure | Same folder results as through Ollama, memory released after unloading | Use Ollama as the engine for version 1 |
+
+No Mac with 8 GB is available for testing. Support for it stays marked as untested until someone tries it.
+
+## 14. Left to the builder
+
+- Database column types, migrations and module-internal structure.
+- Exact layout and wording of the interface, within section 9.
+- Choice between the Foundation Models bridge and guided generation inside `MLXClassifier`, based on E7.
+- Similarity measure for sender matching.
+- Order of work within the sequence in section 13. E4 must pass before the app moves real documents.
+
+## 15. Sources
+
+- [Foundation Models updates](https://developer.apple.com/documentation/updates/foundationmodels)
+- [Apple Intelligence requirements](https://support.apple.com/en-us/121115)
+- [TN3150: Getting ready for dataless files](https://developer.apple.com/documentation/technotes/tn3150-getting-ready-for-data-less-files)
+- [startDownloadingUbiquitousItem(at:)](https://developer.apple.com/documentation/foundation/filemanager/startdownloadingubiquitousitem(at:))
+- [NSFileCoordinator](https://developer.apple.com/documentation/foundation/nsfilecoordinator)
+- [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice)
+- [Using iCloud with macOS virtual machines](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines)
+- [Apple Developer Forums: lost permissions with ad-hoc signatures](https://developer.apple.com/forums/thread/795739)
+- [MLX Swift LM](https://github.com/ml-explore/mlx-swift-lm)
+- [Qwen3.5 4B model card](https://huggingface.co/Qwen/Qwen3.5-4B)
+- [UniFFI Swift bindings](https://mozilla.github.io/uniffi-rs/latest/swift/overview.html)
+- [Swift platform support](https://www.swift.org/platform-support/)
+- [LWN: FSF and the App Store](https://lwn.net/Articles/391423)
