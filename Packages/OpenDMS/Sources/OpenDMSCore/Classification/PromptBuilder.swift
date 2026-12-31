@@ -1,6 +1,6 @@
 public enum PromptBuilder {
     /// Raise this with every change to the prompt.
-    public static let version = "en-1"
+    public static let version = "en-2"
     public static let noFolder = "NONE"
 
     /// Goes after the instructions if the first answer was unusable. A model that always picks the
@@ -13,17 +13,17 @@ public enum PromptBuilder {
         let folderLines = folders
             .map { "- \($0.name): \($0.details.onOneLine)" }
             .joined(separator: "\n")
-        // The fixed text scored best in planning. Keep it word for word.
+        // Every change can spoil other answers. Measure it with `opendms-eval invented`.
         var instructions = """
             You file scanned documents into folders. The documents are mostly German. Folders:
             \(folderLines)
-            - \(noFolder): no folder clearly fits, or the text is unreadable
+            - \(noFolder): no folder is about this subject, or it is advertising without a contract, or the text is unreadable
             Fill in the JSON fields:
             documentType: kind of document, in the document's language.
-            sender: the organization or person who issued the document, exactly as written, without the address. Empty if none.
-            date: the date the document was issued, as YYYY-MM-DD. Not a due date, service date or billing period. Empty if none.
-            referenceYear: the year the content is about (for example the tax year), or empty.
-            title: short title in the document's language, without date and sender.
+            sender: the organization or person who issued the document, as written in its head or signature: only the name, without address, slogan or person in charge. Not a company that the document is only about. Empty if none.
+            date: the day this document itself was issued, as YYYY-MM-DD. It usually stands at the top, after a place name or "Datum", or beside the signature. Not the date of a payment, period, treatment, purchase or deadline, and not of another document that is mentioned. Empty if there is no such date.
+            referenceYear: the year the content is about, for example the tax year of an assessment or the year of a donation, or empty.
+            title: 2 to 6 words in the document's language that say what it is about, without date and sender.
             tags: up to 3 short keywords in the document's language.
             folder: exactly one of the folders above.
             suggestedFolder: only if folder is \(noFolder) and the text is readable, a short name for a new folder. Otherwise empty.
