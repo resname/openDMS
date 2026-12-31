@@ -239,26 +239,13 @@ public actor Filer {
         return folder
     }
 
-    /// `nil` if there is no folder. Follows no link on the way, because it could lead out of
-    /// the library.
-    private func folder(at path: RelativePath) throws -> FileEntry? {
-        var item: FileEntry?
-        for count in 1...max(path.names.count, 1) {
-            item = try finder.entry(at: path.prefix(count).url(in: roots.library))
-            guard item?.isDirectory == true else { return nil }
-        }
-        return item
-    }
-
-    /// `nil` also if the index has a wrong path, and another folder of the list is there.
+    /// `nil` if there is no folder at this path, or another one than this.
     private func directory(of folder: Folder, at path: RelativePath, _ folders: [Folder]) throws -> FileEntry? {
-        guard let item = try self.folder(at: path) else { return nil }
-        // An unknown ID says nothing, because iCloud can change it. The one of another folder does.
-        // Only a folder without an ID can be one that was taken out of the list and added again.
-        let isOther = folder.fileID != item.fileID && folders.contains {
-            $0.id != folder.id && $0.fileID == item.fileID && ($0.isActive || folder.fileID != nil)
-        }
-        return isOther ? nil : item
+        guard let item = try finder.directory(of: folder, at: path, folders) else { return nil }
+        // The ID can be new. But if the folder is somewhere else, the user has renamed it and made
+        // another one with the old name.
+        if let id = folder.fileID, id != item.fileID, try finder.path(ofFolderWithID: id) != nil { return nil }
+        return item
     }
 
     private func requireFolder(of target: Location, _ folders: [Folder]) throws {
@@ -307,14 +294,13 @@ public actor Filer {
     /// - Throws: Only an error of the store.
     private func flush(_ entry: JournalEntry) async throws {
         let folders = try store.folders()
-        guard let source = roots.url(for: entry.source, folders: folders),
-              let target = roots.url(for: entry.target, folders: folders)
-        else { return }
-        var items = [target, source.deletingLastPathComponent()]
+        // One of them can have no place anymore. The other one still has to be put on the disk.
+        let source = roots.url(for: entry.source, folders: folders)?.deletingLastPathComponent()
+        var items = [roots.url(for: entry.target, folders: folders), source].compactMap { $0 }
         if let path = RelativePath(of: entry.target, folders: folders)?.parent {
             // Any of them can be new.
             items += (0...path.names.count).map { path.prefix($0).url(in: roots.library) }
-        } else {
+        } else if entry.target.isInInbox {
             items.append(roots.inbox)
         }
         try? await files.flush(items)

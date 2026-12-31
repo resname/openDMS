@@ -6,6 +6,8 @@ enum Schema {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { try $0.execute(sql: v1) }
         migrator.registerMigration("v2") { try $0.execute(sql: v2) }
+        // Depends only on v1, so it can come before or after any other.
+        migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
         return migrator
     }
 

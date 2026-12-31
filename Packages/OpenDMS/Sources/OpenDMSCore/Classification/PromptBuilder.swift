@@ -7,7 +7,7 @@ public enum PromptBuilder {
 
     public static func instructions(folders: [FolderChoice], examples: [FilingExample]) -> String {
         let folderLines = folders
-            .map { "- \($0.name): \($0.details.onOneLine)" }
+            .map { "- \($0.name.onOneLine): \($0.details.onOneLine)" }
             .joined(separator: "\n")
         // The fixed text scored best in planning. Keep it word for word.
         var instructions = """
@@ -29,7 +29,7 @@ public enum PromptBuilder {
             instructions += "\n\nEarlier decisions by the user:"
             for example in examples.prefix(maxExamples) {
                 instructions += "\n\(example.sender.onOneLine) | \(example.documentType.onOneLine)"
-                    + " | \(example.title.onOneLine) -> \(example.folder)"
+                    + " | \(example.title.onOneLine) -> \(example.folder.onOneLine)"
             }
         }
         return instructions

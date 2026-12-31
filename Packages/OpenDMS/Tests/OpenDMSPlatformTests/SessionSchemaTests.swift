@@ -34,6 +34,12 @@ private func property(_ name: String, in schema: [String: Any]) throws -> [Strin
     #expect(folder["enum"] as? [String] == ["NONE", "Auto", "Wohnen"])
 }
 
+/// A folder can get this name in Finder. Then no document can be filed into it, but all others can.
+@Test func allowsAFolderWithTheNameNone() throws {
+    let folder = try property("folder", in: schemaJSON(folders: ["Auto", "NONE"]))
+    #expect(Set(try #require(folder["enum"] as? [String])) == ["NONE", "Auto"])
+}
+
 @Test func allowsAtMostThreeTags() throws {
     let tags = try property("tags", in: schemaJSON(folders: ["Auto", "Wohnen"]))
     #expect(tags["type"] as? String == "array")

@@ -190,7 +190,10 @@ Rules:
 - The AI chooses only from this list or says that nothing fits. It never creates a folder.
 - In review it may suggest a new folder name. The folder is created only when the user accepts.
 - A folder can have the option "one subfolder per year". The year comes from the document's `referenceYear`. The app creates that subfolder when needed. If the year is missing, the document goes to review.
-- If a folder was renamed outside the app, the app recognizes it by its file ID and takes over the new name. If it cannot find the folder, filing into it stops and settings ask the user to point to it again.
+- If a folder was renamed or moved outside the app, the app recognizes it by its file ID and takes over the new place. If folders have swapped their names, all of them are corrected in one step. If it cannot find the folder, filing into it stops and settings ask the user to point to it again. **[Call]** A folder in the trash, in a hidden folder or in the inbox counts as not found. If another folder has its place by now, it leaves the list and has no path, and settings keep asking. The app never puts a folder back into the list on its own.
+- If a folder with a new file ID has the name of one in the list, and the known one is nowhere, it is the same folder: iCloud can change the ID, and the user can create a folder again. If the known one is somewhere else, nothing goes into the new one. **[Call]**
+- A folder that the user adds again after removing it is the same folder, with its documents. **[Call]**
+- The name `NONE` is refused, because it is how the model says that no folder fits. If two folders look the same to the model, for example because one has a space at the end, the document goes to review. **[Call]**
 
 ## 6. From inbox to folder
 
@@ -344,7 +347,7 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 
 | Table | Content |
 |---|---|
-| `folder` | ID, path relative to the library, file ID, description, "one subfolder per year", active |
+| `folder` | ID, path relative to the library, file ID, description, "one subfolder per year", active, last path of a folder that the app has lost |
 | `document` | ID, folder ID, path relative to that folder, original name, file ID, size, SHA-256, state, review reasons, type, sender, date, reference year, title, tags, chosen folder, timestamps |
 | `document_text` | Recognized text per page and a full-text index (SQLite FTS5) over text, title, sender, type and tags |
 | `suggestion` | What the AI answered, model and prompt version, duration |

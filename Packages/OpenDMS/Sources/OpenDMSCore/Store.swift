@@ -5,6 +5,7 @@ import Foundation
 public protocol Store: Sendable {
     /// Also those that the user took out of the list, because documents refer to them.
     func folders() throws -> [Folder]
+    /// Not for a new path: what is inside would stay behind. See `saveAll`.
     func save(_ folder: Folder) throws
     func document(_ id: DocumentID) throws -> Document?
     func save(_ document: Document) throws
@@ -44,6 +45,13 @@ public protocol Store: Sendable {
 }
 
 extension Store {
+    /// Saves folders with their real paths, all or nothing, and everything inside moves along.
+    ///
+    /// - Parameter before: All folders with their old paths.
+    func saveAll(_ folders: [Folder], before: [Folder]) throws {
+        try finishCheck(of: [], notMoved: [], document: nil, folders: folders.innermostFirst(in: before))
+    }
+
     /// Goes through the whole journal, newest first.
     func firstEntry(where matches: (JournalEntry) -> Bool) throws -> JournalEntry? {
         var sequence: Int64?

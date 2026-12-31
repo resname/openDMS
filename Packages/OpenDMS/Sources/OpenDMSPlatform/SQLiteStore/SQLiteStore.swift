@@ -54,7 +54,7 @@ public final class SQLiteStore: Store {
             Folder(
                 id: FolderID(rawValue: try row.value("id")), path: try row.value("path"), fileID: try row.fileID(),
                 details: try row.value("details"), subfolderPerYear: try row.value("subfolder_per_year"),
-                isActive: try row.value("is_active"))
+                isActive: try row.value("is_active"), lostPath: try row.optional("lost_path"))
         }
     }
 
@@ -63,6 +63,7 @@ public final class SQLiteStore: Store {
             "id": folder.id.rawValue.uuidString, "path": folder.path.precomposedStringWithCanonicalMapping,
             "file_id": folder.fileID.map(Int64.init(bitPattern:)), "details": folder.details,
             "subfolder_per_year": folder.subfolderPerYear, "is_active": folder.isActive,
+            "lost_path": folder.lostPath?.precomposedStringWithCanonicalMapping,
         ], db)
     }
 
