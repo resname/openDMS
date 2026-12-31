@@ -39,7 +39,7 @@ swift run --package-path Packages/OpenDMS -c release opendms-crashtest run --ope
 ```
 
 This moves 200 invented files at random in a temporary folder of its own, kills the process
-that moves them hundreds of times and checks every file each time. It takes about two minutes.
+that moves them hundreds of times and checks every file each time. It takes two to four minutes.
 Run it with seeds 1 to 5 after every change to filing, undo, recovery, the store or the file
 store.
 

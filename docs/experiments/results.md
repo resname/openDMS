@@ -9,7 +9,7 @@ The experiments are described in section 13 of the
 | # | Question | Guide | Status | Date | Result |
 |---|---|---|---|---|---|
 | E1 | Are all scans in iCloud Drive found in time and read completely? | [E1](E1-icloud-inbox.md) | simulated in the VM without iCloud, open with real iCloud | 2026-12-31 | see below |
-| E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,745 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
+| E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,693 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
 | E5 | Does the app keep its folder access after an update? | [E5](E5-folder-access.md) | simulated in the VM, open on the owner's Mac | 2026-12-31 | see below |
 | E7 | Does Qwen run reliably inside the app? | [E7](E7-qwen-in-app.md) | passed in the VM, open on the owner's Mac | 2026-12-31 | see below |
 
@@ -23,17 +23,17 @@ downloads were too slow, the owner and the developer decide together.
 `opendms-crashtest` files, corrects, undoes and renames at random with 200 invented files
 in a temporary folder, while the process is killed with `SIGKILL`. Release build, all five
 seeds at the same time, on a virtual M1 Max with 8 cores that also did other work. Repeated
-after every move was put on the disk before its entry becomes `done`.
+after the last changes to recovery, undo and the check of finished moves.
 
 | Seed | Operations | Kills | With an open entry | Lost | Duplicated | Unresolved | Checks | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 1000 | 268 | 227 | 0 | 0 | 0 | 506 | 114 |
-| 2 | 1000 | 379 | 310 | 0 | 0 | 0 | 699 | 140 |
-| 3 | 1000 | 398 | 335 | 0 | 0 | 0 | 748 | 144 |
-| 4 | 1000 | 350 | 296 | 0 | 0 | 0 | 643 | 133 |
-| 5 | 1000 | 350 | 290 | 0 | 0 | 0 | 663 | 134 |
+| 1 | 1000 | 341 | 281 | 0 | 0 | 0 | 646 | 191 |
+| 2 | 1000 | 379 | 312 | 0 | 0 | 0 | 701 | 199 |
+| 3 | 1000 | 391 | 320 | 0 | 0 | 0 | 742 | 201 |
+| 4 | 1000 | 244 | 205 | 0 | 0 | 0 | 464 | 155 |
+| 5 | 1000 | 338 | 272 | 0 | 0 | 0 | 650 | 188 |
 
-"With an open entry" counts the kills that left recovery something to do, 1,458 of 1,745.
+"With an open entry" counts the kills that left recovery something to do, 1,390 of 1,693.
 The others came before the journal entry, after `done`, between two operations, or in
 recovery after it had closed the entry in another way, for example as not moved.
 
@@ -42,17 +42,17 @@ recovery, and while every document is finally undone step by step back to the in
 result of an operation is compared with what was asked for, and everything that recovery
 does and reports with the table in section 6.6 of the design.
 
-**Where the process was killed**, all seeds together. 872 kills came exactly at a fault
-point, 873 after a random time of 0 to 40 ms:
+**Where the process was killed**, all seeds together. 849 kills came exactly at a fault
+point, 844 after a random time of 0 to 40 ms:
 
 | Interrupted | Operations started | After the entry | After a new suffix | After the move | Before `done` | Timed |
 |---|---|---|---|---|---|---|
-| Filing | 1780 | 69 | 115 | 75 | 75 | 232 |
-| Correction | 1307 | 54 | 78 | 51 | 63 | 143 |
-| Undo of a move | 1057 | 36 | 15 | 42 | 45 | 156 |
-| Folder rename | 657 | 21 | – | 13 | 21 | 76 |
-| Undo of a folder rename | 199 | 7 | – | 6 | 11 | 19 |
-| Recovery | – | 21 | – | 28 | 26 | 202 |
+| Filing | 1729 | 66 | 104 | 71 | 69 | 222 |
+| Correction | 1337 | 47 | 82 | 53 | 53 | 162 |
+| Undo of a move | 1067 | 38 | 21 | 48 | 44 | 158 |
+| Folder rename | 670 | 22 | – | 15 | 16 | 90 |
+| Undo of a folder rename | 197 | 9 | – | 6 | 10 | 25 |
+| Recovery | – | 21 | – | 21 | 33 | 142 |
 | Between two operations | – | – | – | – | – | 45 |
 
 Every seed interrupted every fault point in every kind of operation at least once. Folders
