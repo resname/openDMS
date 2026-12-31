@@ -1,41 +1,54 @@
 import Foundation
-import OpenDMSCore
 import Synchronization
 import Testing
+@testable import OpenDMSCore
 
 /// An inbox in memory, a clock that the test moves, and a probe that the test decides about.
 private final class Inbox: ReadabilityProbe {
     static let start = Date(timeIntervalSinceReferenceDate: 1_000_000)
     let url = URL(filePath: "/iCloud/library/_Inbox", directoryHint: .isDirectory)
     let files: FakeFileStore
-    private let time = Mutex(Inbox.start)
+    private let time = Mutex((now: Inbox.start, uptime: 0.0))
     private let state = Mutex((unopenable: Set<String>(), opened: [String]()))
-    private let whileOpening: @Sendable (Inbox) async -> Void
+    private let whileOpening: @Sendable (Inbox) async throws -> Void
     private let scanner = Mutex<InboxScanner?>(nil)
 
-    init(whileOpening: @escaping @Sendable (Inbox) async -> Void = { _ in }) {
+    /// - Parameter patience: Long, so that a busy Mac changes nothing.
+    init(patience: Duration = .seconds(60), whileOpening: @escaping @Sendable (Inbox) async throws -> Void = { _ in }) {
         files = FakeFileStore(folders: url)
         self.whileOpening = whileOpening
-        scanner.withLock { $0 = InboxScanner(files: files, probe: self, clock: { self.now }) }
+        scanner.withLock {
+            $0 = InboxScanner(
+                files: files, probe: self, clock: { self.now }, uptime: { self.time.withLock { $0.uptime } },
+                patience: patience)
+        }
     }
 
-    var now: Date { time.withLock { $0 } }
+    var now: Date { time.withLock { $0.now } }
     /// The names of all files that the scanner tried to open, in order.
     var opened: [String] { state.withLock { $0.opened } }
 
     subscript(_ name: String) -> URL { url.appending(path: name) }
-    func wait(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
+    func wait(_ seconds: TimeInterval) {
+        time.withLock {
+            $0.now += seconds
+            $0.uptime += seconds
+        }
+    }
+    /// The Mac sleeps, or somebody sets the clock.
+    func jump(_ seconds: TimeInterval) { time.withLock { $0.now += seconds } }
     func setOpens(_ opens: Bool, _ name: String) {
         state.withLock { if opens { $0.unopenable.remove(name) } else { $0.unopenable.insert(name) } }
     }
 
-    func opens(_ url: URL, as kind: FileKind) async -> Bool {
+    func opens(_ url: URL, as kind: FileKind) async throws -> Bool {
         state.withLock { $0.opened.append(url.lastPathComponent) }
-        await whileOpening(self)
+        try await whileOpening(self)
         return state.withLock { !$0.unopenable.contains(url.lastPathComponent) }
     }
 
-    func scan() async throws -> Names { Names(try await scanner.withLock { $0! }.scan(url), since: Inbox.start) }
+    func result() async throws -> ScanResult { try await scanner.withLock { $0! }.scan(url) }
+    func scan() async throws -> Names { Names(try await result(), since: Inbox.start) }
 }
 
 /// A scan result with names instead of entries, and with seconds since the start.
@@ -135,19 +148,87 @@ private extension Names {
 
 /// A file event can start a scan while another one still reads a large file.
 @Test func scansCanOverlap() async throws {
+    let inner = Mutex<Names?>(nil)
     let inbox = Inbox { inbox in
         guard inbox.opened.count == 1 else { return }
         inbox.files.grow(inbox["a.pdf"], modified: inbox.now)
-        #expect(try! await inbox.scan().unsettled == ["a.pdf", "b.pdf"])
+        let names = try await inbox.scan()
+        inner.withLock { $0 = names }
     }
     inbox.files.addFile(inbox["a.pdf"])
     _ = try await inbox.scan()
     inbox.files.addFile(inbox["b.pdf"])
     inbox.wait(5)
-    #expect(try await inbox.scan().ready.isEmpty)
     #expect(try await inbox.scan() == Names(unsettled: ["a.pdf", "b.pdf"], next: 10))
+    #expect(inner.withLock { $0 } == Names(unsettled: ["a.pdf", "b.pdf"], next: 10))
     inbox.wait(5)
     #expect(try await inbox.scan().ready == ["a.pdf", "b.pdf"])
+}
+
+/// Holds back everybody who waits, until it is opened. It opens by itself after 10 seconds, so
+/// that a mistake makes a test fail and not hang.
+private final class Gate: Sendable {
+    private let state = Mutex((isOpen: false, visitors: 0))
+    var isOpen: Bool { state.withLock { $0.isOpen } }
+    var visitors: Int { state.withLock { $0.visitors } }
+    func open() { state.withLock { $0.isOpen = true } }
+
+    func wait() async {
+        state.withLock { $0.visitors += 1 }
+        for _ in 0..<1000 where !isOpen { try? await Task.sleep(for: .milliseconds(10)) }
+        open()
+    }
+}
+
+/// Another process can hold a file for as long as it likes.
+@Test func aFileThatCannotBeOpenedYetHoldsUpNoOther() async throws {
+    let gate = Gate()
+    let inbox = Inbox(patience: .milliseconds(200)) { if $0.opened.last == "held.pdf" { await gate.wait() } }
+    for name in ["a.pdf", "held.pdf", "z.pdf"] { inbox.files.addFile(inbox[name]) }
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    #expect(try await inbox.scan() == Names(ready: ["a.pdf", "z.pdf"], unsettled: ["held.pdf"], next: 10))
+    // Not opened a second time while the first attempt still runs, whatever happens to the file.
+    inbox.files.addFile(inbox["held.pdf"], "another one")
+    _ = try await inbox.scan()
+    inbox.wait(200)
+    #expect(try await inbox.scan() == Names(ready: ["a.pdf", "z.pdf"], unsettled: ["held.pdf"], next: 210))
+    #expect(gate.visitors == 1 && !gate.isOpen)
+
+    // The late answer is about the old file, so the new one is opened again.
+    gate.open()
+    for _ in 0..<500 where try await inbox.scan().ready.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try await inbox.scan().ready == ["a.pdf", "held.pdf", "z.pdf"])
+    #expect(inbox.opened.count { $0 == "held.pdf" } == 2)
+}
+
+/// A large file can take longer than a scan waits.
+@Test func aLateAnswerIsNotLost() async throws {
+    let gate = Gate()
+    let inbox = Inbox(patience: .milliseconds(50)) { _ in await gate.wait() }
+    inbox.files.addFile(inbox["a.pdf"])
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: 10))
+    #expect(!gate.isOpen)
+    gate.open()
+    for _ in 0..<500 where try await inbox.scan().ready.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try await inbox.scan().ready == ["a.pdf"])
+    #expect(inbox.opened == ["a.pdf"])
+}
+
+/// Nobody has looked into the file, so nothing is known about its content.
+@Test func aFileOutOfReachIsNeverDamaged() async throws {
+    let isHeld = Mutex(true)
+    let inbox = Inbox { _ in if isHeld.withLock({ $0 }) { throw FileStoreError.notLocal } }
+    inbox.files.addFile(inbox["a.pdf"])
+    _ = try await inbox.scan()
+    for minute in 0..<10 {
+        inbox.wait(60)
+        #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: Double(minute) * 60 + 65))
+    }
+    isHeld.withLock { $0 = false }
+    #expect(try await inbox.scan().ready == ["a.pdf"])
 }
 
 @Test func aDisappearedFileIsForgotten() async throws {
@@ -172,13 +253,52 @@ private extension Names {
     _ = try await inbox.scan()
     inbox.wait(5)
     _ = try await inbox.scan()
-    inbox.wait(-86_400)
-    _ = try await inbox.scan()
+    inbox.jump(-86_400)
+    #expect(try await inbox.scan().unsettled == ["c.pdf"])
     #expect(inbox.files.requestedDownloads.count == 2)
     inbox.wait(5)
-    #expect(try await inbox.scan().ready == ["a.pdf"])
+    _ = try await inbox.scan()
     inbox.wait(120)
     #expect(try await inbox.scan().damaged == ["c.pdf"])
+    // Also the time until a damaged file is read again.
+    inbox.jump(-86_400)
+    inbox.setOpens(true, "c.pdf")
+    #expect(try await inbox.scan().ready == ["a.pdf", "c.pdf"])
+}
+
+/// Nothing changes while the Mac sleeps, and right after it, an interrupted copy has not gone on.
+@Test func afterSleepOrAClockJumpTheFiveSecondsStartAgain() async throws {
+    let inbox = Inbox()
+    inbox.files.addFile(inbox["a.pdf"])
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    #expect(try await inbox.scan().ready == ["a.pdf"])
+    inbox.files.addFile(inbox["b.pdf"])
+    _ = try await inbox.scan()
+    inbox.wait(3)
+    inbox.jump(3600)
+    // It must not matter that the first look after the sleep fails.
+    inbox.files.fail(.names, with: .accessLost, times: 1)
+    await #expect(throws: FileStoreError.accessLost) { try await inbox.scan() }
+    // What was already opened stays ready.
+    #expect(try await inbox.scan() == Names(ready: ["a.pdf"], unsettled: ["b.pdf"], next: 3613))
+    inbox.wait(5)
+    #expect(try await inbox.scan().ready == ["a.pdf", "b.pdf"])
+    #expect(inbox.opened == ["a.pdf", "b.pdf"])
+}
+
+/// Two minutes of sleep are no reason to give a file up.
+@Test func afterSleepTheTwoMinutesStartAgain() async throws {
+    let inbox = Inbox()
+    inbox.files.addFile(inbox["a.pdf"])
+    inbox.setOpens(false, "a.pdf")
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    #expect(try await inbox.scan().next == 125)
+    inbox.jump(1000)
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: 1010))
+    inbox.wait(5)
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: 1130))
 }
 
 // MARK: Placeholders
@@ -225,6 +345,26 @@ private extension Names {
     #expect(try await inbox.scan().waiting == ["a.pdf"])
 }
 
+/// What is requested is the content of one file, not a name.
+@Test func aNewPlaceholderIsRequestedAtOnce() async throws {
+    let inbox = Inbox()
+    inbox.files.addFile(inbox["a.pdf"], isLocal: false)
+    _ = try await inbox.scan()
+    #expect(inbox.files.requestedDownloads.count == 1)
+    // Downloaded, then evicted.
+    inbox.files.setLocal(true, inbox["a.pdf"])
+    _ = try await inbox.scan()
+    inbox.files.setLocal(false, inbox["a.pdf"])
+    _ = try await inbox.scan()
+    _ = try await inbox.scan()
+    #expect(inbox.files.requestedDownloads.count == 2)
+    // Replaced by another placeholder.
+    inbox.files.addFile(inbox["a.pdf"], isLocal: false)
+    _ = try await inbox.scan()
+    _ = try await inbox.scan()
+    #expect(inbox.files.requestedDownloads.count == 3)
+}
+
 @Test func aFailedRequestIsRepeatedAfterAMinute() async throws {
     let inbox = Inbox()
     inbox.files.addFile(inbox["a.pdf"], isLocal: false)
@@ -258,7 +398,24 @@ private extension Names {
     inbox.wait(119)
     #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: 125))
     inbox.wait(1)
-    #expect(try await inbox.scan() == Names(damaged: ["a.pdf"]))
+    #expect(try await inbox.scan() == Names(damaged: ["a.pdf"], next: 725))
+}
+
+@Test func aDamagedFileIsReadAgainEveryTenMinutes() async throws {
+    let inbox = Inbox()
+    inbox.files.addFile(inbox["a.pdf"])
+    inbox.setOpens(false, "a.pdf")
+    for seconds in [5.0, 120, 0] {
+        _ = try await inbox.scan()
+        inbox.wait(seconds)
+    }
+    #expect(inbox.opened.count == 2)
+    inbox.wait(599)
+    #expect(try await inbox.scan() == Names(damaged: ["a.pdf"], next: 725))
+    #expect(inbox.opened.count == 2)
+    inbox.wait(1)
+    #expect(try await inbox.scan() == Names(damaged: ["a.pdf"], next: 1325))
+    #expect(inbox.opened.count == 3)
 }
 
 /// One failed attempt proves nothing, however long ago the last scan was.
@@ -283,10 +440,11 @@ private extension Names {
     inbox.wait(120)
     #expect(try await inbox.scan().damaged == ["a.pdf", "b.pdf"])
     inbox.setOpens(true, "a.pdf")
+    inbox.wait(600)
     inbox.files.grow(inbox["b.pdf"], modified: inbox.now)
-    #expect(try await inbox.scan() == Names(ready: ["a.pdf"], unsettled: ["b.pdf"], next: 130))
+    #expect(try await inbox.scan() == Names(ready: ["a.pdf"], unsettled: ["b.pdf"], next: 730))
     inbox.wait(5)
-    #expect(try await inbox.scan() == Names(ready: ["a.pdf"], unsettled: ["b.pdf"], next: 250))
+    #expect(try await inbox.scan() == Names(ready: ["a.pdf"], unsettled: ["b.pdf"], next: 850))
 }
 
 // MARK: Other items
@@ -321,12 +479,12 @@ private extension Names {
 }
 
 @Test func aConflictIsPassedOn() async throws {
-    let inbox = Inbox(), scanner = InboxScanner(files: inbox.files, probe: inbox, clock: { inbox.now })
+    let inbox = Inbox()
     inbox.files.addFile(inbox["a.pdf"])
     inbox.files.setConflict(true, inbox["a.pdf"])
-    _ = try await scanner.scan(inbox.url)
+    _ = try await inbox.scan()
     inbox.wait(5)
-    #expect(try await scanner.scan(inbox.url).ready.map(\.hasConflict) == [true])
+    #expect(try await inbox.result().ready.map(\.hasConflict) == [true])
 }
 
 // MARK: Errors

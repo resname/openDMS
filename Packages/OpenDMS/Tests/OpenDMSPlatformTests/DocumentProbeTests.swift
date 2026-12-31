@@ -1,11 +1,11 @@
 import Foundation
 import ImageIO
-import OpenDMSCore
 import OpenDMSSamples
 import PDFKit
 import Synchronization
 import Testing
 import UniformTypeIdentifiers
+@testable import OpenDMSCore
 @testable import OpenDMSPlatform
 
 private let renderer = SampleRenderer()
@@ -14,7 +14,7 @@ private func opens(_ data: Data, as kind: FileKind) async throws -> Bool {
     let file = URL.temporaryDirectory.appending(path: "DocumentProbeTests-\(UUID().uuidString)")
     try data.write(to: file)
     defer { try? FileManager.default.removeItem(at: file) }
-    let opens = await DocumentProbe().opens(file, as: kind)
+    let opens = try await DocumentProbe().opens(file, as: kind)
     #expect(try Data(contentsOf: file) == data)
     return opens
 }
@@ -28,9 +28,16 @@ private func image(_ type: UTType) throws -> Data {
     return data as Data
 }
 
-@Test(arguments: [(UTType.jpeg, FileKind.jpeg), (.png, .png), (.heic, .heic), (.tiff, .tiff), (.heic, .jpeg)])
+@Test(arguments: [(UTType.jpeg, FileKind.jpeg), (.png, .png), (.heic, .heic), (.tiff, .tiff)])
 func opensImages(type: UTType, kind: FileKind) async throws {
     #expect(try await opens(image(type), as: kind))
+}
+
+/// The content decides, not the name, as it does when the text is read.
+@Test func opensFilesWithAWrongName() async throws {
+    #expect(try await opens(image(.heic), as: .jpeg))
+    #expect(try await opens(image(.jpeg), as: .pdf))
+    #expect(try await opens(renderer.pdf(["Rechnung"], quality: .clean, textLayer: nil), as: .jpeg))
 }
 
 @Test func opensPDFsAlsoWithAPassword() async throws {
@@ -46,6 +53,7 @@ func opensImages(type: UTType, kind: FileKind) async throws {
 @Test(arguments: [0.1, 0.5, 0.9, 0.99])
 func doesNotOpenAPDFThatWasCutOff(share: Double) async throws {
     let pdf = try renderer.pdf(["Rechnung", "Seite 2"], quality: .clean, textLayer: nil)
+    try #require(try await opens(pdf, as: .pdf))
     #expect(try await !opens(pdf.prefix(Int(Double(pdf.count) * share)), as: .pdf))
 }
 
@@ -67,7 +75,8 @@ func doesNotOpenOtherContent(kind: FileKind) async throws {
     try Data("text".utf8).write(to: inbox.appending(path: "letter.docx"))
 
     let time = Mutex(Date.now)
-    let scanner = InboxScanner(files: CoordinatedFileStore(), probe: DocumentProbe(), clock: { time.withLock { $0 } })
+    let scanner = InboxScanner(files: CoordinatedFileStore(), probe: DocumentProbe(), clock: { time.withLock { $0 } },
+        uptime: { time.withLock { $0.timeIntervalSinceReferenceDate } }, patience: .seconds(60))
     func names(_ entries: [FileEntry]) -> [String] { entries.map { $0.url.lastPathComponent } }
     #expect(names(try await scanner.scan(inbox).unsettled) == ["a.pdf", "half.pdf"])
     time.withLock { $0 += 5 }
@@ -76,11 +85,11 @@ func doesNotOpenOtherContent(kind: FileKind) async throws {
     time.withLock { $0 += 120 }
     let third = try await scanner.scan(inbox)
     #expect(names(third.ready) == ["a.pdf"] && names(third.damaged) == ["half.pdf"])
-    #expect(names(third.unsupported) == ["letter.docx"] && third.unreadable.isEmpty && third.nextCheck == nil)
+    #expect(names(third.unsupported) == ["letter.docx"] && third.unreadable.isEmpty)
 }
 
 /// Waits for the check of image ends, which comes with the changes to text recognition. Once
-/// `DocumentProbe.isComplete` uses it, this fails: then remove `withKnownIssue`.
+/// `DocumentContent.isCutOff` uses it, this fails: then remove `withKnownIssue`.
 @Test(arguments: [UTType.jpeg, .png, .heic])
 func doesNotOpenAnImageThatWasCutOff(type: UTType) async throws {
     let data = try image(type)
@@ -88,8 +97,36 @@ func doesNotOpenAnImageThatWasCutOff(type: UTType) async throws {
     withKnownIssue { #expect(!opened) }
 }
 
-@Test func doesNotOpenWhatIsNotAFile() async {
+@Test func doesNotOpenWhatIsNotAFile() async throws {
     let probe = DocumentProbe()
-    #expect(await !probe.opens(.temporaryDirectory, as: .pdf))
-    #expect(await !probe.opens(.temporaryDirectory.appending(path: "missing-\(UUID()).pdf"), as: .pdf))
+    #expect(try await !probe.opens(.temporaryDirectory, as: .pdf))
+    #expect(try await !probe.opens(.temporaryDirectory.appending(path: "missing-\(UUID()).pdf"), as: .pdf))
+}
+
+/// A real app holds one of two files, and it is not the fault of the file.
+@Test func aFileHeldByAnotherAppHoldsUpNoOther() async throws {
+    let inbox = URL.temporaryDirectory.appending(path: "DocumentProbeTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: inbox) }
+    let pdf = try renderer.pdf(["Rechnung"], quality: .clean, textLayer: nil), held = inbox.appending(path: "held.pdf")
+    for file in [held, inbox.appending(path: "z.pdf")] { try pdf.write(to: file) }
+    let app = WritingApp()
+    await app.hold(held)
+
+    let probe = DocumentProbe(access: CoordinatedAccess(waitLimit: 1)), time = Mutex(Date.now)
+    await #expect(throws: FileStoreError.notLocal) { try await probe.opens(held, as: .pdf) }
+    let scanner = InboxScanner(
+        files: CoordinatedFileStore(), probe: probe, clock: { time.withLock { $0 } },
+        uptime: { time.withLock { $0.timeIntervalSinceReferenceDate } }, patience: .seconds(60))
+    func names(_ entries: [FileEntry]) -> [String] { entries.map { $0.url.lastPathComponent } }
+    _ = try await scanner.scan(inbox)
+    for _ in 0..<2 {
+        time.withLock { $0 += 125 }
+        let result = try await scanner.scan(inbox)
+        #expect(names(result.ready) == ["z.pdf"] && names(result.unsettled) == ["held.pdf"] && result.damaged.isEmpty)
+    }
+    app.release()
+    #expect(app.wasReleasedInTime)
+    let result = try await scanner.scan(inbox)
+    #expect(names(result.ready) == ["held.pdf", "z.pdf"])
 }

@@ -21,12 +21,13 @@ public struct FileEventWatcher: InboxWatcher {
     }
 
     public func triggers() -> AsyncStream<ScanTrigger> {
-        // One is enough, because each calls for a complete scan.
-        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+        // One is enough, because each calls for a complete scan. Keeping the oldest one means
+        // that `.launch` is never lost.
+        AsyncStream(bufferingPolicy: .bufferingOldest(1)) { continuation in
+            continuation.yield(.launch)
+            // Runs before anybody can read `.launch`, so nothing arrives unnoticed in between.
             let watch = InboxWatch(inbox, interval: interval) { continuation.yield($0) }
             continuation.onTermination = { _ in watch.stop() }
-            // Last, so that nothing can arrive unnoticed between the first scan and the events.
-            continuation.yield(.launch)
         }
     }
 }
@@ -62,8 +63,9 @@ final class InboxWatch: @unchecked Sendable {
         wake = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { _ in onTrigger(.wake) }
         timer = DispatchSource.makeTimerSource(queue: queue)
-        // By the clock on the wall, which goes on while the Mac sleeps.
-        timer.schedule(wallDeadline: .now() + interval, repeating: interval, leeway: .milliseconds(Int(interval * 50)))
+        // Not by the clock on the wall, which can be set back. This one stands still while the Mac
+        // sleeps, but then `wake` follows.
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(Int(interval * 50)))
         timer.setEventHandler { onTrigger(.timer) }
         timer.resume()
     }

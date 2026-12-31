@@ -44,7 +44,8 @@ public enum FileStoreError: Error, Equatable {
     /// The source is missing, or the folder of the target. The system does not say which,
     /// so ask `FileStore.entry(at:)` for both.
     case notFound
-    /// The content, or a folder on the way, is only in iCloud.
+    /// The content, or a folder on the way, is only in iCloud, or another app keeps the file for
+    /// now. Always means: try again later.
     case notLocal
     /// The volume cannot refuse to replace a file. There is no other way of moving.
     case exclusiveRenameUnsupported
@@ -67,7 +68,8 @@ public protocol FileStore: Sendable {
     func entry(at url: URL) throws -> FileEntry?
     /// Asks iCloud for the content and returns at once.
     func requestDownload(_ url: URL) throws
-    /// Reads the content through a file coordinator. Throws `.notLocal` for a placeholder.
+    /// Reads the content through a file coordinator. Throws `.notLocal` for a placeholder, and if
+    /// another app keeps the file for 30 seconds or the task is cancelled before the read begins.
     func sha256(of url: URL) async throws -> String
     /// Moves or renames a file or folder and never replaces anything. After an error,
     /// nothing was moved. The target gets its name in composed Unicode.
