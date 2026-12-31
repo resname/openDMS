@@ -118,16 +118,19 @@ public actor Filer {
             undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
         fault(.afterPlanned)
         let (entry, moved) = try await carryOut(planned, from: source, folders)
-        return try completeMove(entry, as: moved)
+        return try completeMove(entry, as: moved, sha256: sha256)
     }
 
     /// Closes the entry of a move that happened, and updates the document.
-    func completeMove(_ entry: JournalEntry, as file: FileEntry) throws -> Document {
+    ///
+    /// - Parameter sha256: Of the file as it is now. `nil` if its content is not on the Mac and
+    ///   is not the one that was moved. The next move computes it.
+    func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) throws -> Document {
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
         document.location = entry.target
         document.fileID = file.fileID
         document.size = file.size
-        document.sha256 = entry.sha256
+        document.sha256 = sha256
         document.folderID = nil
         if case .inbox = entry.target {
             document.state = .review

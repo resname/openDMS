@@ -167,6 +167,50 @@ func completesAMoveThatHappened(targetIsAPlaceholder: Bool) async throws {
     #expect(library.checksums() == before)
 }
 
+/// A rename keeps the file ID, so this is the same document, whatever its content is now.
+@Test(arguments: [JournalEntry.Kind.filing, .correction, .undo])
+func completesAMoveOfAFileThatWasEditedAfterwards(kind: JournalEntry.Kind) async throws {
+    let library = try TestLibrary()
+    let source = kind == .filing ? Location.inbox(name: "Scan 1.pdf") : .folder(library.b.id, path: "x.pdf")
+    let target = kind == .undo ? Location.inbox(name: "Scan 1.pdf") : .folder(library.a.id, path: "Name.pdf")
+    let id = try await library.addDocument(at: source, state: kind == .filing ? .review : .filed)
+    let entry = try plan(library, id, to: target, kind: kind)
+    let path = kind == .undo ? "_Inbox/Scan 1.pdf" : "A/Name.pdf"
+    try library.moveByHand(kind == .filing ? "_Inbox/Scan 1.pdf" : "B/x.pdf", to: path)
+    try library.edit(path, atomically: false)
+    let before = library.checksums()
+    #expect(try await library.services().recovery.run() == [.completed(entry.id)])
+    let document = try #require(try library.store.document(id))
+    #expect(document.location == target && document.state == (kind == .undo ? .review : .filed))
+    #expect(document.sha256 != entry.sha256 && document.size != entry.size)
+    // The journal still says what was moved.
+    #expect(try library.store.journal(for: id).first?.sha256 == entry.sha256)
+    try library.expectConsistentIndex(library.store, [id])
+    _ = try await library.services().filer
+        .move(id, to: library.b.id, subfolder: nil, name: "Next.pdf", kind: .correction, trigger: .user)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// Its content is only in iCloud, so there is no checksum until the next move.
+@Test func completesAMoveOfAnEditedPlaceholder() async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(), target = Location.folder(library.a.id, path: "Name.pdf")
+    let entry = try plan(library, id, to: target)
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/Name.pdf")
+    try library.edit("A/Name.pdf", atomically: false)
+    try library.files.makePlaceholder(library.url.appending(path: "A/Name.pdf"))
+    let before = library.checksums()
+    #expect(try await library.services().recovery.run() == [.completed(entry.id)])
+    let document = try #require(try library.store.document(id))
+    #expect(document.location == target && document.sha256 == nil && document.size != entry.size)
+    library.files.state.withLock { $0.placeholders = [] }
+    let undo = library.services().undo
+    _ = try await undo.undo(try #require(try undo.undoableEntry(for: id)).id)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
 /// Otherwise two documents would share one file, and an undo of the first would take it away.
 @Test func neverCompletesWithTheFileOfAnotherDocument() async throws {
     let library = try TestLibrary()
@@ -277,6 +321,44 @@ func leavesTheFileOfAnotherDocumentAlone(isAtTarget: Bool) async throws {
     #expect(library.paths() == ["A/x.pdf"])
     _ = try await library.services().filer
         .move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .correction, trigger: .user)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// The same in the inbox, where the content has to be read again first. Nothing else may be
+/// held up by it.
+@Test(arguments: [JournalEntry.Kind.correction, .undo])
+func holdsNothingUpAfterAnEditInTheInbox(kind: JournalEntry.Kind) async throws {
+    let library = try TestLibrary(), services = library.services()
+    let id = try await library.addDocument(), entry = try plan(library, id, to: .folder(library.b.id, path: "x.pdf"), kind: kind)
+    try library.edit("_Inbox/Scan 1.pdf", atomically: false)
+    let before = library.checksums()
+    #expect(try await services.recovery.run() == [.leftInPlace(entry.id)])
+    #expect(try library.store.plannedEntries().isEmpty)
+    _ = try await services.filer.renameFolder(library.a.id, to: "C")
+    func file() async throws {
+        _ = try await services.filer
+            .move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+    }
+    await #expect(throws: FilingError.contentChanged) { try await file() }
+    // What reading it again does.
+    var document = try #require(try library.store.document(id))
+    document.sha256 = try await library.files.sha256(of: library.inbox.appending(path: "Scan 1.pdf"))
+    try library.store.save(document)
+    try await file()
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// A filing from a folder that is not the inbox is repeated with the current content.
+@Test func repeatsAFilingOfAnEditedDocument() async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(at: .library(path: "x.pdf"))
+    let entry = try plan(library, id, to: .folder(library.b.id, path: "x.pdf"))
+    try library.edit("x.pdf", atomically: false)
+    let before = library.checksums()
+    #expect(try await library.services().recovery.run() == [.repeated(entry.id)])
+    #expect(library.paths() == ["B/x.pdf"])
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
 }
@@ -625,6 +707,43 @@ func recoverySurvivesAStopAtEveryCall(operation: Operation, point: FaultPoint) a
         }
         if operation == .folderRename { #expect(try library.store.folders().first?.path == "C") }
         try await scene.expectNothingLost("\(operation) \(point), \(calls) calls")
+        if second.isOn { break }
+        calls += 1
+    }
+    #expect(calls > 5)
+}
+
+/// The user edits the document between the crash and the next launch, and recovery is stopped
+/// before every single call.
+@Test(arguments: [Operation.filing, .correction, .undo, .undoAfterChanges], FaultPoint.allCases)
+func recoversAnEditedDocumentAfterAStopAtEveryCall(operation: Operation, point: FaultPoint) async throws {
+    var calls = 0
+    while true {
+        let scene = try await Scene(operation, isTaken: point == .afterRetarget), library = scene.library
+        let first = Power(), second = Power(calls: calls), id = scene.documents[0]
+        try? await scene.run(library.services(
+            files: PoweredFiles(base: library.files, power: first), store: PoweredStore(base: library.store, power: first),
+            fault: { if $0 == point { first.cut() } }))
+        let entry = try #require(try library.store.plannedEntries().first), folders = try library.store.folders()
+        let file = try #require(try [entry.source, entry.target].compactMap { library.roots.url(for: $0, folders: folders) }
+            .first { try library.files.entry(at: $0)?.fileID == entry.fileID })
+        try Data("edited \(UUID())".utf8).write(to: file)
+        let before = library.checksums()
+
+        _ = try? await library.services(
+            files: PoweredFiles(base: library.files, power: second),
+            store: PoweredStore(base: library.reopenedStore(), power: second)).recovery.run()
+        _ = try await scene.recover()
+
+        let hasMoved = point == .afterMove || point == .beforeDone
+        let document = try #require(try library.store.document(id))
+        #expect(document.location == (hasMoved ? entry.target : entry.source) && document.state != .missing)
+        // A document that did not move is read again, or when it moves.
+        try library.expectConsistentIndex(library.store, hasMoved ? scene.documents : Array(scene.documents.dropFirst()))
+        let undo = library.services().undo
+        while let entry = try undo.undoableEntry(for: id) { _ = try await undo.undo(entry.id) }
+        guard case .inbox = try library.store.document(id)?.location else { Issue.record(); return }
+        #expect(library.checksums() == before, "\(operation) \(point), \(calls) calls")
         if second.isOn { break }
         calls += 1
     }

@@ -74,7 +74,7 @@ public struct Recovery: Sendable {
             if entry.documentID == nil {
                 _ = try await filer.completeRename(entry, as: item)
             } else {
-                _ = try await filer.completeMove(entry, as: item)
+                _ = try await filer.completeMove(entry, as: item, sha256: try await currentChecksum(of: item, entry))
             }
             return .completed(entry.id)
         case .source:
@@ -173,9 +173,8 @@ public struct Recovery: Sendable {
         if let source, let atSource, hasID(atSource, of: entry) {
             return try compare(atSource, at: source, atTarget, at: target)
         }
-        if let atTarget, hasID(atTarget, of: entry) {
-            return try await isMoved(atTarget, of: entry) ? .target(atTarget) : .neither
-        }
+        // A move keeps the ID, so this is the same item, even if it was edited afterwards.
+        if let atTarget, hasID(atTarget, of: entry) { return .target(atTarget) }
         // iCloud can give a file a new ID when it downloads it again. Then its content counts,
         // unless the file with the ID is somewhere else.
         let folders = try store.folders()
@@ -212,13 +211,14 @@ public struct Recovery: Sendable {
         item.fileID == entry.fileID && item.isDirectory == (entry.documentID == nil)
     }
 
-    /// - Parameter item: Has the file ID of the entry. That is enough for a folder. A placeholder
-    ///   has no content to compare, so its size has to do.
-    private func isMoved(_ item: FileEntry, of entry: JournalEntry) async throws -> Bool {
-        if entry.documentID == nil { return true }
-        guard item.size == entry.size else { return false }
-        if !item.isLocal { return true }
-        return try await files.sha256(of: item.url) == entry.sha256
+    /// The document may have been edited since the entry was written. A placeholder has no
+    /// content to read: with the same size it counts as unchanged, otherwise this is `nil`.
+    private func currentChecksum(of item: FileEntry, _ entry: JournalEntry) async throws -> String? {
+        if !item.isLocal { return item.size == entry.size ? entry.sha256 : nil }
+        let sha256 = try await files.sha256(of: item.url)
+        // Size and checksum have to belong together. The next run tries again.
+        guard try files.entry(at: item.url) == item else { throw FilingError.contentChanged }
+        return sha256
     }
 
     /// - Parameter item: Has another file ID, so it can also be the file of another document.
