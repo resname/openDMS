@@ -6,9 +6,11 @@
       "id": "moebel-inkasso",
       "kind": "severalDatesOrCompanies",
       "acceptedFolders": [
-        "Rechnungen & Garantien"
+        "Rechnungen & Garantien",
+        "Bank & Finanzen"
       ],
       "acceptedSenders": [
+        "Federleicht Forderungsmanagement GmbH",
         "Federleicht"
       ],
       "acceptedDates": [
@@ -55,7 +57,7 @@
         "Versicherungen"
       ],
       "acceptedSenders": [
-        "Regenschirm"
+        "Maklerkontor Regenschirm e. K."
       ],
       "acceptedDates": [
         "2026-02-19"
@@ -94,7 +96,7 @@
         "Bank & Finanzen"
       ],
       "acceptedSenders": [
-        "Talerbank"
+        "Talerbank Neuwinkel eG"
       ],
       "acceptedDates": [
         "2026-09-08"
@@ -132,7 +134,8 @@
         "Arbeit"
       ],
       "acceptedSenders": [
-        "Kupferkessel"
+        "Kupferkessel Maschinenbau GmbH",
+        "Kupferkessel Maschinenbau GmbH, Personalwesen"
       ],
       "acceptedDates": [
         "2026-10-30"
@@ -169,7 +172,7 @@
         "Wohnen"
       ],
       "acceptedSenders": [
-        "Dachziegel"
+        "Dachziegel Immobilienverwaltung"
       ],
       "acceptedDates": [
         "2026-08-24"
@@ -207,8 +210,14 @@
         "Behörden"
       ],
       "acceptedSenders": [
-        "Beispielhausen",
-        "Jugendamt"
+        "Stadt Beispielhausen",
+        "Stadt Beispielhausen, Der Bürgermeister",
+        "Stadt Beispielhausen, Jugendamt",
+        "Stadt Beispielhausen, Der Bürgermeister, Jugendamt",
+        "Stadt Beispielhausen, Jugendamt, Sachgebiet Kindertagesbetreuung",
+        "Jugendamt",
+        "Jugendamt Beispielhausen",
+        "Jugendamt, Sachgebiet Kindertagesbetreuung"
       ],
       "acceptedDates": [
         "2026-05-13"
@@ -246,13 +255,17 @@
       "kind": "table",
       "acceptedFolders": [
         "Wohnen",
-        "Rechnungen & Garantien"
+        "Rechnungen & Garantien",
+        "Steuern"
       ],
       "acceptedSenders": [
-        "Wasserfloh"
+        "Wasserfloh Sanitärtechnik"
       ],
       "acceptedDates": [
         "2026-01-29"
+      ],
+      "acceptedYears": [
+        2026
       ],
       "pages": [
         [
@@ -290,7 +303,7 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Kettenblatt"
+        "Fahrradversand Kettenblatt GmbH"
       ],
       "acceptedDates": [
         "2026-06-17"
@@ -330,7 +343,8 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Funkelnetz"
+        "Funkelnetz Telekommunikation GmbH",
+        "funkelnetz"
       ],
       "acceptedDates": [
         "2026-11-06"
@@ -368,8 +382,11 @@
         "Gesundheit"
       ],
       "acceptedSenders": [
-        "Verrechnungsstelle Kranichtal",
-        "Milchzahn"
+        "Zahnärztliche Verrechnungsstelle Kranichtal",
+        "Zahnarztpraxis Dr. Mia Milchzahn",
+        "Dr. Mia Milchzahn",
+        "Praxis Dr. Milchzahn",
+        "Dr. Milchzahn"
       ],
       "acceptedDates": [
         "2026-03-27"
@@ -408,7 +425,7 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Gummibär"
+        "Reifendienst Gummibär"
       ],
       "acceptedDates": [
         "2026-10-22"
@@ -484,7 +501,8 @@
       "kind": "taxOrPension",
       "acceptedFolders": [
         "Behörden",
-        "Versicherungen"
+        "Versicherungen",
+        "Bank & Finanzen"
       ],
       "acceptedSenders": [
         "Rentenkasse Musterland"
@@ -529,7 +547,7 @@
         "Arbeit"
       ],
       "acceptedSenders": [
-        "Kupferkessel"
+        "Kupferkessel Maschinenbau GmbH"
       ],
       "acceptedDates": [
         "2026-02-11"
@@ -566,7 +584,7 @@
         "Steuern"
       ],
       "acceptedSenders": [
-        "Schnurrhaar"
+        "Tierheim Schnurrhaar e.V."
       ],
       "acceptedDates": [
         "2026-12-14"
@@ -604,14 +622,14 @@
         "Steuern"
       ],
       "acceptedSenders": [
-        "Zahlenreich"
+        "Steuerkanzlei Zahlenreich PartG mbB",
+        "Steuerkanzlei Zahlenreich"
       ],
       "acceptedDates": [
         "2026-09-30"
       ],
       "acceptedYears": [
-        2025,
-        2026
+        2025
       ],
       "pages": [
         [
@@ -688,7 +706,9 @@
         "Wohnen"
       ],
       "acceptedSenders": [
-        "Birnbaum"
+        "B. Birnbaum",
+        "Birnbaum",
+        "B. Birnbaum (Vermieterin)"
       ],
       "acceptedDates": [
         "2026-08-01"
@@ -749,7 +769,9 @@
         "Arbeit"
       ],
       "acceptedSenders": [
-        "Krümel"
+        "Bäckerei Krümel",
+        "K. Krümel",
+        "Erika Mustermann"
       ],
       "acceptedDates": [
         "2026-04-02"
@@ -781,7 +803,7 @@
         "Wohnen"
       ],
       "acceptedSenders": [
-        "Lindenhöhe"
+        "Wohnungsgenossenschaft Lindenhöhe eG"
       ],
       "acceptedDates": [
         "2024-06-14"
@@ -858,7 +880,7 @@
         "Bank & Finanzen"
       ],
       "acceptedSenders": [
-        "Talerbank"
+        "Talerbank Neuwinkel eG"
       ],
       "acceptedDates": [
         "2025-09-09"
@@ -913,7 +935,7 @@
         "Arbeit"
       ],
       "acceptedSenders": [
-        "Kupferkessel"
+        "Kupferkessel Maschinenbau GmbH"
       ],
       "acceptedDates": [
         "2025-11-27"
@@ -960,7 +982,7 @@
         "Versicherungen"
       ],
       "acceptedSenders": [
-        "Regenbogen"
+        "Regenbogen Lebensversicherung AG"
       ],
       "acceptedDates": [
         "2023-04-18"
@@ -1025,7 +1047,7 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Blechlawine"
+        "Autohaus Blechlawine GmbH & Co. KG"
       ],
       "acceptedDates": [
         "2026-03-05"
@@ -1074,7 +1096,9 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Hammerkiste"
+        "Hammerkiste",
+        "Hammerkiste Bau + Garten",
+        "Hammerkiste Bau + Garten Musterstadt"
       ],
       "acceptedDates": [
         "2026-05-09"
@@ -1111,7 +1135,7 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Zaubertrank"
+        "Zaubertrank-Apotheke"
       ],
       "acceptedDates": [
         "2026-11-14"
@@ -1147,7 +1171,8 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Zapfhahn"
+        "Freie Tankstelle Zapfhahn",
+        "Tankstelle Zapfhahn"
       ],
       "acceptedDates": [
         "2026-07-19"
@@ -1178,7 +1203,9 @@
       "kind": "misleading",
       "acceptedFolders": [],
       "acceptedSenders": [
-        "Branchenverzeichnis Zentral"
+        "Branchenverzeichnis Zentral Verlagsgesellschaft",
+        "Branchenverzeichnis Zentral",
+        "Zentrale Erfassungsstelle"
       ],
       "acceptedDates": [
         "2026-10-12"
@@ -1212,7 +1239,10 @@
       "kind": "misleading",
       "acceptedFolders": [],
       "acceptedSenders": [
-        "Glückstaler"
+        "Glückstaler",
+        "Glückstaler Gewinnzentrale",
+        "Glückstaler Versand Ltd.",
+        "Glückstaler Versand"
       ],
       "acceptedDates": [
         "2026-06-01"
@@ -1243,7 +1273,8 @@
       "kind": "misleading",
       "acceptedFolders": [],
       "acceptedSenders": [
-        "Lächelgut"
+        "Lächelgut",
+        "Lächelgut Zahnzusatzversicherung"
       ],
       "acceptedDates": [
         "2026-09-15"
@@ -1278,7 +1309,9 @@
         "Versicherungen"
       ],
       "acceptedSenders": [
-        "Schutzengel"
+        "Schutzengel Haftpflichtkasse VVaG",
+        "Schutzengel Haftpflichtkasse",
+        "Schutzengel Haftpflichtkasse VVaG, Schadenabteilung"
       ],
       "acceptedDates": [
         "2026-08-11"
@@ -1317,13 +1350,23 @@
       "id": "hundesteuer",
       "kind": "misleading",
       "acceptedFolders": [
-        "Behörden"
+        "Behörden",
+        "Steuern"
       ],
       "acceptedSenders": [
-        "Musterstadt"
+        "Stadt Musterstadt",
+        "Stadt Musterstadt, Fachbereich Finanzen",
+        "Stadt Musterstadt, Fachbereich Finanzen, Steueramt",
+        "Stadt Musterstadt, Steueramt",
+        "Fachbereich Finanzen, Steueramt",
+        "Steueramt",
+        "Steueramt Musterstadt"
       ],
       "acceptedDates": [
         "2026-01-15"
+      ],
+      "acceptedYears": [
+        2026
       ],
       "pages": [
         [
@@ -1358,7 +1401,8 @@
         "Arbeit"
       ],
       "acceptedSenders": [
-        "Kupferkessel"
+        "Kupferkessel Maschinenbau GmbH",
+        "Kupferkessel Maschinenbau GmbH, Personalwesen"
       ],
       "acceptedDates": [
         "2026-03-19"
@@ -1394,7 +1438,8 @@
         "Auto"
       ],
       "acceptedSenders": [
-        "Argusauge"
+        "Parkraum Argusauge GmbH",
+        "Parkraum Argusauge GmbH, Forderungsstelle"
       ],
       "acceptedDates": [
         "2026-11-30"
@@ -1432,7 +1477,8 @@
         "Gesundheit"
       ],
       "acceptedSenders": [
-        "Kranichsee"
+        "Klinik am Kranichsee",
+        "Klinik am Kranichsee, Abteilung für Orthopädie"
       ],
       "acceptedDates": [],
       "pages": [
@@ -1526,7 +1572,7 @@
         "Versicherungen"
       ],
       "acceptedSenders": [
-        "Abendrot"
+        "Abendrot Versicherung a. G."
       ],
       "acceptedDates": [],
       "pages": [
@@ -1562,7 +1608,8 @@
         "Bank & Finanzen"
       ],
       "acceptedSenders": [
-        "Harbour & Finch"
+        "Harbour & Finch Bank",
+        "Harbour & Finch Bank plc"
       ],
       "acceptedDates": [
         "2026-05-14"
@@ -1605,7 +1652,9 @@
         "Arbeit"
       ],
       "acceptedSenders": [
-        "Teapot & Thimble"
+        "Teapot & Thimble Software Ltd",
+        "Teapot & Thimble Software",
+        "Teapot & Thimble Software Ltd, People Team"
       ],
       "acceptedDates": [
         "2026-03-03"
@@ -1645,7 +1694,7 @@
         "Rechnungen & Garantien"
       ],
       "acceptedSenders": [
-        "Pebble & Pine"
+        "Pebble & Pine Computers"
       ],
       "acceptedDates": [
         "2026-10-12"
@@ -1678,7 +1727,10 @@
       "kind": "noFolder",
       "acceptedFolders": [],
       "acceptedSenders": [
-        "Kehlkopf"
+        "Gemischter Chor \"Froher Kehlkopf\"",
+        "Gemischter Chor \"Froher Kehlkopf\" Musterstadt",
+        "Chor \"Froher Kehlkopf\"",
+        "Froher Kehlkopf"
       ],
       "acceptedDates": [
         "2026-11-02"
@@ -1764,7 +1816,7 @@
       "kind": "noFolder",
       "acceptedFolders": [],
       "acceptedSenders": [
-        "Nixenteich"
+        "Pension Nixenteich"
       ],
       "acceptedDates": [
         "2026-04-28"
@@ -1799,7 +1851,7 @@
       "kind": "noFolder",
       "acceptedFolders": [],
       "acceptedSenders": [
-        "Sankt Beispiel"
+        "Kirchengemeinde Sankt Beispiel"
       ],
       "acceptedDates": [],
       "pages": [

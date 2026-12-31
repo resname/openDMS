@@ -3,6 +3,10 @@ public enum PromptBuilder {
     public static let version = "en-1"
     public static let noFolder = "NONE"
 
+    /// Goes after the instructions if the first answer was unusable. A model that always picks the
+    /// most likely word would only repeat itself, and the usual cause is an answer that never ends.
+    static let secondTry = "\n\nYour last answer could not be used. Fill in every field, and keep every value short."
+
     private static let maxExamples = 3
 
     public static func instructions(folders: [FolderChoice], examples: [FilingExample]) -> String {

@@ -60,6 +60,7 @@ private func analyze(
     #expect(analysis.suggestion?.metadata.date?.iso == "2026-03-14")
     #expect(analysis.pages.map(\.text) == [letter])
     #expect(analysis.duration > .zero)
+    #expect(analysis.attempts == 1)
 
     let requests = await classifier.requests
     #expect(requests.map(\.documentText) == [letter])
@@ -107,6 +108,7 @@ private func analyze(
     #expect(analysis.reasons == [.tooLittleText])
     #expect(analysis.suggestion == nil)
     #expect(analysis.pages.count == 2)
+    #expect(analysis.attempts == 0)
     #expect(await classifier.requests.isEmpty)
 }
 
@@ -127,7 +129,10 @@ private func analyze(
         #expect(analysis.reasons == [.invalidAnswer])
         #expect(analysis.suggestion == nil)
         #expect(analysis.pages.map(\.text) == [letter])
-        #expect(await never.requests.count == 2)
+        #expect(analysis.attempts == 2)
+        let instructions = await never.requests.map(\.instructions)
+        #expect(instructions.count == 2)
+        #expect(instructions[1] != instructions[0] && instructions[1].hasPrefix(instructions[0]), "The same question gets the same answer")
     }
 }
 
@@ -140,7 +145,7 @@ private func analyze(
     #expect(lengths == [budget, budget / 2])
 
     let never = ScriptedClassifier(answers: [.failure(.contextTooLong), .failure(.contextTooLong), answer()])
-    #expect(try await analyze(StubRecognizer(long), with: never).reasons == [.invalidAnswer])
+    #expect(try await analyze(StubRecognizer(long), with: never).reasons == [.textTooLong])
     #expect(await never.requests.count == 2)
 }
 

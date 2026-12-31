@@ -10,7 +10,7 @@ private func folder(_ path: String, subfolderPerYear: Bool = false) -> Folder {
 }
 
 private let day = CalendarDate(iso: "2026-03-14")!
-private let known = ExpectedFiling(folders: ["Auto"], senders: ["Müller"], dates: [day], years: [])
+private let known = ExpectedFiling(folders: ["Auto"], senders: ["Autohaus Müller"], dates: [day], years: [])
 
 /// Names, senders and titles that would be noticed in a report.
 private func result(
@@ -22,6 +22,7 @@ private func result(
     return result(expectation, .success(Analysis(
         pages: [PageText(page: 1, text: "Geheimtext", source: .ocr)],
         suggestion: Suggestion(metadata: metadata, folderName: folder, suggestedFolder: "Geheimordner"), reasons: reasons,
+        attempts: 1,
         duration: .seconds(seconds))))
 }
 
@@ -30,7 +31,7 @@ private func result(_ expectation: ExpectedFiling = known, _ outcome: Result<Ana
 }
 
 private func withoutSuggestion(_ reason: ReviewReason) -> Result<Analysis, any Error> {
-    .success(Analysis(pages: [], suggestion: nil, reasons: [reason], duration: .seconds(1)))
+    .success(Analysis(pages: [], suggestion: nil, reasons: [reason], attempts: 1, duration: .seconds(1)))
 }
 
 private struct TellingError: Error { let path = "/Users/geheim/Geheimakte.pdf" }
@@ -68,7 +69,7 @@ private func cells(_ text: String) throws -> [String: String] {
         "\nReview reasons (4b photo): dateMissing 1, dateNotInText 1, iCloudConflict 1, modelRefused 1\n"))
     #expect(text.contains("\nFailed (4b photo): notFound 1\n"))
     #expect(text.contains(
-        "\nAnswers right (4b photo): sender 5, date 5; in review although everything was right: 1\n"))
+        "\nAnswers right (4b photo): sender 5, of these misspelled 0, date 5; in review although everything was right: 1\n"))
 }
 
 @Test func showsNothingFromADocument() {
@@ -108,11 +109,27 @@ private func cells(_ text: String) throws -> [String: String] {
     #expect(result().wrong == [])
     #expect(result(folder: "Behörden").wrong == [.folder])
     #expect(result(folder: nil, reasons: [.noFolderFits]).wrong == [.folder])
-    #expect(result(sender: "AUTOHAUS MULLER GmbH").wrong == [])
-    #expect(result(sender: "Autohaus Miller").wrong == [.sender])
     #expect(result(sender: nil).wrong == [.sender])
     #expect(result(date: CalendarDate(iso: "2026-03-15")).wrong == [.date])
     #expect(result(date: nil).wrong == [.date])
+}
+
+/// The whole name would be in the name of the file, with everything that is added or missing.
+@Test func acceptsOnlyTheWholeSender() {
+    for right in ["AUTOHAUS MÜLLER GmbH", "Autohaus-Müller", "Auto Haus Müller,"] {
+        #expect(result(sender: right).wrong == [] && !result(sender: right).senderIsMisspelled, "\(right)")
+    }
+    for wrong in ["Müller", "Autohaus Miller", "Autohaus Müller Bonn", "Autohaus Müller, Herrn Muster", "Autohaus"] {
+        #expect(result(sender: wrong).wrong == [.sender] && !result(sender: wrong).senderIsMisspelled, "\(wrong)")
+    }
+    #expect(result(sender: "Autohaus Muller").wrong == [])
+    #expect(result(sender: "Autohaus Muller").senderIsMisspelled)
+    #expect(report([result(sender: "Autohaus Muller"), result()]).contains("sender 2, of these misspelled 1, date 2"))
+    // With two spellings of a name, one that is exact is enough.
+    let both = ExpectedFiling(folders: ["Auto"], senders: ["Muller", "Müller"], dates: [day], years: [])
+    #expect(!result(both, sender: "Müller").senderIsMisspelled)
+    // Nobody noted a name.
+    #expect(!result(ExpectedFiling(folders: ["Auto"]), sender: "Muller").senderIsMisspelled)
 }
 
 /// File systems return names in decomposed Unicode.
@@ -129,7 +146,7 @@ private func cells(_ text: String) throws -> [String: String] {
 }
 
 @Test func comparesTheYearOnlyWhereItDecidesTheFolder() {
-    let taxes = ExpectedFiling(folders: ["Steuern", "Auto"], senders: ["Müller"], dates: [day], years: [2025])
+    let taxes = ExpectedFiling(folders: ["Steuern", "Auto"], senders: ["Autohaus Müller"], dates: [day], years: [2025])
     #expect(result(taxes, folder: "Steuern", year: 2025).wrong == [])
     #expect(result(taxes, folder: "Steuern", year: 2026).wrong == [.year])
     #expect(result(taxes, folder: "Steuern", year: nil, reasons: [.yearMissing]).wrong == [.year])
@@ -145,13 +162,30 @@ private func cells(_ text: String) throws -> [String: String] {
 
 /// A document that has to be reviewed anyway is not there in vain.
 @Test func countsOnlyNeedlessReviews() {
-    let nowhere = ExpectedFiling(folders: [], senders: ["Müller"], dates: [day], years: [])
-    let undated = ExpectedFiling(folders: ["Auto"], senders: ["Müller"], dates: [], years: [])
+    let nowhere = ExpectedFiling(folders: [], senders: ["Autohaus Müller"], dates: [day], years: [])
+    let undated = ExpectedFiling(folders: ["Auto"], senders: ["Autohaus Müller"], dates: [], years: [])
     let text = report([
         result(nowhere, folder: nil, reasons: [.noFolderFits]), result(undated, date: nil, reasons: [.dateMissing]),
         result(reasons: [.senderNotInText]),
     ])
     #expect(text.contains("in review although everything was right: 1\n"))
+
+    let noYear = ExpectedFiling(folders: ["Steuern"], senders: ["Autohaus Müller"], dates: [day], years: [])
+    #expect(report([result(noYear, folder: "Steuern", reasons: [.yearMissing])]).contains("was right: 0\n"))
+}
+
+@Test func countsTitlesThatAreSurelyBad() {
+    func title(_ text: String) -> DocumentResult {
+        let metadata = DocumentMetadata(
+            documentType: "", sender: "Autohaus Müller", date: day, referenceYear: nil, title: text, tags: [])
+        return result(known, .success(Analysis(
+            pages: [], suggestion: Suggestion(metadata: metadata, folderName: "Auto", suggestedFolder: nil), reasons: [],
+            attempts: 2, duration: .zero)))
+    }
+    let text = report([title("Rechnung Autohaus Müller"), title("BESTÄTIGUNG"), title("Rechnung"), title("Inspektion")])
+    #expect(text.contains("\nTitles (4b photo): only a general word 2, repeats the sender 1\n"))
+    #expect(text.contains("\nSecond tries (4b photo): 4\n"))
+    #expect(!report([title("Inspektion")]).contains("Titles (4b"))
 }
 
 // MARK: Details

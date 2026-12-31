@@ -9,7 +9,7 @@ private func set(_ document: String, today: String = "2026-12-31") -> Data {
 
 private func document(
     kind: String = "table", folders: String = #"["Auto"]"#, senders: String = #"["Schrauber"]"#,
-    dates: String = #"["2026-09-02"]"#, years: String? = nil, pages: String = #"[["Autohaus", "SCHRAUBER"], ["Ende"]]"#
+    dates: String = #"["2026-09-02"]"#, years: String? = nil, pages: String = #"[["Autohaus", "SCHRAUBER"], ["2.9.2026"]]"#
 ) -> String {
     #"{"id": "a", "kind": "\#(kind)", "acceptedFolders": \#(folders), "acceptedSenders": \#(senders), "#
         + #""acceptedDates": \#(dates), \#(years.map { #""acceptedYears": \#($0), "# } ?? "")"pages": \#(pages)}"#
@@ -20,13 +20,15 @@ private func document(
     #expect(evaluation.today.iso == "2026-12-31")
     #expect(evaluation.documents == [EvaluationDocument(
         id: "a", kind: .table, acceptedFolders: ["Auto"], acceptedSenders: ["Schrauber"],
-        acceptedDates: [CalendarDate(iso: "2026-09-02")!], acceptedYears: [], pages: ["Autohaus\nSCHRAUBER", "Ende"])])
+        acceptedDates: [CalendarDate(iso: "2026-09-02")!], acceptedYears: [], pages: ["Autohaus\nSCHRAUBER", "2.9.2026"])])
 }
 
 @Test(arguments: [
     document(kind: "letter"), document(folders: #"["Garten"]"#), document(folders: "[]"),
     document(kind: "noFolder"), document(senders: #"["Schraubär"]"#), document(senders: #"[""]"#),
-    document(dates: #"["2026-02-30"]"#), document(pages: "[]"), document(pages: #"[["Schrauber"], [" "]]"#),
+    document(dates: #"["2026-02-30"]"#), document(pages: "[]"), document(pages: #"[["Schrauber 2.9.2026"], [" "]]"#),
+    document(senders: #"["Autohaus Schrauber Bonn"]"#), document(dates: #"["2026-09-03"]"#),
+    document(folders: #"["Steuern"]"#, years: "[2025]"),
     // Only taxes have a folder for each year.
     document(folders: #"["Steuern"]"#), document(years: "[2026]"), "\(document()), \(document())",
 ])
@@ -37,7 +39,7 @@ func refusesAWrongEvaluationDocument(document: String) {
 @Test func acceptsWhatADocumentDoesNotHave() throws {
     for valid in [
         document(senders: "[]", dates: "[]"), document(kind: "noFolder", folders: "[]"), document(kind: "misleading", folders: "[]"),
-        document(folders: #"["Steuern"]"#, years: "[2025, 2026]"), document(folders: #"["Steuern", "Auto"]"#, years: "[]"),
+        document(folders: #"["Steuern"]"#, years: "[2026]"), document(senders: #"["Schrauber GmbH", "Autohaus Schrauber"]"#), document(folders: #"["Steuern", "Auto"]"#, years: "[]"),
     ] {
         #expect(try EvaluationSet.decode(set(valid)).documents.count == 1)
     }

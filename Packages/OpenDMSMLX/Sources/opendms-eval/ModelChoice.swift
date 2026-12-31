@@ -27,7 +27,7 @@ enum ModelChoice: String, CaseIterable {
         } else {
             classifier = AppleClassifier()
         }
-        if case .unavailable(let problem) = await classifier.availability() {
+        if case .unavailable(let problem) = try await classifier.availability() {
             throw ModelNotAvailable(model: rawValue, problem: problem)
         }
         return classifier

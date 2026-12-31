@@ -1,5 +1,6 @@
 import Foundation
 import OpenDMSCore
+import OpenDMSSamples
 import Testing
 @testable import opendms_eval
 
@@ -51,6 +52,10 @@ import Testing
         #expect(throws: UsageError.self) { try options.model() }
         #expect(throws: UsageError.self) { try options.runs() }
     }
+    for path in ["/Users/geheim/Akte.pdf", "Akte.pdf"] {
+        let error = #expect(throws: UsageError.self) { try Options([path], allowed: []) }
+        #expect(error?.message.contains("Akte") == false)
+    }
     let none = try Options([], allowed: [], takesFolder: true)
     #expect(throws: UsageError.self) { try none.folder() }
     #expect(throws: UsageError.self) { try none.modelChoices() }
@@ -80,7 +85,7 @@ private final class Scans {
         "Behörden/b.PDF", "Behörden/a.jpg", "_Review/c.heic", "Auto/notes.txt", "Auto/Alt/d.pdf", "loose.pdf", ".DS_Store",
         "Auto/.hidden.pdf",
     ])
-    let (items, skipped) = try DocumentFolder.items(in: scans.root, folders: DocumentFolder.configuredFolders(in: scans.root))
+    let (items, skipped) = try DocumentFolder.items(in: scans.root, folders: DocumentFolder.configuredFolders(in: scans.root).folders)
     #expect(items.map(\.name) == ["Behörden/a.jpg", "Behörden/b.PDF", "_Review/c.heic"])
     #expect(items.map(\.expectation.folders) == [["Behörden"], ["Behörden"], []])
     #expect(items.allSatisfy { $0.expectation.senders == nil && $0.expectation.dates == nil })
@@ -90,7 +95,7 @@ private final class Scans {
 @Test func refusesAnUnknownSubfolderWithoutNamingIt() throws {
     let scans = try Scans(["Auto/a.pdf", "Geheim/b.pdf"])
     let error = #expect(throws: UsageError.self) {
-        try DocumentFolder.items(in: scans.root, folders: DocumentFolder.configuredFolders(in: scans.root))
+        try DocumentFolder.items(in: scans.root, folders: DocumentFolder.configuredFolders(in: scans.root).folders)
     }
     #expect(error?.message.hasPrefix("Subfolders with an unknown name: 1.") == true)
     #expect(error?.message.contains("Geheim") == false)
@@ -103,11 +108,13 @@ private final class Scans {
 
 @Test func readsTheFoldersFromAFile() throws {
     let scans = try Scans(["Garten/a.pdf"])
-    #expect(try DocumentFolder.configuredFolders(in: scans.root).count == 9)
+    let starter = try DocumentFolder.configuredFolders(in: scans.root)
+    #expect(starter.folders.count == 9 && starter.areStarterFolders)
     try scans.setFolders("""
         [{"name": "Garten", "description": "Alles Grüne"}, {"name": "Steuer", "description": "", "subfolderPerYear": true}]
         """)
-    let folders = try DocumentFolder.configuredFolders(in: scans.root)
+    let (folders, areStarterFolders) = try DocumentFolder.configuredFolders(in: scans.root)
+    #expect(!areStarterFolders)
     #expect(folders.map(\.path) == ["Garten", "Steuer"])
     #expect(folders.map(\.details) == ["Alles Grüne", ""])
     #expect(folders.map(\.subfolderPerYear) == [false, true])
@@ -118,6 +125,26 @@ private final class Scans {
         try scans.setFolders(wrong)
         #expect(throws: UsageError.self) { try DocumentFolder.configuredFolders(in: scans.root) }
     }
+}
+
+/// Otherwise the documents would be measured against the wrong folders without a word.
+@Test func stopsIfTheFoldersCannotBeRead() throws {
+    let scans = try Scans(["Auto/a.pdf", "folders.json/x"])
+    #expect(throws: UsageError.self) { try DocumentFolder.configuredFolders(in: scans.root) }
+    let link = try Scans(["Auto/a.pdf"])
+    try FileManager.default.createSymbolicLink(
+        at: link.root.appending(path: "folders.json"), withDestinationURL: link.root.appending(path: "gone.json"))
+    #expect(throws: UsageError.self) { try DocumentFolder.configuredFolders(in: link.root) }
+}
+
+@Test func takesTheExpectationFromTheInventedDocument() throws {
+    let set = try EvaluationSet.load(.tuning)
+    let document = try #require(set.documents.first { !$0.acceptedYears.isEmpty })
+    let expectation = ExpectedFiling(document)
+    #expect(expectation.folders == document.acceptedFolders)
+    #expect(expectation.senders == document.acceptedSenders)
+    #expect(expectation.dates == document.acceptedDates)
+    #expect(expectation.years == document.acceptedYears)
 }
 
 // MARK: Files of the tool
@@ -146,7 +173,7 @@ private final class Scans {
         }
     }
     let before = try state()
-    let folders = try DocumentFolder.configuredFolders(in: scans.root)
+    let folders = try DocumentFolder.configuredFolders(in: scans.root).folders
     let items = try DocumentFolder.items(in: scans.root, folders: folders).items
     let row = try await Evaluation(folders: folders, today: CalendarDate(iso: "2026-12-31")!)
         .measure(items, as: "scripted", with: ScriptedClassifier(answers: []), details: nil)

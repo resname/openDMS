@@ -8,10 +8,12 @@ struct RunCommand {
 
     func run() async throws {
         let root = try options.folder()
-        let folders = try DocumentFolder.configuredFolders(in: root)
+        let (folders, areStarterFolders) = try DocumentFolder.configuredFolders(in: root)
         let (items, skipped) = try DocumentFolder.items(in: root, folders: folders)
         if items.isEmpty { throw UsageError(message: "There are no documents in the subfolders.") }
         print("\(items.count) documents. Skipped: \(skipped) other items.")
+        // Without the names of the user's own folders, because the output may be passed on.
+        print("Folders: \(folders.count), \(areStarterFolders ? "the starter set" : "from \(DocumentFolder.settings)")")
 
         try await measure(
             [("", items)], options: options, evaluation: Evaluation(folders: folders, today: CalendarDate(.now)),
@@ -34,7 +36,10 @@ func measure(
         classifiers.append((model.rawValue, classifier))
     }
     let details = try options.details.map { try DetailsFile(new: $0) }
-    try details?.append(Report.detailsHeader)
+    if let file = options.details {
+        try details?.append(Report.detailsHeader)
+        print("Details of every document go to \(withoutHomeFolder(file.path(percentEncoded: false)))\n\(reminder)")
+    }
     print("System  \(Machine.description)\nPrompt  \(PromptBuilder.version)\n")
 
     var rows: [Report.Row] = []
@@ -46,9 +51,6 @@ func measure(
         await classifier.unload()
     }
     print(Report(rows: rows, knowsAllFields: knowsAllFields).text)
-    if let file = options.details {
-        print("\nDetails of every document are in \(withoutHomeFolder(file.path(percentEncoded: false)))\n\(reminder)")
-    }
 }
 
 /// A folder whose subfolders are named like the folder that is right for their documents.
@@ -58,24 +60,28 @@ enum DocumentFolder {
     static let settings = "folders.json"
 
     /// From `folders.json`, or the starter set.
-    static func configuredFolders(in root: URL) throws -> [Folder] {
+    static func configuredFolders(in root: URL) throws -> (folders: [Folder], areStarterFolders: Bool) {
         struct Entry: Decodable {
             let name, description: String
             let subfolderPerYear: Bool?
         }
         let file = root.appending(path: settings)
-        guard let data = try? Data(contentsOf: file) else { return StarterFolders.all }
+        guard try CoordinatedFileStore().entry(at: file) != nil else { return (StarterFolders.all, true) }
+        guard let data = try? Data(contentsOf: file) else {
+            throw UsageError(message: "\(settings) cannot be read.")
+        }
         guard let entries = try? JSONDecoder().decode([Entry].self, from: data), !entries.isEmpty else {
             throw UsageError(message: """
                 \(settings) must be a list like
                 [{"name": "Steuern", "description": "Einkommensteuer, Finanzamt", "subfolderPerYear": true}]
                 """)
         }
-        return entries.map {
+        let folders = entries.map {
             Folder(
                 id: FolderID(), path: $0.name, fileID: nil, details: $0.description,
                 subfolderPerYear: $0.subfolderPerYear ?? false, isActive: true)
         }
+        return (folders, false)
     }
 
     /// The documents, and how many other items there are: other types, deeper folders, and

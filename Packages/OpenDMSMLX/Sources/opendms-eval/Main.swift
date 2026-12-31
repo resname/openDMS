@@ -70,7 +70,7 @@ struct Main {
     }
 
     private static func fail(_ message: String, status: Int32) -> Never {
-        FileHandle.standardError.write(Data("\(message)\n".utf8))
+        FileHandle.standardError.write(Data("\(withoutHomeFolder(message))\n".utf8))
         exit(status)
     }
 }
@@ -89,7 +89,8 @@ struct Options {
         if takesFolder, let first = rest.first, !first.hasPrefix("--") { path = rest.removeFirst() }
         while let name = rest.popFirst() {
             guard allowed.contains(name) || name == "--models-folder" else {
-                throw UsageError(message: "Unknown option: \(name)")
+                // An argument that is no option can be the path of a document.
+                throw UsageError(message: name.hasPrefix("--") ? "Unknown option: \(name)" : "There is an argument too many.")
             }
             guard let value = rest.popFirst(), !value.hasPrefix("--") else {
                 throw UsageError(message: "\(name) needs a value.")

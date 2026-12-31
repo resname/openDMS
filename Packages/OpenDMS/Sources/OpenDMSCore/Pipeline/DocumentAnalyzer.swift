@@ -8,12 +8,15 @@ public struct Analysis: Sendable {
     public let suggestion: Suggestion?
     /// Everything that speaks against filing the document. Empty: it is safe to file.
     public let reasons: [ReviewReason]
+    /// How often the model was asked: 0, 1 or 2 times.
+    public let attempts: Int
     public let duration: Duration
 
-    public init(pages: [PageText], suggestion: Suggestion?, reasons: [ReviewReason], duration: Duration) {
+    public init(pages: [PageText], suggestion: Suggestion?, reasons: [ReviewReason], attempts: Int, duration: Duration) {
         self.pages = pages
         self.suggestion = suggestion
         self.reasons = reasons
+        self.attempts = attempts
         self.duration = duration
     }
 }
@@ -58,8 +61,11 @@ public struct DocumentAnalyzer: Sendable {
         _ file: URL, folders: [Folder], examples: [FilingExample], context: AnalysisContext
     ) async throws -> Analysis {
         let start = ContinuousClock.now
+        var attempts = 0
         func analysis(_ pages: [PageText], _ suggestion: Suggestion?, _ reasons: [ReviewReason]) -> Analysis {
-            Analysis(pages: pages, suggestion: suggestion, reasons: reasons, duration: ContinuousClock.now - start)
+            Analysis(
+                pages: pages, suggestion: suggestion, reasons: reasons, attempts: attempts,
+                duration: ContinuousClock.now - start)
         }
         /// For a document without a suggestion. What is known about the file still counts.
         func review(_ pages: [PageText], _ reason: ReviewReason) -> Analysis {
@@ -81,11 +87,13 @@ public struct DocumentAnalyzer: Sendable {
         let active = folders.filter(\.isActive)
         let suggestion: Suggestion
         do {
-            suggestion = try await suggest(for: pages, folders: active, examples: examples)
+            suggestion = try await suggest(for: pages, folders: active, examples: examples, attempts: &attempts)
         } catch ClassifierError.refused {
             return review(pages, .modelRefused)
-        } catch ClassifierError.invalidAnswer, ClassifierError.contextTooLong {
+        } catch ClassifierError.invalidAnswer {
             return review(pages, .invalidAnswer)
+        } catch ClassifierError.contextTooLong {
+            return review(pages, .textTooLong)
         }
         let metadata = suggestion.metadata
         let reasons = checker.reasons(for: CheckInput(
@@ -96,24 +104,30 @@ public struct DocumentAnalyzer: Sendable {
         return analysis(pages, suggestion, reasons)
     }
 
-    /// Asks a second time after an unusable answer, with half the text if it was too long.
-    private func suggest(for pages: [PageText], folders: [Folder], examples: [FilingExample]) async throws -> Suggestion {
+    /// Asks a second time after an unusable answer, in other words, or with half the text if it
+    /// was too long.
+    private func suggest(
+        for pages: [PageText], folders: [Folder], examples: [FilingExample], attempts: inout Int
+    ) async throws -> Suggestion {
         let names = folders.map(\.path)
         let instructions = PromptBuilder.instructions(
             folders: folders.map { FolderChoice(name: $0.path, details: $0.details) }, examples: examples)
-        func ask(_ excerpt: String) async throws -> Suggestion {
+        func ask(_ instructions: String, _ excerpt: String) async throws -> Suggestion {
             let request = ClassificationRequest(instructions: instructions, documentText: excerpt, folderNames: names)
             return try AnswerParser.parse(await classifier.classify(request), folderNames: names)
         }
 
         let excerpt = Excerpt.make(
             from: pages, maxCharacters: Excerpt.characterBudget(contextTokens: classifier.descriptor.contextTokens))
+        attempts = 1
         do {
-            return try await ask(excerpt)
+            return try await ask(instructions, excerpt)
         } catch ClassifierError.invalidAnswer {
-            return try await ask(excerpt)
+            attempts = 2
+            return try await ask(instructions + PromptBuilder.secondTry, excerpt)
         } catch ClassifierError.contextTooLong {
-            return try await ask(Excerpt.make(from: pages, maxCharacters: excerpt.count / 2))
+            attempts = 2
+            return try await ask(instructions, Excerpt.make(from: pages, maxCharacters: excerpt.count / 2))
         }
     }
 }

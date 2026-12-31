@@ -6,8 +6,8 @@ import OpenDMSPlatform
 struct ExpectedFiling {
     /// Empty if no folder fits.
     let folders: [String]
-    /// A sender is right if it contains one of these. Empty if the document has none. `nil` if
-    /// nobody noted what is right: then it can never count as wrong. The same for the others.
+    /// Whole names. Empty if the document has none. `nil` if nobody noted what is right: then it
+    /// can never count as wrong. The same for the others.
     var senders: [String]?
     var dates: [CalendarDate]?
     /// For a folder with one subfolder per year.
@@ -31,6 +31,10 @@ struct DocumentResult {
     let name, kind: String
     let expectation: ExpectedFiling
     let outcome: Result<Analysis, any Error>
+    /// The sender is right apart from lost or additional dots and accents.
+    let senderIsMisspelled: Bool
+    /// The app has to ask, because the document lacks something that it needs.
+    let mustBeReviewed: Bool
     /// Fields of the suggestion that are not right, noticed by a check or not. Empty without a suggestion.
     let wrong: [Field]
 
@@ -42,6 +46,12 @@ struct DocumentResult {
         self.outcome = outcome
         let suggestion = try? outcome.get().suggestion
         wrong = suggestion.map { Self.wrong(in: $0, expectation, folders) } ?? []
+        senderIsMisspelled = !wrong.contains(.sender) && suggestion?.metadata.sender.map { sender in
+            expectation.senders?.contains { SenderSpelling.isSame(sender, $0) && SenderSpelling.isExact(sender, $0) } == false
+        } == true
+        let needsYear = folders.contains { $0.path == suggestion?.folderName && $0.subfolderPerYear }
+        mustBeReviewed = expectation.folders.isEmpty || expectation.senders?.isEmpty == true
+            || expectation.dates?.isEmpty == true || needsYear && expectation.years?.isEmpty == true
     }
 
     var analysis: Analysis? { try? outcome.get() }
@@ -68,15 +78,28 @@ struct DocumentResult {
         return Field.allCases.filter { field in
             switch field {
             case .folder: !folderIsRight
-            // Stricter than the check, which accepts a misread letter: the name of the file would have it.
-            case .sender: !isRight(metadata.sender, expected.senders) {
-                $0.range(of: $1, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            }
+            case .sender: !isRight(metadata.sender, expected.senders, SenderSpelling.isSame)
             case .date: !isRight(metadata.date, expected.dates, ==)
             // In a wrong folder, the year says nothing.
             case .year: folderIsRight && needsYear && !isRight(metadata.referenceYear, expected.years, ==)
             }
         }
+    }
+}
+
+/// Compares a sender with the right name more strictly than the checks of the app do: a misread
+/// letter, a missing word and an added address would all be in the name of the file.
+enum SenderSpelling {
+    /// Apart from case, punctuation, white space, legal forms, and dots and accents.
+    static func isSame(_ a: String, _ b: String) -> Bool { letters(a) == letters(b) }
+
+    /// Whether both have the same dots and accents.
+    static func isExact(_ a: String, _ b: String) -> Bool { special(a) == special(b) }
+
+    private static func letters(_ name: String) -> String { SenderMatcher.normalize(name).filter { $0 != " " } }
+
+    private static func special(_ name: String) -> [Character] {
+        name.precomposedStringWithCanonicalMapping.lowercased().filter { $0.isLetter && !$0.isASCII }
     }
 }
 

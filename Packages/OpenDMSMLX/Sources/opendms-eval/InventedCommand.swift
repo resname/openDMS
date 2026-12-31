@@ -44,9 +44,15 @@ struct InventedCommand {
             name: document.id, kind: document.kind.rawValue,
             // The app never sees the name, so it may say what is inside.
             file: try folder.add(content, name: "\(document.id)-\(quality.rawValue).\(isPhoto ? "jpg" : "pdf")"),
-            expectation: ExpectedFiling(
-                folders: document.acceptedFolders, senders: document.acceptedSenders, dates: document.acceptedDates,
-                years: document.acceptedYears))
+            expectation: ExpectedFiling(document))
+    }
+}
+
+extension ExpectedFiling {
+    init(_ document: EvaluationDocument) {
+        self.init(
+            folders: document.acceptedFolders, senders: document.acceptedSenders, dates: document.acceptedDates,
+            years: document.acceptedYears)
     }
 }
 

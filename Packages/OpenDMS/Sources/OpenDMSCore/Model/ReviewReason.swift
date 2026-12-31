@@ -9,4 +9,6 @@ public enum ReviewReason: Codable, Hashable, Sendable {
     /// After a crash, another file was where the document should be, and the original is gone. The
     /// document still has the file ID, size and checksum of the original.
     case fileReplaced
+    /// Even half of the usual excerpt was too long for the model.
+    case textTooLong
 }

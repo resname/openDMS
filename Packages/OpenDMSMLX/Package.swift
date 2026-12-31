@@ -45,6 +45,7 @@ let package = Package(
                 "opendms-eval",
                 .product(name: "OpenDMSCore", package: "OpenDMS"),
                 .product(name: "OpenDMSPlatform", package: "OpenDMS"),
+                .product(name: "OpenDMSSamples", package: "OpenDMS"),
             ]
         ),
     ],

@@ -19,7 +19,8 @@ public struct EvaluationDocument: Equatable, Sendable {
     public let kind: Kind
     /// Empty if no folder fits.
     public let acceptedFolders: [String]
-    /// A sender is right if it contains one of these. Empty if the document names none.
+    /// Whole names, as a careful person would write them in the name of the file, with sensible
+    /// variants. Empty if the document names none.
     public let acceptedSenders: [String]
     /// Empty if the document has no date of issue.
     public let acceptedDates: [CalendarDate]
@@ -93,7 +94,18 @@ public struct EvaluationSet: Sendable {
         case .noFolder, .misleading: break
         default: if document.acceptedFolders.isEmpty { return "only noFolder and misleading can fit nowhere" }
         }
-        if !document.acceptedSenders.allSatisfy({ text.localizedStandardContains($0) }) { return "sender is not in the text" }
+        let words = Set(SenderMatcher.normalize(text).split(separator: " "))
+        for sender in document.acceptedSenders {
+            // Word by word, because town and office can be on different lines.
+            let name = SenderMatcher.normalize(sender).split(separator: " ")
+            if name.isEmpty || !words.isSuperset(of: name) { return "sender is not in the text: \(sender)" }
+        }
+        for date in document.acceptedDates where !DateNotations.occurs(date, in: text) {
+            return "date is not in the text: \(date.iso)"
+        }
+        for year in document.acceptedYears where !YearFinder.occurs(year, in: text) {
+            return "year is not in the text: \(year)"
+        }
         if hasYear != namesYears { return "acceptedYears belongs to documents of a folder with years, and only to those" }
         if document.pages.isEmpty || document.pages.contains(where: { $0.allSatisfy(\.isWhitespace) }) { return "empty page" }
         return nil

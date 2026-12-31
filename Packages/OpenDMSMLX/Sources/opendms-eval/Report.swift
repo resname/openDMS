@@ -44,6 +44,9 @@ struct Report {
             Filed and WRONG  \(wrong)
             Refused          part of To review
             Failed           no result, because the file could not be reached or the model could not run
+            Titles           part of the file name, but nobody noted the right ones: no number here says
+                             how often they are wrong. Listed are only those that repeat the sender or
+                             are a single general word
             Median s         per document, with text recognition
             """
     }
@@ -88,6 +91,7 @@ struct Report {
         add("Type", metadata?.documentType)
         add("Title", metadata?.title)
         add("Suggested folder", suggestion?.suggestedFolder)
+        add("Attempts", analysis.map { String($0.attempts) })
         add("Seconds", seconds)
         add("Error", error)
         return columns
@@ -132,23 +136,38 @@ extension Report.Row {
             return Report.label(error)
         }
         let unnoticed = results.filter { $0.verdict == .filedWrong }.flatMap(\.wrong).map(\.rawValue)
-        // A document that belongs in review is not there in vain, even if every answer is right.
         let inVain = results.count {
-            $0.verdict == .review && $0.analysis?.suggestion != nil && $0.wrong.isEmpty && $0.expectation.canBeFiled
+            $0.verdict == .review && $0.analysis?.suggestion != nil && $0.wrong.isEmpty && !$0.mustBeReviewed
         }
+        let titles = results.compactMap { $0.analysis?.suggestion?.metadata }.flatMap(TitleProblem.all)
+        let secondTries = results.count { ($0.analysis?.attempts ?? 0) > 1 }
         let answers = """
             Answers right (\(name)): sender \(results.count { $0.isRight(.sender) }), \
-            date \(results.count { $0.isRight(.date) }); in review although everything was right: \(inVain)
+            of these misspelled \(results.count(where: \.senderIsMisspelled)), date \(results.count { $0.isRight(.date) }); in review although everything was right: \(inVain)
             """
         return [
             note("Filed and WRONG", unnoticed),
             note("Review reasons", results.flatMap { $0.analysis?.reasons ?? [] }.map(Report.label)),
+            note("Titles", titles.map(\.rawValue)), secondTries > 0 ? "Second tries (\(name)): \(secondTries)" : nil,
             note("Failed", failures), knowsAllFields ? answers : nil,
         ].compactMap(\.self)
     }
 }
 
-extension ExpectedFiling {
-    /// False if something is missing without which the app must ask.
-    fileprivate var canBeFiled: Bool { !folders.isEmpty && senders?.isEmpty != true && dates?.isEmpty != true }
+/// What is wrong with a title can only be seen without knowing the document if it is one of these.
+enum TitleProblem: String {
+    case repeatsSender = "repeats the sender", isGeneral = "only a general word"
+
+    private static let generalWords: Set = [
+        "rechnung", "quittung", "beleg", "kassenbon", "kassenbeleg", "bescheid", "bescheinigung", "brief", "schreiben",
+        "mitteilung", "information", "dokument", "vertrag", "angebot", "notiz", "bestatigung", "einladung", "mahnung",
+        "invoice", "receipt", "letter", "document", "contract", "notice", "confirmation",
+    ]
+
+    static func all(in metadata: DocumentMetadata) -> [TitleProblem] {
+        var problems: [TitleProblem] = []
+        if let sender = metadata.sender, SenderMatcher.occurs(sender, in: metadata.title) { problems.append(.repeatsSender) }
+        if generalWords.contains(SenderMatcher.normalize(metadata.title)) { problems.append(.isGeneral) }
+        return problems
+    }
 }
