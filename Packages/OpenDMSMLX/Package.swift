@@ -12,6 +12,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../OpenDMS"),
+        .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.33.1"),
         .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", exact: "3.33.0"),
         .package(url: "https://github.com/huggingface/swift-transformers.git", exact: "1.4.0"),
     ],
@@ -21,7 +22,7 @@ let package = Package(
             dependencies: [
                 .product(name: "OpenDMSCore", package: "OpenDMS"),
                 .product(name: "OpenDMSPlatform", package: "OpenDMS"),
-                .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
+                .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
                 .product(name: "MLXLLM", package: "mlx-swift-lm"),
                 .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
