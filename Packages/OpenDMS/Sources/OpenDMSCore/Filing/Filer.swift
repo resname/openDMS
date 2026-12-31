@@ -174,7 +174,7 @@ public actor Filer {
         let sha256: String
         do { sha256 = try await files.sha256(of: url) } catch FileStoreError.notFound { throw FilingError.sourceMissing }
         // Unchanged while it was read.
-        guard try files.entry(at: url) == file else { throw FilingError.contentChanged }
+        guard try finder.entry(at: url) == file else { throw FilingError.contentChanged }
         if document.location.isInInbox {
             // Without a checksum, only the file ID can prove that it is the same file.
             let isSame = document.sha256.map { $0 == sha256 } ?? (file.fileID == document.fileID)
@@ -235,7 +235,7 @@ public actor Filer {
     private func folder(at path: RelativePath) throws -> FileEntry? {
         var item: FileEntry?
         for count in 1...max(path.names.count, 1) {
-            item = try files.entry(at: path.prefix(count).url(in: roots.library))
+            item = try finder.entry(at: path.prefix(count).url(in: roots.library))
             guard item?.isDirectory == true else { return nil }
         }
         return item
@@ -269,12 +269,12 @@ public actor Filer {
         }
         for name in RelativePath(path)?.parent.names ?? [] {
             url.append(path: name, directoryHint: .notDirectory)
-            if try files.entry(at: url)?.isDirectory == true { continue }
+            if try finder.entry(at: url)?.isDirectory == true { continue }
             do {
                 try files.createDirectory(url)
             } catch FileStoreError.nameTaken {
                 // Fine if somebody else was faster, for example iCloud.
-                guard try files.entry(at: url)?.isDirectory == true else { throw FileStoreError.nameTaken }
+                guard try finder.entry(at: url)?.isDirectory == true else { throw FileStoreError.nameTaken }
             }
         }
     }
@@ -306,7 +306,7 @@ public actor Filer {
         }
         fault(.afterMove)
         // The coordinator may have moved it to another place than the one it was asked for.
-        guard let item = try files.entry(at: try url(for: entry, folders)), item.fileID == entry.fileID,
+        guard let item = try finder.entry(at: try url(for: entry, folders)), item.fileID == entry.fileID,
               entry.documentID == nil || item.size == entry.size
         else { throw FilingError.fileNotFound }
         fault(.beforeDone)
@@ -321,9 +321,11 @@ public actor Filer {
     /// Closes the entry after a failed move and throws. Returns only if the item moved in
     /// spite of the error, which can happen on network volumes.
     private func handle(_ error: FileStoreError, of entry: JournalEntry, from source: URL, _ folders: [Folder]) throws {
-        let target = try url(for: entry, folders), original = try files.entry(at: source)
+        // Without the disk, nothing is known, and the entry stays planned.
+        if error == .notFound { try roots.check(in: files) }
+        let target = try url(for: entry, folders), original = try finder.entry(at: source)
         guard let original, original.fileID == entry.fileID else {
-            if try files.entry(at: target)?.fileID == entry.fileID { return }
+            if try finder.entry(at: target)?.fileID == entry.fileID { return }
             // Unclear, so the entry stays planned.
             guard error == .notFound else { throw error }
             // It was gone before the move. The index finds out later where it is.
@@ -334,7 +336,9 @@ public actor Filer {
             // iCloud took the file from the Mac just now, or the folder is not there yet.
             try store.finish(entry.id, state: .notMoved, document: nil, folder: nil)
             try requireLocal(original)
+            // The error does not say what is missing, and it can be here again by now.
             try? files.requestDownload(target.deletingLastPathComponent())
+            finder.requestFolder(of: target)
             throw error
         }
         let reason = error == .exclusiveRenameUnsupported ? ReviewReason.exclusiveMoveUnsupported : .moveFailed

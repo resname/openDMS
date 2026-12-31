@@ -508,10 +508,10 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
         entries.append(try plan(library, ids[number - 1], to: .folder(library.a.id, path: "\(number).pdf")))
     }
     let before = library.checksums()
-    library.files.state.withLock { $0.unreadable = ["Scan 2.pdf"] }
+    try library.files.makePlaceholder(library.inbox.appending(path: "Scan 2.pdf"))
     #expect(try await library.services().recovery.run() == [.repeated(entries[0].id), .repeated(entries[2].id)])
     #expect(try library.store.plannedEntries() == [entries[1]])
-    library.files.state.withLock { $0.unreadable = [] }
+    library.files.state.withLock { $0.placeholders = [] }
     #expect(try await library.services().recovery.run() == [.repeated(entries[1].id)])
     try library.expectConsistentIndex(library.store, ids)
     #expect(library.checksums() == before)

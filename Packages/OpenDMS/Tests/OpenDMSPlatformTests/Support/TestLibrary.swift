@@ -123,6 +123,14 @@ final class TestLibrary: Sendable {
         #expect(try (files.entry(at: file)?.fileID == id) != atomically)
     }
 
+    /// Takes all rights of a file or folder away while `work` runs.
+    func withoutAccess(to path: String, _ work: () async throws -> Void) async throws {
+        let item = url.appending(path: path).path(percentEncoded: false)
+        #expect(chmod(item, 0) == 0)
+        defer { chmod(item, 0o700) }
+        try await work()
+    }
+
     // MARK: Checks
 
     /// Every document is where the index says, with its content, and nothing is left open.
@@ -153,7 +161,7 @@ struct Services: Sendable {
 final class TestFiles: FileStore {
     struct State {
         var moveErrors: [FileStoreError] = []
-        /// File IDs of files whose content is only in iCloud.
+        /// File IDs of files and folders whose content is only in iCloud.
         var placeholders: Set<UInt64> = []
         var downloads: [URL] = []
         /// Names of files and folders without access.
@@ -163,11 +171,15 @@ final class TestFiles: FileStore {
     private let real = CoordinatedFileStore()
     /// Runs before every move, and after it. Replaced through `init`.
     private let beforeMove, afterMove: @Sendable (_ source: URL, _ target: URL) async throws -> Void
+    private let beforeEntry, beforeList: @Sendable (URL) -> Void
 
     init(
         beforeMove: @escaping @Sendable (URL, URL) async throws -> Void = { _, _ in },
-        afterMove: @escaping @Sendable (URL, URL) async throws -> Void = { _, _ in }
+        afterMove: @escaping @Sendable (URL, URL) async throws -> Void = { _, _ in },
+        beforeEntry: @escaping @Sendable (URL) -> Void = { _ in }, beforeList: @escaping @Sendable (URL) -> Void = { _ in }
     ) {
+        self.beforeEntry = beforeEntry
+        self.beforeList = beforeList
         self.beforeMove = beforeMove
         self.afterMove = afterMove
     }
@@ -185,11 +197,26 @@ final class TestFiles: FileStore {
             isDirectory: entry.isDirectory, isHidden: entry.isHidden, isLocal: false, hasConflict: entry.hasConflict)
     }
 
+    /// The system cannot look into a folder that is only in iCloud.
+    private func requireContent(of folder: URL) throws {
+        let placeholders = state.withLock { $0.placeholders }
+        guard !placeholders.isEmpty else { return }
+        var folder = folder
+        while folder.pathComponents.count > 1 {
+            if let entry = try real.entry(at: folder), placeholders.contains(entry.fileID) { throw FileStoreError.notLocal }
+            folder.deleteLastPathComponent()
+        }
+    }
+
     func list(_ directory: URL) throws -> [FileEntry] {
+        beforeList(directory)
+        try requireContent(of: directory)
         if state.withLock({ $0.unreadable.contains(directory.lastPathComponent) }) { throw FileStoreError.accessLost }
         return try real.list(directory).map(adjusted)
     }
     func entry(at url: URL) throws -> FileEntry? {
+        beforeEntry(url)
+        try requireContent(of: url.deletingLastPathComponent())
         if state.withLock({ $0.unreadable.contains(url.lastPathComponent) }) { throw FileStoreError.accessLost }
         return try real.entry(at: url).map(adjusted)
     }

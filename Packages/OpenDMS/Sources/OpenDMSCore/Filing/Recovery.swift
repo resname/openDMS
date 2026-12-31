@@ -8,11 +8,13 @@ public enum RecoveryOutcome: Equatable, Sendable {
     case repeated(JournalID)
     /// It had not happened. The document is `pending` and has to be processed again.
     case reprocess(DocumentID)
-    /// It had not happened, or could not be repeated. The file is where it was before.
+    /// It had not happened, or could not be repeated. The file is where it was before. Also if
+    /// a folder cannot be read, so that nobody can say whose file is there.
     case leftInPlace(JournalID)
     /// There is a file at both places. The document is in review.
     case bothFound(JournalID)
-    /// The document or folder is at neither place. The paths are for a warning.
+    /// The document or folder is at neither place, or cannot be seen there. The paths are for a
+    /// warning.
     case neitherFound(JournalID, source: String, target: String)
 }
 
@@ -42,17 +44,19 @@ public struct Recovery: Sendable {
         finder = FileFinder(files: files, store: store, roots: roots)
     }
 
-    /// An entry that cannot be settled now, for example because its file has to be
-    /// downloaded first, stays planned and has no outcome. Run this again later.
+    /// An entry stays planned and has no outcome if its file or a folder has to be downloaded
+    /// first, if a file changes at this moment, or if library or inbox disappear meanwhile. Run
+    /// this again later. Anything else closes it, because an open entry blocks its document and
+    /// every folder rename.
     ///
     /// - Throws: `RecoveryInterrupted` if the store fails for an entry, but only after all others
     ///   and with their outcomes. Before the first entry, `FilingError.store` if library or inbox
-    ///   is not there, or the error of the store itself.
+    ///   is not there or cannot be read, or the error of the store itself.
     public func run() async throws -> [RecoveryOutcome] {
         try await filer.exclusively {
             let entries = try store.plannedEntries()
             if entries.isEmpty { return [] }
-            try roots.check(in: files)
+            try finder.checkRoots()
             var outcomes: [RecoveryOutcome] = []
             var storeError: (any Error)?
             for entry in entries {
@@ -88,11 +92,17 @@ public struct Recovery: Sendable {
             return .completed(entry.id)
         case .source:
             return try await settleUnmoved(entry)
+        case .somethingAtSource:
+            let document = entry.source.isInInbox ? try await filer.documentForReview(of: entry, .moveFailed) : nil
+            try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
+            return .leftInPlace(entry.id)
         case .both:
             let document = try await filer.documentForReview(of: entry, .bothCopiesFound)
             try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
             return .bothFound(entry.id)
         case .neither:
+            // Without the disk, everything would look like this.
+            try finder.checkRoots()
             var document = try entry.documentID.flatMap(store.document)
             document?.state = .missing
             try store.finish(entry.id, state: .failed, document: document, folder: nil)
@@ -133,10 +143,13 @@ public struct Recovery: Sendable {
             switch error {
             case FilingError.contentChanged:
                 return try reprocess(entry)
-            // EINVAL: a name or folder that is not allowed, for example because the inbox is in
-            // the folder now. Trying again would not help, and an open entry blocks others.
-            case FilingError.folderMissing, FilingError.nameTaken,
-                 FilingError.store(.other(EINVAL)), FileStoreError.other(EINVAL):
+            // Wait for a download, or for the end of another entry.
+            case FileStoreError.notLocal, FilingError.unfinished:
+                throw error
+            // For example a folder that is gone or cannot be read, or a name that is not allowed.
+            // Nobody knows if trying again would ever help, and an open entry blocks others.
+            case is FileStoreError, is FilingError:
+                try finder.checkRoots()
                 let document = try await filer.documentForReview(of: entry, .moveFailed)
                 try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
                 return .leftInPlace(entry.id)
@@ -173,21 +186,47 @@ public struct Recovery: Sendable {
 
     // MARK: Looking
 
-    private enum Finding { case source, target(FileEntry), both, neither }
+    private enum Finding {
+        case source, target(FileEntry), both, neither
+        /// Only there, but nobody can say if it is the original.
+        case somethingAtSource
+    }
+
+    /// Something that cannot be read never leads to a guess, and never keeps the entry open: then
+    /// it only counts where there is anything at all.
+    private func find(_ entry: JournalEntry, source: URL?, target: URL?) async throws -> Finding {
+        do {
+            return try await identify(entry, source: source, target: target)
+        } catch let error as FileStoreError where error != .notLocal {
+            try finder.checkRoots()
+            func isAnything(at url: URL?) -> Bool { url.flatMap { try? files.entry(at: $0) } != nil }
+            return switch (isAnything(at: source), isAnything(at: target)) {
+            case (true, true): .both
+            case (true, false): .somethingAtSource
+            case (false, _): .neither
+            }
+        }
+    }
 
     /// File IDs come first. The same content is not enough: the same page can be scanned twice.
-    private func find(_ entry: JournalEntry, source: URL?, target: URL?) async throws -> Finding {
-        let atSource = try source.flatMap { try files.entry(at: $0) }, atTarget = try target.flatMap { try files.entry(at: $0) }
+    ///
+    /// - Throws: If something cannot be read that could change the answer.
+    private func identify(_ entry: JournalEntry, source: URL?, target: URL?) async throws -> Finding {
+        let (atSource, sourceProblem) = try look(at: source), (atTarget, targetProblem) = try look(at: target)
         // Also if its content was changed meanwhile.
         if let source, let atSource, hasID(atSource, of: entry) {
+            // It did not move, and can be repeated as soon as the folder of the target is here.
+            if targetProblem == .notLocal { throw FileStoreError.notLocal }
             return try compare(atSource, at: source, atTarget, at: target)
         }
         // A move keeps the ID, so this is the same item, even if it was edited afterwards.
         if let atTarget, hasID(atTarget, of: entry) { return .target(atTarget) }
+        let problems = [sourceProblem, targetProblem].compactMap { $0 }
+        if let problem = problems.first(where: { $0 != .notLocal }) ?? problems.first { throw problem }
         // iCloud can give a file a new ID when it downloads it again. Then its content counts,
         // unless the file with the ID is somewhere else.
+        guard entry.documentID != nil, try finder.file(withID: entry.fileID) == nil else { return .neither }
         let folders = try store.folders()
-        guard entry.documentID != nil, try finder.file(withID: entry.fileID, folders) == nil else { return .neither }
         if let source, let atSource, try await hasContent(atSource, of: entry, folders) {
             return try compare(atSource, at: source, atTarget, at: target)
         }
@@ -196,6 +235,10 @@ public struct Recovery: Sendable {
         if let atSource, atSource.kind != nil, !entry.source.isInInbox,
            try !finder.belongsToAnother(atSource, than: entry.documentID, folders) { return .source }
         return .neither
+    }
+
+    private func look(at url: URL?) throws -> (FileEntry?, problem: FileStoreError?) {
+        do { return (try url.flatMap { try finder.entry(at: $0) }, nil) } catch let error as FileStoreError { return (nil, error) }
     }
 
     /// The original is at the source. Anything at the target counts, also another document.
@@ -219,11 +262,18 @@ public struct Recovery: Sendable {
         item.fileID == entry.fileID && item.isDirectory == (entry.documentID == nil)
     }
 
-    /// The document may have been edited since the entry was written. A placeholder has no
-    /// content to read: with the same size it counts as unchanged, otherwise this is `nil`.
+    /// The document may have been edited since the entry was written. If its content is only in
+    /// iCloud or cannot be read, it counts as unchanged with the same size. Otherwise this is
+    /// `nil`, and the next move computes it.
     private func currentChecksum(of item: FileEntry, _ entry: JournalEntry) async throws -> String? {
-        if !item.isLocal { return item.size == entry.size ? entry.sha256 : nil }
-        let sha256 = try await files.sha256(of: item.url)
+        let known = item.size == entry.size ? entry.sha256 : nil
+        if !item.isLocal { return known }
+        let sha256: String
+        do {
+            sha256 = try await files.sha256(of: item.url)
+        } catch let error as FileStoreError where error != .notFound && error != .notLocal {
+            return known
+        }
         // Size and checksum have to belong together. The next run tries again.
         guard try files.entry(at: item.url) == item else { throw FilingError.contentChanged }
         return sha256

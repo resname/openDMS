@@ -68,13 +68,16 @@ public struct UndoService: Sendable {
         }
         let folders = try store.folders()
         let location = FolderRenames(newer).currentLocation(of: entry.source, folders)
-        guard let url = roots.url(for: location, folders: folders) else { return location }
+        guard let url = roots.url(for: location, folders: folders),
+              let place = RelativePath(of: location, folders: folders)
+        else { return location }
         // A folder on the way may be a configured one by now. One that the user took out of the
-        // list and deleted is only a path, which can be created again.
+        // list and deleted is only a path, which can be created again. Others do not matter,
+        // and one that cannot be read must not end this undo.
         let usable = try folders.filter { folder in
             if folder.isActive { return true }
-            guard let path = RelativePath(folder.path) else { return false }
-            return try files.entry(at: path.url(in: roots.library))?.isDirectory == true
+            guard let path = RelativePath(folder.path), place.rest(after: path) != nil else { return false }
+            return try finder.entry(at: path.url(in: roots.library))?.isDirectory == true
         }
         return roots.location(of: url, folders: usable) ?? location
     }
