@@ -5,3 +5,4 @@ DerivedData/
 dist/
 Models/
 *.p12
+Experiments/Probe/Probe.xcodeproj/

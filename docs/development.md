@@ -50,6 +50,28 @@ choose "Always Allow":
 cp /usr/bin/true /tmp/signing-check && codesign --force --sign "openDMS Local Signing" /tmp/signing-check
 ```
 
+## Probe app (E1 and E5)
+
+A throwaway app in `Experiments/Probe`. Its Xcode project is generated and not
+committed.
+
+```bash
+Scripts/build-probe.sh
+```
+
+This builds versions 1 and 2, signs both with `openDMS Local Signing`, checks that
+macOS will treat them as the same app, and creates `dist/Probe-1.zip` and
+`dist/Probe-2.zip`. With `PROBE_SIGNING_IDENTITY=-` it signs ad hoc instead, only to
+test the script.
+
+```bash
+xcodegen generate --spec Experiments/Probe/project.yml
+xcodebuild test -project Experiments/Probe/Probe.xcodeproj -scheme Probe \
+  -destination 'platform=macOS' -derivedDataPath .build/probe-tests
+```
+
+A debug build accepts `--folder <path>` instead of the folder panel.
+
 ## Documents
 
 No code deletes, overwrites or edits a user's document.
