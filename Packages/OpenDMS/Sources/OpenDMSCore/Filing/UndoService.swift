@@ -83,6 +83,7 @@ public struct UndoService: Sendable {
     private func followFile(of document: Document) async throws {
         let folders = try store.folders()
         let file = try await file(of: document, folders)
+        try document.requireConfirmed(file)
         guard let location = roots.location(of: file.url, folders: folders) else { throw FilingError.fileNotFound }
         try await filer.requireLocal(file)
         guard location != document.location else { return }
@@ -97,6 +98,7 @@ public struct UndoService: Sendable {
         if let file = try finder.file(of: document, folders) {
             // In the inbox, a file with another ID is rather a new scan.
             if file.fileID == document.fileID || !document.location.isInInbox { return file }
+            try document.requireConfirmed(file)
         }
         guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
         for file in try finder.allFiles(folders)

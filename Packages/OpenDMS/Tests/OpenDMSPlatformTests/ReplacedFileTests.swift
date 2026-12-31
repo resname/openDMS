@@ -63,24 +63,107 @@ func offersAReplacedFileForReview(kind: JournalEntry.Kind, isPlaceholder: Bool) 
     #expect(library.checksums() == before)
 }
 
-/// The older move can still be undone, because the file at the indexed place counts if the
-/// original exists nowhere.
-@Test func undoesAnOlderMoveOfAReplacedFile() async throws {
-    let library = try TestLibrary(), services = library.services()
-    let id = try await library.addDocument()
+/// The document was filed to `B`. Then a correction to `A` was interrupted, and its file is gone. Another
+/// one is at the target.
+private func libraryWithAReplacedFile() async throws -> (TestLibrary, DocumentID) {
+    let library = try TestLibrary(), services = library.services(), id = try await library.addDocument()
     _ = try await services.filer.move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
     let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"), kind: .correction)
-    try library.moveByHand("B/x.pdf", to: "A/Name.pdf")
-    try library.edit("A/Name.pdf", atomically: true)
-    let before = library.checksums(), folders = try library.store.folders()
+    try FileManager.default.moveItem(at: library.url.appending(path: "B/x.pdf"), to: library.root.appending(path: "x.pdf"))
+    try library.addFile("A/Name.pdf", "a stranger's file")
     #expect(try await services.recovery.run() == [.fileReplaced(entry.id)])
-    let finder = FileFinder(files: library.files, store: library.store, roots: library.roots)
-    let document = try #require(try library.store.document(id))
-    #expect(try finder.file(of: document, folders)?.url == library.files.entry(at: library.url.appending(path: "A/Name.pdf"))?.url)
+    return (library, id)
+}
+
+enum Unconfirmed: CaseIterable, Sendable { case undo, automaticFiling, automaticCorrection }
+
+/// Only the user can say that this file is the document.
+@Test(arguments: Unconfirmed.allCases, [false, true])
+func neverTakesOverAFileWithoutConfirmation(move: Unconfirmed, isPlaceholder: Bool) async throws {
+    let (library, id) = try await libraryWithAReplacedFile(), services = library.services()
+    let file = library.url.appending(path: "A/Name.pdf")
+    if isPlaceholder { try library.files.makePlaceholder(file) }
+    let before = library.checksums(), paths = library.paths(), document = try library.store.document(id)
+    let journal = try library.store.journal(for: id), entry = try #require(try services.undo.undoableEntry(for: id))
+    await #expect(throws: FilingError.fileNotConfirmed) {
+        switch move {
+        case .undo: try await services.undo.undo(entry.id)
+        case .automaticFiling, .automaticCorrection:
+            try await services.filer.move(
+                id, to: library.b.id, subfolder: nil, name: "y.pdf",
+                kind: move == .automaticFiling ? .filing : .correction, trigger: .automatic)
+        }
+    }
+    #expect(try library.store.document(id) == document && library.store.journal(for: id) == journal)
+    #expect(library.paths() == paths && library.checksums() == before)
+}
+
+/// Afterwards, every move can be undone as usual, back to the inbox.
+@Test(arguments: [JournalEntry.Kind.filing, .correction])
+func undoesEveryMoveAfterTheConfirmation(kind: JournalEntry.Kind) async throws {
+    let (library, id) = try await libraryWithAReplacedFile(), services = library.services(), before = library.checksums()
+    let file = try #require(try library.files.entry(at: library.url.appending(path: "A/Name.pdf")))
+    let confirmed = try await services.filer
+        .move(id, to: library.b.id, subfolder: nil, name: "y.pdf", kind: kind, trigger: .user)
+    #expect(confirmed.state == .filed && confirmed.reasons.isEmpty && confirmed.fileID == file.fileID)
+    try library.expectConsistentIndex(library.store, [id])
+    for place in [Location.folder(library.a.id, path: "Name.pdf"), .inbox(name: "Scan 1.pdf")] {
+        let entry = try #require(try services.undo.undoableEntry(for: id))
+        #expect(try await services.undo.undo(entry.id).location == place)
+        try library.expectConsistentIndex(library.store, [id])
+    }
+    #expect(library.checksums() == before)
+}
+
+/// The original has its own ID, so nobody has to confirm anything. The other file stays where it is.
+@Test func undoesTheOlderMoveIfTheOriginalIsBack() async throws {
+    let (library, id) = try await libraryWithAReplacedFile(), services = library.services()
+    try FileManager.default.moveItem(at: library.root.appending(path: "x.pdf"), to: library.url.appending(path: "B/back.pdf"))
+    let before = library.checksums(), original = try #require(try library.store.document(id)).fileID
     let back = try await services.undo.undo(try #require(try services.undo.undoableEntry(for: id)).id)
-    #expect(back.location == .inbox(name: "Scan 1.pdf") && back.reasons == [.returnedByUndo])
+    #expect(back.location == .inbox(name: "Scan 1.pdf") && back.fileID == original && back.reasons == [.returnedByUndo])
+    #expect(library.paths() == ["_Inbox/Scan 1.pdf", "A/Name.pdf"])
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
+}
+
+/// The original is back where the other file was. Then even an automatic move is allowed.
+@Test func movesTheOriginalWithoutConfirmation() async throws {
+    let (library, id) = try await libraryWithAReplacedFile()
+    try library.moveByHand("A/Name.pdf", to: "A/other.pdf")
+    try FileManager.default.moveItem(at: library.root.appending(path: "x.pdf"), to: library.url.appending(path: "A/Name.pdf"))
+    let filed = try await library.services().filer
+        .move(id, to: library.b.id, subfolder: nil, name: "y.pdf", kind: .filing, trigger: .automatic)
+    #expect(filed.reasons.isEmpty && library.paths() == ["A/other.pdf", "B/y.pdf"])
+    try library.expectConsistentIndex(library.store, [id])
+}
+
+/// A file with the same content is found, but it has another ID as well.
+@Test(arguments: [false, true]) func neverFollowsAReplacedDocumentByItsContent(isInInbox: Bool) async throws {
+    let library = try TestLibrary(), services = library.services(), id = try await library.addDocument(content: "same")
+    if isInInbox {
+        // The undo was interrupted, and the file is gone. Another scan has its name.
+        _ = try await services.filer
+            .move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+        _ = try library.plan(id, to: .inbox(name: "Scan 1.pdf"), kind: .undo)
+        try FileManager.default.removeItem(at: library.url.appending(path: "B/x.pdf"))
+        try library.addFile("_Inbox/Scan 1.pdf", "a new scan")
+    } else {
+        _ = try await services.filer
+            .move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+        _ = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"), kind: .correction)
+        try FileManager.default.removeItem(at: library.url.appending(path: "B/x.pdf"))
+        try library.addFile("A/Name.pdf", "a stranger's file")
+    }
+    #expect(try await services.recovery.run().count == 1)
+    if !isInInbox { try library.moveByHand("A/Name.pdf", to: "A/other.pdf") }
+    try library.addFile("B/copy.pdf", "same")
+    let document = try library.store.document(id), before = library.checksums(), paths = library.paths()
+    #expect(document?.reasons.contains(.fileReplaced) == true)
+    let entry = try #require(try services.undo.undoableEntry(for: id))
+    await #expect(throws: FilingError.fileNotConfirmed) { try await services.undo.undo(entry.id) }
+    #expect(try library.store.document(id) == document)
+    #expect(library.paths() == paths && library.checksums() == before)
 }
 
 /// The original was only out of reach. As soon as it is back, it counts, and not the file at the

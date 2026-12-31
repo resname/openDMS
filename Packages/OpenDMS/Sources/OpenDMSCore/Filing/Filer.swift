@@ -8,6 +8,9 @@ public enum FilingError: Error, Equatable {
     /// An earlier move was interrupted, and `Recovery` has to close its journal entry first.
     /// Another move on top could make it impossible to tell what happened.
     case unfinished(JournalID)
+    /// The document has `ReviewReason.fileReplaced`, and only the user can say that this file is
+    /// the document: by filing or correcting it. Nothing was changed.
+    case fileNotConfirmed
 }
 
 /// Moments at which a crash test ends the process.
@@ -109,7 +112,9 @@ public actor Filer {
         let folders = try store.folders()
         guard let document = try store.document(id), let source = roots.url(for: document.location, folders: folders)
         else { throw FilingError.sourceMissing }
-        let (file, sha256) = try await readFile(of: document, at: source, folders)
+        // Filing or correcting it is how the user confirms a replaced file.
+        let isConfirmed = trigger == .user && (kind == .filing || kind == .correction)
+        let (file, sha256) = try await readFile(of: document, at: source, isConfirmed: isConfirmed, folders)
         try requireFolder(of: target, folders)
 
         let planned = try store.append(JournalEntry(
@@ -163,11 +168,12 @@ public actor Filer {
     /// In the inbox, only the content that was processed is accepted. Elsewhere the user may
     /// have edited the file, and the entry gets what is there now.
     private func readFile(
-        of document: Document, at url: URL, _ folders: [Folder]
+        of document: Document, at url: URL, isConfirmed: Bool, _ folders: [Folder]
     ) async throws -> (FileEntry, sha256: String) {
         // Not if it was moved by hand: then the file at this place is a stranger.
         guard let file = try finder.file(of: document, folders), RelativePath(absolute: file.url) == RelativePath(absolute: url)
         else { throw FilingError.sourceMissing }
+        if !isConfirmed { try document.requireConfirmed(file) }
         try requireLocal(file)
         let sha256: String
         do { sha256 = try await files.sha256(of: url) } catch FileStoreError.notFound { throw FilingError.sourceMissing }
@@ -381,6 +387,12 @@ extension Document {
         self.location = location
         folderID = if case .folder(let folder, _) = location { folder } else { nil }
         if location.isInInbox { filedAt = nil }
+    }
+
+    /// Throws if this file is only at the place of a document whose own file is gone. The file
+    /// ID of the original stays in the index until the user has confirmed the other one.
+    func requireConfirmed(_ file: FileEntry) throws {
+        if reasons.contains(.fileReplaced), file.fileID != fileID { throw FilingError.fileNotConfirmed }
     }
 }
 
