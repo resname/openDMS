@@ -48,6 +48,33 @@ struct FileFinder: Sendable {
         for root in [roots.library, roots.inbox] { _ = try list(root) }
     }
 
+    /// The names of an item in the folder of a place, composed. More than one means hard links.
+    ///
+    /// On most volumes, upper and lower case do not count, and a place finds an item that is
+    /// called a little differently. The directory knows its real name.
+    func names(of item: FileEntry, beside place: URL) throws -> [String] {
+        try files.list(place.deletingLastPathComponent()).filter { $0.fileID == item.fileID }.map { composedName($0.url) }
+    }
+
+    func composedName(_ url: URL) -> String { url.lastPathComponent.precomposedStringWithCanonicalMapping }
+
+    /// The document may have been edited since the entry was written. If its content is only in
+    /// iCloud or cannot be read, it counts as unchanged with the same size. Otherwise this is
+    /// `nil`, and the next move computes it.
+    func currentChecksum(of item: FileEntry, _ entry: JournalEntry) async throws -> String? {
+        let known = item.size == entry.size ? entry.sha256 : nil
+        if !item.isLocal { return known }
+        let sha256: String
+        do {
+            sha256 = try await files.sha256(of: item.url)
+        } catch let error as FileStoreError where error != .notFound && error != .notLocal {
+            return known
+        }
+        // Size and checksum have to belong together. The next run tries again.
+        guard try files.entry(at: item.url) == item else { throw FilingError.contentChanged }
+        return sha256
+    }
+
     // MARK: Searching
 
     /// The file of a document: the one with its file ID, wherever it is. If that exists nowhere,
@@ -72,10 +99,18 @@ struct FileFinder: Sendable {
     /// `nil` only if library and inbox were searched completely, twice, and no file has this
     /// ID. Twice, because whatever moves from a folder that was not read yet into one that was
     /// is not seen the first time.
-    func file(withID id: UInt64) throws -> FileEntry? {
+    func file(withID id: UInt64) throws -> FileEntry? { try item(withID: id, isDirectory: false) }
+
+    /// Below the library. As for files, `nil` only after a complete search.
+    func path(ofFolderWithID id: UInt64) throws -> RelativePath? {
+        guard let library = RelativePath(absolute: roots.library) else { return nil }
+        return try item(withID: id, isDirectory: true).flatMap { RelativePath(absolute: $0.url)?.rest(after: library) }
+    }
+
+    private func item(withID id: UInt64, isDirectory: Bool) throws -> FileEntry? {
         for isLast in [false, true] {
             let (found, problem) = try search()
-            if let file = found.first(where: { $0.fileID == id }) { return file }
+            if let file = found.first(where: { $0.fileID == id && $0.isDirectory == isDirectory }) { return file }
             if let problem, isLast || problem != Self.changed { throw problem }
         }
         return nil
@@ -85,7 +120,7 @@ struct FileFinder: Sendable {
     func allFiles(_ folders: [Folder]) throws -> [FileEntry] {
         let (found, problem) = try search()
         if let problem { throw problem }
-        return found.filter { roots.location(of: $0.url, folders: folders) != nil }
+        return found.filter { !$0.isDirectory && roots.location(of: $0.url, folders: folders) != nil }
     }
 
     /// A folder disappeared during the search. It may be somewhere else now.
@@ -103,7 +138,8 @@ struct FileFinder: Sendable {
         var open: [(url: URL, isHidden: Bool)] = []
         func read(_ folder: URL, isHidden: Bool) throws {
             for item in try list(folder) {
-                if item.isDirectory { open.append((item.url, isHidden || item.isHidden)) } else { found.append(item) }
+                found.append(item)
+                if item.isDirectory { open.append((item.url, isHidden || item.isHidden)) }
             }
         }
         for root in [roots.library, roots.inbox] { try read(root, isHidden: false) }

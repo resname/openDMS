@@ -8,6 +8,9 @@ public enum FilingError: Error, Equatable {
     /// An earlier move was interrupted, and `Recovery` has to close its journal entry first.
     /// Another move on top could make it impossible to tell what happened.
     case unfinished(JournalID)
+    /// The document has `ReviewReason.fileReplaced`, and only the user can say that this file is
+    /// the document: by filing or correcting it. Nothing was changed.
+    case fileNotConfirmed
 }
 
 /// Moments at which a crash test ends the process.
@@ -98,18 +101,24 @@ public actor Filer {
     /// Used by UndoService and Recovery. Same steps as `move`, to any location. Only inside
     /// `exclusively`.
     ///
-    /// - Parameter repeated: A planned entry of the same document that did not happen.
+    /// - Parameter repeated: A planned entry of the same document that did not happen. If the user
+    ///   had confirmed a replaced file with it, only that file is moved.
     func perform(
         _ id: DocumentID, to target: Location, kind: JournalEntry.Kind, trigger: JournalEntry.Trigger,
-        undoes: JournalID?, repeating repeated: JournalID? = nil
+        undoes: JournalID?, repeating repeated: JournalEntry? = nil
     ) async throws -> Document {
         precondition(isBusy)
         try roots.check(in: files)
-        try requireNothingUnfinished(for: id, except: repeated)
+        try requireNothingUnfinished(for: id, except: repeated?.id)
         let folders = try store.folders()
         guard let document = try store.document(id), let source = roots.url(for: document.location, folders: folders)
         else { throw FilingError.sourceMissing }
-        let (file, sha256) = try await readFile(of: document, at: source, folders)
+        // Filing or correcting it is how the user confirms a replaced file.
+        let isConfirmed = trigger == .user && (kind == .filing || kind == .correction)
+        let (file, sha256) = try await readFile(of: document, at: source, isConfirmed: isConfirmed, folders)
+        if let repeated, document.reasons.contains(.fileReplaced), file.fileID != repeated.fileID, sha256 != repeated.sha256 {
+            throw FilingError.fileNotConfirmed
+        }
         try requireFolder(of: target, folders)
 
         let planned = try store.append(JournalEntry(
@@ -118,28 +127,26 @@ public actor Filer {
             undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
         fault(.afterPlanned)
         let (entry, moved) = try await carryOut(planned, from: source, folders)
-        return try completeMove(entry, as: moved, sha256: sha256)
+        return try await completeMove(entry, as: moved, sha256: sha256)
     }
 
     /// Closes the entry of a move that happened, and updates the document.
     ///
     /// - Parameter sha256: Of the file as it is now. `nil` if its content is not on the Mac and
     ///   is not the one that was moved. The next move computes it.
-    func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) throws -> Document {
+    func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) async throws -> Document {
+        try await flush(entry)
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
-        document.location = entry.target
+        document.place(at: entry.target)
         document.fileID = file.fileID
         document.size = file.size
         document.sha256 = sha256
-        document.folderID = nil
-        if case .inbox = entry.target {
+        if entry.target.isInInbox {
             document.state = .review
             document.reasons = [.returnedByUndo]
-            document.filedAt = nil
         } else {
             document.state = .filed
             document.reasons = []
-            if case .folder(let folder, _) = entry.target { document.folderID = folder }
             if entry.kind == .filing || document.filedAt == nil { document.filedAt = clock() }
         }
         try store.finish(entry.id, state: .done, document: document, folder: nil)
@@ -165,11 +172,12 @@ public actor Filer {
     /// In the inbox, only the content that was processed is accepted. Elsewhere the user may
     /// have edited the file, and the entry gets what is there now.
     private func readFile(
-        of document: Document, at url: URL, _ folders: [Folder]
+        of document: Document, at url: URL, isConfirmed: Bool, _ folders: [Folder]
     ) async throws -> (FileEntry, sha256: String) {
         // Not if it was moved by hand: then the file at this place is a stranger.
         guard let file = try finder.file(of: document, folders), RelativePath(absolute: file.url) == RelativePath(absolute: url)
         else { throw FilingError.sourceMissing }
+        if !isConfirmed { try document.requireConfirmed(file) }
         try requireLocal(file)
         let sha256: String
         do { sha256 = try await files.sha256(of: url) } catch FileStoreError.notFound { throw FilingError.sourceMissing }
@@ -201,7 +209,7 @@ public actor Filer {
         guard let folder = folders.first(where: { $0.id == id }), let old = RelativePath(folder.path)
         else { throw FilingError.folderMissing(id) }
         guard RelativePath(name)?.names.count == 1, !roots.inboxIsInside(old) else { throw FilingError.store(.other(EINVAL)) }
-        guard let item = try self.folder(at: old) else { throw FilingError.folderMissing(id) }
+        guard let item = try directory(of: folder, at: old, folders) else { throw FilingError.folderMissing(id) }
         let new = old.parent.appending(name: name)
         if new == old { return folder }
         // Also one that is missing on the disk: its documents would seem to be in this folder.
@@ -216,11 +224,12 @@ public actor Filer {
             sha256: nil, undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
         fault(.afterPlanned)
         let (entry, renamed) = try await carryOut(planned, from: item.url, folders)
-        return try completeRename(entry, as: renamed)
+        return try await completeRename(entry, as: renamed)
     }
 
     /// Closes the entry of a rename that happened, and updates the folder.
-    func completeRename(_ entry: JournalEntry, as item: FileEntry) throws -> Folder {
+    func completeRename(_ entry: JournalEntry, as item: FileEntry) async throws -> Folder {
+        try await flush(entry)
         guard case .library(let path) = entry.target, let id = entry.folderID,
               var folder = try store.folders().first(where: { $0.id == id })
         else { throw FilingError.fileNotFound }
@@ -241,12 +250,23 @@ public actor Filer {
         return item
     }
 
+    /// `nil` also if the index has a wrong path, and another folder of the list is there.
+    private func directory(of folder: Folder, at path: RelativePath, _ folders: [Folder]) throws -> FileEntry? {
+        guard let item = try self.folder(at: path) else { return nil }
+        // An unknown ID says nothing, because iCloud can change it. The one of another folder does.
+        // Only a folder without an ID can be one that was taken out of the list and added again.
+        let isOther = folder.fileID != item.fileID && folders.contains {
+            $0.id != folder.id && $0.fileID == item.fileID && ($0.isActive || folder.fileID != nil)
+        }
+        return isOther ? nil : item
+    }
+
     private func requireFolder(of target: Location, _ folders: [Folder]) throws {
         switch target {
         case .inbox: break
         case .folder(let id, _):
-            guard let path = folders.first(where: { $0.id == id }).flatMap({ RelativePath($0.path) }),
-                  try folder(at: path) != nil
+            guard let folder = folders.first(where: { $0.id == id }), let path = RelativePath(folder.path),
+                  try directory(of: folder, at: path, folders) != nil
             else { throw FilingError.folderMissing(id) }
         case .library: break  // Missing folders are created.
         }
@@ -280,6 +300,25 @@ public actor Filer {
     }
 
     // MARK: Moving
+
+    /// Puts a move that happened on the disk, so that `done` is not there before the move is.
+    /// If that fails, the file has moved all the same.
+    ///
+    /// - Throws: Only an error of the store.
+    private func flush(_ entry: JournalEntry) async throws {
+        let folders = try store.folders()
+        guard let source = roots.url(for: entry.source, folders: folders),
+              let target = roots.url(for: entry.target, folders: folders)
+        else { return }
+        var items = [target, source.deletingLastPathComponent()]
+        if let path = RelativePath(of: entry.target, folders: folders)?.parent {
+            // Any of them can be new.
+            items += (0...path.names.count).map { path.prefix($0).url(in: roots.library) }
+        } else {
+            items.append(roots.inbox)
+        }
+        try? await files.flush(items)
+    }
 
     /// Moves the item of a planned entry and proves that it arrived. A document gets the
     /// next free name. If it did not move, the entry is closed when this throws.
@@ -354,6 +393,21 @@ public actor Filer {
         document.state = .review
         if !document.reasons.contains(reason) { document.reasons.append(reason) }
         return document
+    }
+}
+
+extension Document {
+    /// Sets the location and what follows from it.
+    mutating func place(at location: Location) {
+        self.location = location
+        folderID = if case .folder(let folder, _) = location { folder } else { nil }
+        if location.isInInbox { filedAt = nil }
+    }
+
+    /// Throws if this file is only at the place of a document whose own file is gone. The file
+    /// ID of the original stays in the index until the user has confirmed the other one.
+    func requireConfirmed(_ file: FileEntry) throws {
+        if reasons.contains(.fileReplaced), file.fileID != fileID { throw FilingError.fileNotConfirmed }
     }
 }
 

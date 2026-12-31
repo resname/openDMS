@@ -12,7 +12,7 @@ public struct JournalEntry: Codable, Equatable, Sendable {
     public let trigger: Trigger
     public let documentID: DocumentID?
     public let folderID: FolderID?
-    public let source: Location
+    public var source: Location
     public var target: Location
     public let fileID: UInt64
     public let size: Int64

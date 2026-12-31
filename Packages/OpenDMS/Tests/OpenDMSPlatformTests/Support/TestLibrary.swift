@@ -44,6 +44,13 @@ final class TestLibrary: Sendable {
         return store
     }
 
+    /// The Mac was started again, so the moves that are `done` have to be checked.
+    func restartedStore() throws -> SQLiteStore {
+        let store = try SQLiteStore(url: databaseURL, bootSession: UUID().uuidString)
+        opened.withLock { $0.append(store) }
+        return store
+    }
+
     /// Every call is one second later.
     @Sendable func tick() -> Date {
         Date(timeIntervalSinceReferenceDate: seconds.withLock { $0 += 1; return Double($0) })
@@ -131,11 +138,29 @@ final class TestLibrary: Sendable {
         try await work()
     }
 
+    // MARK: Journal
+
+    /// What a crash leaves behind: a planned entry, while the file is wherever the test puts it.
+    func plan(
+        _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing, trigger: JournalEntry.Trigger = .user
+    ) throws -> JournalEntry {
+        let document = try #require(try store.document(id))
+        return try store.append(JournalEntry(
+            id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
+            source: document.location, target: target, fileID: document.fileID, size: document.size,
+            sha256: document.sha256, undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
+    }
+
+    func state(of entry: JournalEntry) throws -> JournalEntry.State? {
+        try store.journal(before: nil, limit: 99).first { $0.id == entry.id }?.state
+    }
+
     // MARK: Checks
 
     /// Every document is where the index says, with its content, and nothing is left open.
     func expectConsistentIndex(
-        _ store: any Store, _ documents: [DocumentID], sourceLocation: SourceLocation = #_sourceLocation
+        _ store: any Store, _ documents: [DocumentID], folders active: [Folder]? = nil,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) throws {
         #expect(try store.plannedEntries().isEmpty, sourceLocation: sourceLocation)
         let folders = try store.folders()
@@ -145,7 +170,7 @@ final class TestLibrary: Sendable {
             #expect(Self.sha256(file) == document.sha256, sourceLocation: sourceLocation)
             #expect(try files.entry(at: file)?.fileID == document.fileID, sourceLocation: sourceLocation)
         }
-        for folder in folders {
+        for folder in active ?? folders {
             #expect(try files.entry(at: url.appending(path: folder.path))?.isDirectory == true, sourceLocation: sourceLocation)
         }
     }
@@ -166,6 +191,9 @@ final class TestFiles: FileStore {
         var downloads: [URL] = []
         /// Names of files and folders without access.
         var unreadable: Set<String> = []
+        /// What was put on the disk, and the error of every attempt.
+        var flushes: [[URL]] = []
+        var flushError: FileStoreError?
     }
     let state = Mutex(State())
     private let real = CoordinatedFileStore()
@@ -233,21 +261,29 @@ final class TestFiles: FileStore {
     }
     func createDirectory(_ url: URL) throws { try real.createDirectory(url) }
     func sameVolume(_ a: URL, _ b: URL) throws -> Bool { try real.sameVolume(a, b) }
+    func flush(_ items: [URL]) async throws {
+        let error = state.withLock { $0.flushes.append(items); return $0.flushError }
+        if let error { throw error }
+        try await real.flush(items)
+    }
 }
 
 /// Ends a process at any call. After the cut, nothing it tries has an effect.
 final class Power: Sendable {
     struct Cut: Error {}
-    private let state: Mutex<(callsLeft: Int, isOn: Bool)>
+    private let state: Mutex<(callsLeft: Int, isOn: Bool, calls: [String])>
     var isOn: Bool { state.withLock { $0.isOn } }
+    /// The names of all calls that had an effect.
+    var calls: [String] { state.withLock { $0.calls } }
 
-    init(calls: Int = .max) { state = Mutex((calls, true)) }
+    init(calls: Int = .max) { state = Mutex((calls, true, [])) }
     func cut() { state.withLock { $0.isOn = false } }
-    func use() throws {
+    func use(_ call: String = #function) throws {
         try state.withLock {
             if $0.callsLeft == 0 { $0.isOn = false }
             guard $0.isOn else { throw Cut() }
             $0.callsLeft -= 1
+            $0.calls.append(call)
         }
     }
 }
@@ -262,6 +298,7 @@ struct PoweredFiles: FileStore {
     func moveExclusively(from: URL, to: URL) async throws { try power.use(); try await base.moveExclusively(from: from, to: to) }
     func createDirectory(_ url: URL) throws { try power.use(); try base.createDirectory(url) }
     func sameVolume(_ a: URL, _ b: URL) throws -> Bool { try power.use(); return try base.sameVolume(a, b) }
+    func flush(_ items: [URL]) async throws { try power.use(); try await base.flush(items) }
 }
 
 struct PoweredStore: Store {
@@ -279,9 +316,15 @@ struct PoweredStore: Store {
     func append(_ entry: JournalEntry) throws -> JournalEntry { try power.use(); return try base.append(entry) }
     func retarget(_ id: JournalID, to target: Location) throws { try power.use(); try base.retarget(id, to: target) }
     func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws {
-        try power.use()
+        try power.use("finish \(state)")
         if state == refusedState { throw Power.Cut() }
         try base.finish(id, state: state, document: document, folder: folder)
+    }
+    func entriesToCheck() throws -> [JournalEntry] { try power.use(); return try base.entriesToCheck() }
+    func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]) throws {
+        try power.use()
+        if notMoved.isEmpty == false, refusedState == .notMoved { throw Power.Cut() }
+        try base.finishCheck(of: entries, notMoved: notMoved, document: document, folders: folders)
     }
     func plannedEntries() throws -> [JournalEntry] { try power.use(); return try base.plannedEntries() }
     func journal(for document: DocumentID) throws -> [JournalEntry] { try power.use(); return try base.journal(for: document) }

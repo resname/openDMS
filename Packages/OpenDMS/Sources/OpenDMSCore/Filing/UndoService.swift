@@ -61,13 +61,8 @@ public struct UndoService: Sendable {
 
     /// Where the source of the entry is now. The journal keeps the old location.
     private func target(of entry: JournalEntry) throws -> Location {
-        var newer: [JournalEntry] = []
-        _ = try store.firstEntry {
-            if $0.sequence > entry.sequence { newer.append($0) }
-            return $0.sequence <= entry.sequence
-        }
         let folders = try store.folders()
-        let location = FolderRenames(newer).currentLocation(of: entry.source, folders)
+        let location = FolderRenames(try store.entries(after: entry.sequence)).currentLocation(of: entry.source, folders)
         guard let url = roots.url(for: location, folders: folders),
               let place = RelativePath(of: location, folders: folders)
         else { return location }
@@ -88,6 +83,7 @@ public struct UndoService: Sendable {
     private func followFile(of document: Document) async throws {
         let folders = try store.folders()
         let file = try await file(of: document, folders)
+        try document.requireConfirmed(file)
         guard let location = roots.location(of: file.url, folders: folders) else { throw FilingError.fileNotFound }
         try await filer.requireLocal(file)
         guard location != document.location else { return }
@@ -102,6 +98,7 @@ public struct UndoService: Sendable {
         if let file = try finder.file(of: document, folders) {
             // In the inbox, a file with another ID is rather a new scan.
             if file.fileID == document.fileID || !document.location.isInInbox { return file }
+            try document.requireConfirmed(file)
         }
         guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
         for file in try finder.allFiles(folders)

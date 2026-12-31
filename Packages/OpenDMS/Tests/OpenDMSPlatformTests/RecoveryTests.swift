@@ -1,20 +1,8 @@
 import Foundation
-import OpenDMSCore
+@testable import OpenDMSCore
 import Synchronization
 import Testing
 @testable import OpenDMSPlatform
-
-/// What a crash leaves behind: a planned entry, while the file is wherever the test puts it.
-private func plan(
-    _ library: TestLibrary, _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing,
-    trigger: JournalEntry.Trigger = .user
-) throws -> JournalEntry {
-    let document = try #require(try library.store.document(id))
-    return try library.store.append(JournalEntry(
-        id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
-        source: document.location, target: target, fileID: document.fileID, size: document.size,
-        sha256: document.sha256, undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
-}
 
 private func planRename(
     _ library: TestLibrary, _ folder: Folder, to name: String, kind: JournalEntry.Kind = .folderRename
@@ -26,16 +14,12 @@ private func planRename(
         sha256: nil, undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
 }
 
-private func state(of entry: JournalEntry, in library: TestLibrary) throws -> JournalEntry.State? {
-    try library.store.journal(before: nil, limit: 99).first { $0.id == entry.id }?.state
-}
-
 // MARK: Only the original
 
 @Test func repeatsAMoveOfTheUser() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(), before = library.checksums()
-    let target = Location.folder(library.a.id, path: "2025/Name (2).pdf"), entry = try plan(library, id, to: target)
+    let target = Location.folder(library.a.id, path: "2025/Name (2).pdf"), entry = try library.plan(id, to: target)
     #expect(try await library.services().recovery.run() == [.repeated(entry.id)])
     #expect(try library.store.journal(for: id).map(\.state) == [.done, .notMoved])
     #expect(try library.store.document(id)?.location == target)
@@ -48,9 +32,9 @@ private func state(of entry: JournalEntry, in library: TestLibrary) throws -> Jo
 @Test func processesAnAutomaticFilingAgain() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(), before = library.checksums()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"), trigger: .automatic)
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"), trigger: .automatic)
     #expect(try await library.services().recovery.run() == [.reprocess(id)])
-    #expect(try state(of: entry, in: library) == .notMoved)
+    #expect(try library.state(of: entry) == .notMoved)
     // Noted in the index too, in case nobody gets to read the outcome.
     #expect(try library.store.document(id)?.state == .pending)
     #expect(library.paths() == ["_Inbox/Scan 1.pdf"])
@@ -63,9 +47,9 @@ func leavesCorrectionsAndUndosInPlace(kind: JournalEntry.Kind) async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), state: .filed)
     let before = library.checksums(), document = try library.store.document(id)
-    let entry = try plan(library, id, to: .folder(library.b.id, path: "x.pdf"), kind: kind)
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "x.pdf"), kind: kind)
     #expect(try await library.services().recovery.run() == [.leftInPlace(entry.id)])
-    #expect(try state(of: entry, in: library) == .notMoved)
+    #expect(try library.state(of: entry) == .notMoved)
     #expect(try library.store.document(id) == document)
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
@@ -74,29 +58,29 @@ func leavesCorrectionsAndUndosInPlace(kind: JournalEntry.Kind) async throws {
 @Test func startsOverIfTheOriginalChanged() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     try Data("changed".utf8).write(to: library.inbox.appending(path: "Scan 1.pdf"))
     let before = library.checksums()
     #expect(try await library.services().recovery.run() == [.reprocess(id)])
-    #expect(try state(of: entry, in: library) == .notMoved)
+    #expect(try library.state(of: entry) == .notMoved)
     #expect(try library.store.document(id)?.state == .pending)
     #expect(library.paths() == ["_Inbox/Scan 1.pdf"])
     #expect(library.checksums() == before)
 }
 
 /// Such a document is never filed automatically, so it must not become `pending`.
-@Test(arguments: [JournalEntry.Trigger.user, .automatic])
-func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger) async throws {
+@Test(arguments: [JournalEntry.Trigger.user, .automatic], [ReviewReason.returnedByUndo, .foundAtOldPlace, .fileReplaced])
+func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger, reason: ReviewReason) async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument()
     var document = try #require(try library.store.document(id))
-    document.reasons = [.returnedByUndo]
+    document.reasons = [reason]
     try library.store.save(document)
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"), trigger: trigger)
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"), trigger: trigger)
     try Data("changed".utf8).write(to: library.inbox.appending(path: "Scan 1.pdf"))
     let before = library.checksums()
     #expect(try await library.services().recovery.run() == [.leftInPlace(entry.id)])
-    #expect(try state(of: entry, in: library) == .notMoved)
+    #expect(try library.state(of: entry) == .notMoved)
     #expect(try library.store.document(id) == document)
     #expect(library.checksums() == before)
 }
@@ -105,8 +89,8 @@ func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger) async throws 
     let library = try TestLibrary()
     let first = try await library.addDocument(), second = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))
     let before = library.checksums()
-    let intoA = try plan(library, first, to: .folder(library.a.id, path: "Name.pdf"))
-    let intoB = try plan(library, second, to: .folder(library.b.id, path: "Name.pdf"))
+    let intoA = try library.plan(first, to: .folder(library.a.id, path: "Name.pdf"))
+    let intoB = try library.plan(second, to: .folder(library.b.id, path: "Name.pdf"))
     try library.moveByHand("A", to: "Elsewhere")
     library.files.failNextMoves(.noSpace)
     #expect(try await library.services().recovery.run() == [.leftInPlace(intoA.id), .leftInPlace(intoB.id)])
@@ -123,7 +107,7 @@ func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger) async throws 
 @Test func keepsTheEntryUntilThePlaceholderIsDownloaded() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(), before = library.checksums()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     try library.files.makePlaceholder(library.inbox.appending(path: "Scan 1.pdf"))
     #expect(try await library.services().recovery.run() == [])
     #expect(try library.store.plannedEntries() == [entry])
@@ -140,7 +124,7 @@ func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger) async throws 
 func completesAMoveThatHappened(targetIsAPlaceholder: Bool) async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(), before = library.checksums()
-    let target = Location.folder(library.a.id, path: "Name.pdf"), entry = try plan(library, id, to: target)
+    let target = Location.folder(library.a.id, path: "Name.pdf"), entry = try library.plan(id, to: target)
     try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/Name.pdf")
     if targetIsAPlaceholder { try library.files.makePlaceholder(library.url.appending(path: "A/Name.pdf")) }
     // A new scan took the old name. It is none of our business.
@@ -149,7 +133,7 @@ func completesAMoveThatHappened(targetIsAPlaceholder: Bool) async throws {
     let document = try #require(try library.store.document(id))
     #expect(document.state == .filed && document.location == target && document.reasons.isEmpty)
     #expect(document.folderID == library.a.id && document.filedAt != nil)
-    #expect(try state(of: entry, in: library) == .done)
+    #expect(try library.state(of: entry) == .done)
     #expect(library.files.state.withLock { $0.downloads.isEmpty })
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums().filter { before.keys.contains($0.key) } == before)
@@ -159,7 +143,7 @@ func completesAMoveThatHappened(targetIsAPlaceholder: Bool) async throws {
 @Test func recognizesTheContentAtTheTarget() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(content: "same"), before = library.checksums()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
     try library.addFile("A/Name.pdf", "same")
     #expect(try await library.services().recovery.run() == [.completed(entry.id)])
@@ -174,7 +158,7 @@ func completesAMoveOfAFileThatWasEditedAfterwards(kind: JournalEntry.Kind) async
     let source = kind == .filing ? Location.inbox(name: "Scan 1.pdf") : .folder(library.b.id, path: "x.pdf")
     let target = kind == .undo ? Location.inbox(name: "Scan 1.pdf") : .folder(library.a.id, path: "Name.pdf")
     let id = try await library.addDocument(at: source, state: kind == .filing ? .review : .filed)
-    let entry = try plan(library, id, to: target, kind: kind)
+    let entry = try library.plan(id, to: target, kind: kind)
     let path = kind == .undo ? "_Inbox/Scan 1.pdf" : "A/Name.pdf"
     try library.moveByHand(kind == .filing ? "_Inbox/Scan 1.pdf" : "B/x.pdf", to: path)
     try library.edit(path, atomically: false)
@@ -192,11 +176,34 @@ func completesAMoveOfAFileThatWasEditedAfterwards(kind: JournalEntry.Kind) async
     #expect(library.checksums() == before)
 }
 
+/// The process can have ended between the move and the flush.
+@Test(arguments: [nil, FileStoreError.other(EIO)])
+func flushesAMoveThatHappened(error: FileStoreError?) async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(), before = library.checksums()
+    library.files.state.withLock { $0.flushError = error }
+    func run() async throws -> ([RecoveryOutcome], [String]) {
+        let power = Power()
+        let outcomes = try await library.services(
+            files: PoweredFiles(base: library.files, power: power), store: PoweredStore(base: library.store, power: power)
+        ).recovery.run()
+        return (outcomes, power.calls.filter { $0.hasPrefix("flush") || $0.hasPrefix("finish") })
+    }
+    let move = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/Name.pdf")
+    #expect(try await run() == ([.completed(move.id)], ["flush(_:)", "finish done"]))
+    let rename = try planRename(library, library.a, to: "C")
+    try library.moveByHand("A", to: "C")
+    #expect(try await run() == ([.completed(rename.id)], ["flush(_:)", "finish done"]))
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
 /// Its content is only in iCloud, so there is no checksum until the next move.
 @Test func completesAMoveOfAnEditedPlaceholder() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(), target = Location.folder(library.a.id, path: "Name.pdf")
-    let entry = try plan(library, id, to: target)
+    let entry = try library.plan(id, to: target)
     try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/Name.pdf")
     try library.edit("A/Name.pdf", atomically: false)
     try library.files.makePlaceholder(library.url.appending(path: "A/Name.pdf"))
@@ -215,7 +222,7 @@ func completesAMoveOfAFileThatWasEditedAfterwards(kind: JournalEntry.Kind) async
 @Test func neverCompletesWithTheFileOfAnotherDocument() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(content: "same")
-    let target = Location.folder(library.a.id, path: "Name.pdf"), entry = try plan(library, id, to: target)
+    let target = Location.folder(library.a.id, path: "Name.pdf"), entry = try library.plan(id, to: target)
     let other = try await library.addDocument(at: target, content: "same", state: .filed)
     try library.moveByHand("_Inbox/Scan 1.pdf", to: "elsewhere.pdf")
     let before = library.checksums()
@@ -229,7 +236,7 @@ func completesAMoveOfAFileThatWasEditedAfterwards(kind: JournalEntry.Kind) async
 @Test func completesAnUndoIntoTheInbox() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), state: .filed)
-    let before = library.checksums(), entry = try plan(library, id, to: .inbox(name: "Scan.pdf"), kind: .undo)
+    let before = library.checksums(), entry = try library.plan(id, to: .inbox(name: "Scan.pdf"), kind: .undo)
     try library.moveByHand("A/x.pdf", to: "_Inbox/Scan.pdf")
     #expect(try await library.services().recovery.run() == [.completed(entry.id)])
     let document = try #require(try library.store.document(id))
@@ -284,7 +291,7 @@ func tellsAnIdenticalScanFromTheOriginal(isIndexed: Bool, isMovedAway: Bool) asy
 func leavesTheFileOfAnotherDocumentAlone(isAtTarget: Bool) async throws {
     let library = try TestLibrary()
     let first = try await library.addDocument(content: "same")
-    let target = Location.folder(library.a.id, path: "Name.pdf"), entry = try plan(library, first, to: target)
+    let target = Location.folder(library.a.id, path: "Name.pdf"), entry = try library.plan(first, to: target)
     try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
     let second = try await library.addDocument(at: isAtTarget ? target : entry.source, content: "same")
     let before = library.checksums(), paths = library.paths()
@@ -299,7 +306,7 @@ func leavesTheFileOfAnotherDocumentAlone(isAtTarget: Bool) async throws {
 @Test func recognizesTheContentOfTheOriginal() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(content: "same"), before = library.checksums()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     try library.addFile("_Inbox/new", "same")
     try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
     try library.moveByHand("_Inbox/new", to: "_Inbox/Scan 1.pdf")
@@ -313,7 +320,7 @@ func leavesTheFileOfAnotherDocumentAlone(isAtTarget: Bool) async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), state: .filed)
     let document = try library.store.document(id)
-    let entry = try plan(library, id, to: .folder(library.b.id, path: "x.pdf"), kind: .correction)
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "x.pdf"), kind: .correction)
     try library.edit("A/x.pdf", atomically: atomically)
     let before = library.checksums()
     #expect(try await library.services().recovery.run() == [.leftInPlace(entry.id)])
@@ -330,7 +337,7 @@ func leavesTheFileOfAnotherDocumentAlone(isAtTarget: Bool) async throws {
 @Test(arguments: [JournalEntry.Kind.correction, .undo])
 func holdsNothingUpAfterAnEditInTheInbox(kind: JournalEntry.Kind) async throws {
     let library = try TestLibrary(), services = library.services()
-    let id = try await library.addDocument(), entry = try plan(library, id, to: .folder(library.b.id, path: "x.pdf"), kind: kind)
+    let id = try await library.addDocument(), entry = try library.plan(id, to: .folder(library.b.id, path: "x.pdf"), kind: kind)
     try library.edit("_Inbox/Scan 1.pdf", atomically: false)
     let before = library.checksums()
     #expect(try await services.recovery.run() == [.leftInPlace(entry.id)])
@@ -354,7 +361,7 @@ func holdsNothingUpAfterAnEditInTheInbox(kind: JournalEntry.Kind) async throws {
 @Test func repeatsAFilingOfAnEditedDocument() async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(at: .library(path: "x.pdf"))
-    let entry = try plan(library, id, to: .folder(library.b.id, path: "x.pdf"))
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "x.pdf"))
     try library.edit("x.pdf", atomically: false)
     let before = library.checksums()
     #expect(try await library.services().recovery.run() == [.repeated(entry.id)])
@@ -371,7 +378,7 @@ func neverTakesOneFileForTwo(hasMoved: Bool) async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(at: .folder(library.a.id, path: "name.pdf"), state: .filed)
     let before = library.checksums()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"), kind: .correction)
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"), kind: .correction)
     if hasMoved { try library.moveByHand("A/name.pdf", to: "A/Name.pdf") }
     #expect(try await library.services().recovery.run() == [hasMoved ? .completed(entry.id) : .leftInPlace(entry.id)])
     #expect(try library.store.document(id)?.location == .folder(library.a.id, path: hasMoved ? "Name.pdf" : "name.pdf"))
@@ -390,7 +397,7 @@ func neverTakesOneFileForTwo(hasMoved: Bool) async throws {
         id: id, state: .filed, location: location, originalName: "x", fileID: file.fileID, size: file.size,
         sha256: try await library.files.sha256(of: file.url), reasons: [], metadata: nil, folderID: nil,
         receivedAt: Date(), filedAt: nil))
-    let before = library.checksums(), entry = try plan(library, id, to: location, kind: .correction)
+    let before = library.checksums(), entry = try library.plan(id, to: location, kind: .correction)
     #expect(try await library.services().recovery.run() == [.completed(entry.id)])
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
@@ -417,9 +424,9 @@ func touchesNothingIfBothExist(content: String, kind: JournalEntry.Kind) async t
     let id = try await library.addDocument(content: "the same")
     try library.addFile("A/Name.pdf", content)
     let before = library.checksums(), paths = library.paths()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"), kind: kind)
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"), kind: kind)
     #expect(try await library.services().recovery.run() == [.bothFound(entry.id)])
-    #expect(try state(of: entry, in: library) == .notMoved)
+    #expect(try library.state(of: entry) == .notMoved)
     let document = try #require(try library.store.document(id))
     #expect(document.state == .review && document.reasons.contains(.bothCopiesFound))
     #expect(document.location == entry.source)
@@ -434,7 +441,7 @@ func touchesNothingIfBothExist(content: String, kind: JournalEntry.Kind) async t
     let id = try await library.addDocument()
     try FileManager.default.linkItem(
         at: library.inbox.appending(path: "Scan 1.pdf"), to: library.url.appending(path: "A/Name.pdf"))
-    let before = library.checksums(), entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let before = library.checksums(), entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     #expect(try await library.services().recovery.run() == [.bothFound(entry.id)])
     #expect(library.checksums() == before)
 }
@@ -443,7 +450,7 @@ func touchesNothingIfBothExist(content: String, kind: JournalEntry.Kind) async t
 func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument(content: "original")
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Beho\u{308}rde.pdf"))
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Beho\u{308}rde.pdf"))
     try library.moveByHand("_Inbox/Scan 1.pdf", to: "elsewhere.pdf")
     if targetHasOtherContent { try library.addFile("A/Beho\u{308}rde.pdf", "ORIGINAL") }
     let before = library.checksums(), paths = library.paths()
@@ -451,7 +458,7 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     #expect(outcome == [.neitherFound(
         entry.id, source: library.inbox.path(percentEncoded: false) + "Scan 1.pdf",
         target: library.url.path(percentEncoded: false) + "A/Beh\u{F6}rde.pdf")])
-    #expect(try state(of: entry, in: library) == .failed)
+    #expect(try library.state(of: entry) == .failed)
     #expect(try library.store.document(id)?.state == .missing)
     #expect(library.paths() == paths)
     #expect(library.checksums() == before)
@@ -494,7 +501,7 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     try library.moveByHand("A", to: "Elsewhere")
     guard case .neitherFound(neither.id, _, _) = try #require(try await library.services().recovery.run().first)
     else { Issue.record(); return }
-    #expect(try state(of: both, in: library) == .notMoved && state(of: neither, in: library) == .failed)
+    #expect(try library.state(of: both) == .notMoved && library.state(of: neither) == .failed)
     #expect(library.checksums() == before)
 }
 
@@ -505,7 +512,7 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     var ids: [DocumentID] = [], entries: [JournalEntry] = []
     for number in 1...3 {
         ids.append(try await library.addDocument(at: .inbox(name: "Scan \(number).pdf")))
-        entries.append(try plan(library, ids[number - 1], to: .folder(library.a.id, path: "\(number).pdf")))
+        entries.append(try library.plan(ids[number - 1], to: .folder(library.a.id, path: "\(number).pdf")))
     }
     let before = library.checksums()
     try library.files.makePlaceholder(library.inbox.appending(path: "Scan 2.pdf"))
@@ -524,9 +531,9 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     let rename = try planRename(library, library.b, to: "C")
     try library.moveByHand("B", to: "Elsewhere")
     let stuck = try await library.addDocument(), other = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))
-    let first = try plan(library, stuck, to: .folder(library.a.id, path: "1.pdf"))
+    let first = try library.plan(stuck, to: .folder(library.a.id, path: "1.pdf"))
     try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/1.pdf")
-    let last = try plan(library, other, to: .folder(library.a.id, path: "2.pdf"), trigger: .automatic)
+    let last = try library.plan(other, to: .folder(library.a.id, path: "2.pdf"), trigger: .automatic)
     let before = library.checksums()
     let store = PoweredStore(base: library.store, power: Power(), refusedState: .done)
     let error = await #expect(throws: RecoveryInterrupted.self) { try await library.services(store: store).recovery.run() }
@@ -534,7 +541,7 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     let folder = library.url.path(percentEncoded: false)
     #expect(error?.outcomes == [.neitherFound(rename.id, source: folder + "B", target: folder + "C"), .reprocess(other)])
     #expect(try library.store.plannedEntries() == [first])
-    #expect(try state(of: rename, in: library) == .failed && state(of: last, in: library) == .notMoved)
+    #expect(try library.state(of: rename) == .failed && library.state(of: last) == .notMoved)
     #expect(try await library.services().recovery.run() == [.completed(first.id)])
     #expect(library.checksums() == before)
 }
@@ -550,7 +557,7 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     let filer = Filer(files: library.files, store: library.store, roots: roots, clock: { Date() })
     let recovery = Recovery(files: library.files, store: library.store, roots: roots, filer: filer)
     #expect(try await recovery.run() == [.leftInPlace(entry.id)])
-    #expect(try state(of: entry, in: library) == .notMoved)
+    #expect(try library.state(of: entry) == .notMoved)
     try library.expectConsistentIndex(library.store, [id])
     _ = try await filer.move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .correction, trigger: .user)
     #expect(library.checksums() == before)
@@ -560,7 +567,7 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
 @Test func waitsForTheLibrary() async throws {
     let library = try TestLibrary(inboxInside: false)
     let id = try await library.addDocument()
-    let before = library.checksums(), entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let before = library.checksums(), entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     for folder in [library.url, library.inbox] {
         let away = library.root.appending(path: "away")
         try FileManager.default.moveItem(at: folder, to: away)
