@@ -131,11 +131,14 @@ public enum FileNamer {
 
     /// Models sometimes answer with a file name instead of a title.
     private static func safeTitle(_ title: String, without fileExtension: String) -> String {
-        let safe = sanitize(title)
+        var safe = sanitize(title)
+        while let end = safe.range(of: fileExtension, options: [.caseInsensitive, .anchored, .backwards]) {
+            safe = trimmed(safe[..<end.lowerBound])
+        }
         // A title that is only `.pdf` has lost its dot already.
-        if title.contains("."), ("." + safe).caseInsensitiveCompare(fileExtension) == .orderedSame { return "" }
-        guard let end = safe.range(of: fileExtension, options: [.caseInsensitive, .anchored, .backwards]) else { return safe }
-        return trimmed(safe[..<end.lowerBound])
+        let isOnlyTheExtension = title.drop(while: \.isWhitespace).hasPrefix(".")
+            && ("." + safe).caseInsensitiveCompare(fileExtension) == .orderedSame
+        return isOnlyTheExtension ? "" : safe
     }
 
     // MARK: Length

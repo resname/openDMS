@@ -72,7 +72,10 @@ func takesOnlyARealExtension(original: String, expected: String) {
 @Test(arguments: [
     ("Rechnung.pdf", "Scan.pdf", "Rechnung.pdf"), ("Rechnung.PDF", "Scan.pdf", "Rechnung.pdf"), ("Rechnung.pdf", "Scan.PDF", "Rechnung.PDF"),
     ("Rechnung.pdf\u{200B} ", "Scan.pdf", "Rechnung.pdf"), ("Rechnung .pdf", "Scan.pdf", "Rechnung.pdf"),
+    ("Rechnung.pdf.pdf", "Scan.pdf", "Rechnung.pdf"), ("Rechnung.PDF .pdf", "Scan.pdf", "Rechnung.pdf"),
+    ("Rechnung.pdf.jpeg", "Foto.jpeg", "Rechnung.pdf.jpeg"),
     // Only the extension: there is no title.
+    (".pdf.pdf", "Scan 1.pdf", "Scan 1.pdf"),
     (".pdf", "Scan 1.pdf", "Scan 1.pdf"), (" .PDF ", "Scan 1.pdf", "Scan 1.pdf"),
     // Something else that belongs to the title.
     ("Rechnung.pdf", "Foto.jpeg", "Rechnung.pdf.jpeg"), ("Rechnung.pdf", "Ohne Endung", "Rechnung.pdf"),

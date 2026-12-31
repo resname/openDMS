@@ -2,15 +2,19 @@
 ///
 /// Four digits can also be part of a customer number or an amount. Those do not count.
 public enum YearFinder {
-    /// Whether the text names the year on its own, in a complete date, with a month (`7/2026`),
-    /// or next to the year before or after it (`2025/26`).
+    /// Other numbers of digits could be anything.
+    static let supportedYears = 1000...9999
+
+    /// Whether the text names the year on its own, in a complete date, with a month (`7/2026`) or
+    /// quarter (`Q1/2026`), or next to the year before or after it (`2025/26`).
     public static func occurs(_ year: Int, in text: String) -> Bool {
+        guard supportedYears.contains(year) else { return false }
         let text = text.foldedForComparison
         if DateNotations.occursInADate(year: year, in: text) { return true }
 
         let next = "(?:\(year + 1)|\(String(year + 1).suffix(2)))"
-        let pattern = "(?:(?:0?[1-9]|1[0-2])[/.]|\(year - 1)[/-])?\(year)(?:[/-]\(next))?"
-        return text.matches(pattern, before: before(year), after: after(year))
+        let pattern = "(?:(?:0?[1-9]|1[0-2])[/.]|q[1-4][/\\h]|\(year - 1)[/-])?\(year)(?:[/-]\(next))?"
+        return text.matches("\(before(year))\(pattern)\(after(year))")
     }
 
     /// For what follows a label such as `Kundennummer:`, also on the line before.
@@ -28,12 +32,15 @@ public enum YearFinder {
         """
     }
 
-    /// The same for what follows. An amount may follow, as in `Grundsteuer 2025 201,15`.
-    private static func after(_ year: Int) -> String {
+    /// The same for what follows. An amount or a duration may follow, as in `Grundsteuer 2025 201,15`
+    /// or `Abrechnung 2025 12 Monate`.
+    static func after(_ year: Int) -> String {
         """
         (?![\\p{L}\\p{N}_])(?![/.,:+-][\\p{L}\\p{N}])\
         (?!\\h{0,2}(?:[€$%]|(?:eur|euro|kwh|km|kg|qm|stk|stuck|liter)\\b))\
-        (?:(?!\\h{1,2}[0-9]++(?![.,:][0-9]))|(?=\\h{1,2}\(year + 1)(?![\\p{L}\\p{N}])))
+        (?:(?!\\h{1,2}[0-9]++(?![.,:][0-9]))\
+        |(?=\\h{1,2}[0-9]+\\h{0,2}(?:€|(?:eur|euro|tagen?|wochen?|monaten?|monate?|jahren?|jahre?)\\b))\
+        |(?=\\h{1,2}\(year + 1)(?![\\p{L}\\p{N}])))
         """
     }
 }

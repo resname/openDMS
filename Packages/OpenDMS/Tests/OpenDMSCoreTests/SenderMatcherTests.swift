@@ -14,6 +14,15 @@ import Testing
     ("Bürgeramt Köln", "Burgeramt Koln"), ("Bürgeramt Köln", "Bu\u{308}rgeramt Ko\u{308}ln"),
     ("Schloßapotheke", "SCHLOSSAPOTHEKE"), ("Muster-BKK", "Muster BKK, Ihre Krankenkasse"),
     ("AOK", "AOK Rheinland"), ("Dr. med. Jürgen Beispiel", "Dr. med. Jürgen Beispiel, Facharzt"),
+    // The same word, written differently.
+    ("Müller und Söhne", "MUELLER & SOEHNE"), ("Muller & Sohne", "Müller und Söhne"), ("Straßenbau Muster", "Strassenbau Muster"),
+    // Typical misreadings, also in short words if another word of the name is right.
+    ("Finanzamt Köln", "Finanzamt Köin"), ("Finanzamt Köln", "Finanzamt K0ln"), ("Hausverwaltung Klee", "Hausverwaltung K1ee"),
+    ("Autohaus Horn", "Autohaus Hom"), ("Unternehmensberatung", "Untemehmensberatung"), ("Musterhaus Versicherung", "Musterhaus Versicherun9"),
+    // Legal forms.
+    ("Muster OHG", "Muster"), ("Muster GmbH & Co. KGaA", "Muster"), ("Klinik Muster gGmbH", "Klinik Muster"), ("Muster e.K.", "Muster"),
+    ("Musterhaus AG", "Musterhaus Aktiengesellschaft"),
+    ("Dr. E. K. Muster", "Praxis Dr. E. K. Muster"),
     ("AG Musterstadt", "AG Musterstadt, Az. 12"), ("AG Musterstadt", "Schreiben vom AG Musterstadt"),
 ])
 func findsTheSender(sender: String, text: String) { #expect(SenderMatcher.occurs(sender, in: text)) }
@@ -30,12 +39,34 @@ func findsTheSender(sender: String, text: String) { #expect(SenderMatcher.occurs
     // Only a part of a word or of the name.
     ("ING", "Lieferung und Inbetriebnahme"), ("Allianz", "Allianzplatz 1"), ("Klee", "Kleeblatt"),
     ("Musterhaus Versicherung", "Musterhaus"), ("Musterhaus Versicherung", "Versicherung Musterhaus"),
+    ("Landesverwaltungsamt", "Bundesverwaltungsamt"), ("Landeskriminalamt", "Bundeskriminalamt"),
+    ("Landesversicherungsanstalt", "Bundesversicherungsanstalt"), ("Musterhaus Versicherung", "Musterhaus Versicherumq"),
+    ("Praxis Bauer", "Praxis Baur"), ("Dr. E. K. Muster", "Dr. Muster"), ("Kreditbank2", "Kreditbank"),
+    // In short words only typical misreadings count, and only next to a longer word that is right.
+    ("Finanzamt Köln", "Finanzamt Köhn"), ("Heim", "Helm"), ("Mai", "mal"), ("Dr. Heim", "Dr. Helm"),
+    // A bare legal form.
+    ("GmbH", "Musterhaus GmbH"), ("Aktiengesellschaft", "Musterhaus Aktiengesellschaft"), ("KG", "Muster KG"), ("E.V.", "TURNVEREIN E.V."),
     // So short that it would occur by chance.
-    ("E", "E"), ("DB", "DB"), ("1&1", "Seite 1 1"), ("AG", "Musterhaus AG"), ("e.V.", "Turnverein e.V."), ("123", "Nr. 123"),
+    ("E", "E"), ("1&1", "Seite 1 1"), ("12", "12"), ("AG", "Musterhaus AG"), ("e.V.", "Turnverein e.V."), ("123", "Nr. 123"),
     ("INGA", "in G a"),
     ("", "Text"), (" - ", "a - b"), ("Allianz", ""),
 ])
 func doesNotFindAnotherSender(sender: String, text: String) { #expect(!SenderMatcher.occurs(sender, in: text)) }
+
+/// They have to be in the text exactly as written.
+@Test(arguments: [
+    ("DB", "DB Fernverkehr"), ("VW", "Post von VW."), ("TK", "Ihre\nTK\n"), ("O2", "(O2)"), ("1&1", "1&1, Montabaur"), ("R+V", "R+V-Haus"),
+    ("H&M", "Danke, H&M"), ("VW AG", "VW, Halle 1"), ("1&1 GmbH & Co. KG", "1&1"), ("DB e.V.", "DB"), ("DB,", "DB"), ("H & M", "H &\nM"),
+])
+func findsVeryShortNames(sender: String, text: String) { #expect(SenderMatcher.occurs(sender, in: text)) }
+
+@Test(arguments: [
+    ("DB", "60 db"), ("DB", "Db"), ("DB", "DBS"), ("DB", "ADB"), ("DB", "DB2"), ("O2", "CO2"), ("1&1", "11&1"), ("1&1", "1&12"),
+    ("1&1", "1 1"), ("1&1", "1+1"), ("1&1", "1 und 1"), ("1&1 AG", "1 und 1"), ("VW AG", "vw"), ("H&M", "HM"), ("H&M", "H+M"), ("H&M", "C&H&M"), ("R+V", "RV"),
+    // Everyday words. Names that are not in capitals cannot be told from them.
+    ("An", "An Frau Mustermann"), ("dm", "5 dm"),
+])
+func doesNotFindVeryShortNamesByChance(sender: String, text: String) { #expect(!SenderMatcher.occurs(sender, in: text)) }
 
 @Test func doesNotFindASenderInAnotherLetter() throws {
     let doctor = try #require(SampleDocuments.all.first { $0.id == "arzt" })
@@ -43,9 +74,11 @@ func doesNotFindAnotherSender(sender: String, text: String) { #expect(!SenderMat
 }
 
 @Test func theSimilarityIsAdjustable() {
-    #expect(!SenderMatcher.occurs("Musterhaus Versicherung", in: "Musterhaus Versicherunq", similarity: 1))
-    #expect(!SenderMatcher.occurs("Musterhaus Versicherung", in: "Musterhaus Versicherumq"))
-    #expect(SenderMatcher.occurs("Musterhaus Versicherung", in: "Musterhaus Versicherumq", similarity: 0.8))
+    // One of twelve letters: 0.917.
+    #expect(SenderMatcher.occurs("Musterhaus Versicherung", in: "Musterhaus Versicherunq", similarity: 0.91))
+    #expect(!SenderMatcher.occurs("Musterhaus Versicherung", in: "Musterhaus Versicherunq", similarity: 0.92))
+    // Never more than one letter.
+    #expect(!SenderMatcher.occurs("Musterhaus Versicherung", in: "Musterhaus Versicherumq", similarity: 0))
 }
 
 @Test(arguments: [
@@ -53,7 +86,10 @@ func doesNotFindAnotherSender(sender: String, text: String) { #expect(!SenderMat
     ("Musterhaus Versicherung AG", "Musterhaus Versicherunq", true), ("Turnverein Musterstadt e.V.", "Turnverein Musterstadt e. V.", true),
     ("Muster-BKK", "Muster BKK", true), ("Elektro-Blitz", "Elektroblitz", true),
     ("Musterhaus", "Musterhaus Versicherung", false), ("DB", "db", true), ("DB", "VW", false),
-    ("", "", false), (".", "-", false),
+    ("", "", false), (".", "-", false), ("1&1", "11", false), ("Müller & Söhne", "Mueller und Soehne", true),
+    ("Hermann Müller", "Hermann Möller", false), ("Finanzamt Köln", "Finanzamt Köin", true),
+    ("Landesverwaltungsamt", "Bundesverwaltungsamt", false), ("Landeskriminalamt", "Bundeskriminalamt", false),
+    ("Landesversicherungsanstalt", "Bundesversicherungsanstalt", false),
 ])
 func comparesSenders(a: String, b: String, expected: Bool) {
     #expect(SenderMatcher.same(a, b) == expected)
@@ -61,9 +97,9 @@ func comparesSenders(a: String, b: String, expected: Bool) {
 }
 
 @Test(arguments: [
-    ("Musterhaus Versicherung AG", "musterhaus versicherung"), ("Groß & Söhne GmbH & Co. KG", "gross sohne"),
+    ("Musterhaus Versicherung AG", "musterhaus versicherung"), ("Groß & Söhne GmbH & Co. KG", "gross und sohne"),
     ("Nordlicht a.G.", "nordlicht"), ("Sparbank Musterstadt eG", "sparbank musterstadt"), ("Turnverein 1898 e.V.", "turnverein 1898"),
-    ("Bau mbH", "bau"), ("Bau UG", "bau"), ("Muster SE", "muster"), ("Ev. Kirche", "ev kirche"), ("AG Bonn", "ag bonn"),
+    ("Bau mbH", "bau"), ("Bau UG", "bau"), ("Muster SE", "muster"), ("Muster OHG", "muster"), ("Muster KGaA", "muster"), ("Muster gGmbH", "muster"), ("Muster e. K.", "muster"), ("Ev. Kirche", "ev kirche"), ("AG Bonn", "ag bonn"),
     ("  A\n B ", "a b"), ("...", ""),
 ])
 func normalizesSenders(sender: String, expected: String) { #expect(SenderMatcher.normalize(sender) == expected) }
