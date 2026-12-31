@@ -9,13 +9,14 @@ public enum FileNamer {
     private static let limit = Length(characters: 120, bytes: 255)
     private static let separator = " – "
 
-    /// Missing parts are left out. Without any part, the original name stays, except for
-    /// what would make it unsafe or too long.
+    /// Missing parts are left out, and so is the file's own extension at the end of the title.
+    /// Without any part, the original name stays, except for what would make it unsafe or too
+    /// long.
     public static func name(for metadata: DocumentMetadata, originalName: String) -> String {
         let fileExtension = split(originalName).fileExtension
         let date = metadata.date.map { $0.iso + " " } ?? ""
         var sender = sanitize(metadata.sender ?? "")
-        var title = sanitize(metadata.title)
+        var title = safeTitle(metadata.title, without: fileExtension)
 
         // A long sender leaves room for the first words of the title.
         var room = limit - Length(fileExtension) - Length(date)
@@ -126,6 +127,15 @@ public enum FileNamer {
               match.2.contains(where: \.isLetter)
         else { return (name, "") }
         return (String(match.1), String(match.2))
+    }
+
+    /// Models sometimes answer with a file name instead of a title.
+    private static func safeTitle(_ title: String, without fileExtension: String) -> String {
+        let safe = sanitize(title)
+        // A title that is only `.pdf` has lost its dot already.
+        if title.contains("."), ("." + safe).caseInsensitiveCompare(fileExtension) == .orderedSame { return "" }
+        guard let end = safe.range(of: fileExtension, options: [.caseInsensitive, .anchored, .backwards]) else { return safe }
+        return trimmed(safe[..<end.lowerBound])
     }
 
     // MARK: Length
