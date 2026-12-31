@@ -133,3 +133,37 @@ func comparesSenders(a: String, b: String, expected: Bool) {
     ("  A\n B ", "a b"), ("...", ""),
 ])
 func normalizesSenders(sender: String, expected: String) { #expect(SenderMatcher.normalize(sender) == expected) }
+
+/// Only what is certainly the same sender may be filed without a person.
+@Test(arguments: [
+    ("Stadtwerke Musterstadt GmbH", "  STADTWERKE\nMusterstadt "), ("Müller & Söhne", "MUELLER UND SOEHNE"),
+    ("Müller", "Mu\u{308}ller"), ("Straßenbau Groß", "STRASSENBAU GROSS"), ("STRAẞENBAU", "Strassenbau"),
+    ("Muster-BKK", "Muster BKK"), ("Musterhaus, Versicherung.", "Musterhaus Versicherung"), ("Finanzamt", "\u{FB01}nanzamt"),
+    ("Muster\u{AD}haus", "Musterhaus"), ("Turnverein Musterstadt e.V.", "Turnverein Musterstadt e. V."),
+    ("Musterhaus AG", "Musterhaus Aktiengesellschaft"), ("Muster GmbH & Co. KG", "Muster"), ("André Muster", "ANDRE\u{301} MUSTER"),
+    ("1&1", "1 & 1 AG"), ("ING", "ING"), ("Köhler", "Koehler"),
+])
+func givesTheSameSenderOneFilingKey(a: String, b: String) {
+    let key = SenderMatcher.filingKey(a)
+    #expect(key != nil && key == SenderMatcher.filingKey(b))
+}
+
+@Test(arguments: [
+    // Lost umlauts and wrong letters, which `same` accepts.
+    ("Köhler", "Kohler"), ("Müller Versicherung", "Muller Versicherung"), ("Hellermann", "Hallermann"),
+    ("Hellermann", "Kellermann"), ("Finanzamt Köln", "Finanzamt Köin"), ("Autohaus Heim", "Autohaus Helm"),
+    ("Autohaus Horn", "Autohaus Hom"), ("Musterhaus Versicherung", "Musterhaus Versicherunq"), ("O2 Laden", "02 Laden"),
+    // Other accents can be another name, too.
+    ("André Muster", "Andre Muster"), ("Muñoz", "Munoz"),
+    // Another name.
+    ("Finanzamt Köln", "Finanzamt Bonn"), ("Musterhaus", "Musterhaus Versicherung"), ("Bauer", "Baur"), ("Kreditbank24", "Kreditbank25"),
+    ("Dr. E. K. Muster", "Dr. Muster"), ("AG Musterstadt", "Musterstadt"), ("Elektro-Blitz", "Elektroblitz"),
+    ("H&M", "HM"), ("R+V", "R V"), ("A BC", "AB C"),
+])
+func givesOtherSendersAnotherFilingKey(a: String, b: String) {
+    let keys = [SenderMatcher.filingKey(a), SenderMatcher.filingKey(b)]
+    #expect(!keys.contains(nil) && keys[0] != keys[1])
+}
+
+@Test(arguments: ["", " \n", "...", "-", "&", "+", "E", "12", "123 45", "GmbH", "AG", "e.V.", "& Co. KG", "Aktiengesellschaft"])
+func givesNoFilingKeyWithoutAName(sender: String) { #expect(SenderMatcher.filingKey(sender) == nil) }
