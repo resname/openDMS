@@ -66,12 +66,12 @@ func readsRotatedPhoto(orientation: Int) async throws {
 }
 
 /// Several images in one file are pages only in TIFF.
-private func image(_ type: UTType, _ texts: [String]) throws -> Data {
+private func image(_ type: UTType, _ texts: [String], exifOrientation: Int = 1) throws -> Data {
     let data = NSMutableData()
     let destination = try #require(
         CGImageDestinationCreateWithData(data, type.identifier as CFString, texts.count, nil))
     for text in texts {
-        let jpeg = try renderer.jpeg(text, quality: .clean, exifOrientation: 1)
+        let jpeg = try renderer.jpeg(text, quality: .clean, exifOrientation: exifOrientation)
         let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
         CGImageDestinationAddImageFromSource(destination, source, 0, nil)
     }
@@ -85,6 +85,41 @@ func readsEveryImageFormat(type: UTType, name: String) async throws {
     let pages = try await recognize(image(type, [text]), name)
     #expect(pages.count == 1)
     #expect(wordRecall(of: pages, in: text) >= 0.9)
+}
+
+/// The usual format of an iPhone.
+@Test(arguments: [3, 6, 8])
+func readsRotatedHEIC(orientation: Int) async throws {
+    let text = try sample("arzt").text
+    let data = try image(.heic, [text], exifOrientation: orientation)
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    #expect(properties?[kCGImagePropertyOrientation] as? Int == orientation)
+    #expect(try await wordRecall(of: recognize(data, "a.heic"), in: text) >= 0.9)
+}
+
+@Test(arguments: [(UTType.jpeg, 6000), (.heic, 6000), (.png, 4100), (.tiff, 4001), (.jpeg, 3508)])
+func limitsTheSizeOfImages(type: UTType, height: Int) async throws {
+    let text = try sample("arzt").text
+    let small = try #require(CGImageSourceCreateWithData(
+        renderer.jpeg(text, quality: .photo, exifOrientation: 1) as CFData, nil))
+    let page = try #require(CGImageSourceCreateImageAtIndex(small, 0, nil))
+    let width = height * 2480 / 3508
+    let context = try #require(CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+    context.draw(page, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    try #require(CGImageDestinationFinalize(destination))
+
+    let source = try #require(CGImageSourceCreateWithData(data, nil))
+    let (buffer, _) = try VisionTextRecognizer.image(0, in: source)
+    // Never enlarged.
+    #expect(CVPixelBufferGetHeight(buffer) == min(height, 4000))
+    #expect(abs(CVPixelBufferGetWidth(buffer) - min(height, 4000) * 2480 / 3508) <= 1)
+    #expect(try await wordRecall(of: recognize(data as Data, "a.jpg"), in: text) >= 0.95)
 }
 
 @Test func readsEveryPageOfATIFF() async throws {
@@ -154,9 +189,10 @@ private func pdf(
 }
 
 @Test func usesAGoodTextLayer() async throws {
-    // The image says something else, so the source of the text is certain.
-    let layer = try sample("strom").text
-    let pages = try await recognize(renderer.pdf([sample("arzt").text], quality: .clean, textLayer: layer), "a.pdf")
+    // The image says something else and more, so the source of the text is certain, and so is
+    // that nobody compared the two.
+    let layer = try sample("hausrat").text, image = try sample("arzt").text + "\n" + sample("strom").text
+    let pages = try await recognize(renderer.pdf([image], quality: .clean, textLayer: layer), "a.pdf")
     #expect(pages.map(\.source) == [.embedded])
     #expect(wordRecall(of: pages, in: layer) >= 0.95)
 }
@@ -170,14 +206,31 @@ private func pdf(
     #expect(pages[0].text.contains("Schilddrüsenunterfunktion"))
 }
 
+private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store laden"
+
+/// Scan apps put such a line on every page. It is good text, but not that of the document.
+@Test func readsAScanBehindAStamp() async throws {
+    #expect(TextLayerJudge.isUsable(stamp))
+    let text = try sample("arzt").text
+    let pages = try await recognize(renderer.pdf([text], quality: .photo, textLayer: stamp), "a.pdf")
+    #expect(pages.map(\.source) == [.ocr])
+    #expect(wordRecall(of: pages, in: text) >= 0.85)
+}
+
+@Test func keepsAShortTextLayerIfTheScanGivesLess() async throws {
+    let pages = try await recognize(renderer.pdf([sample("arzt").text], quality: .poor, textLayer: stamp), "a.pdf")
+    #expect(pages.map(\.source) == [.embedded])
+    #expect(pages.first?.text.contains("Beispiel-App") == true)
+}
+
 @Test func mixesTextPagesAndScannedPages() async throws {
-    let text = try sample("strom").text
+    let text = try sample("hausrat").text
     let document = try #require(PDFDocument(data: renderer.pdf([text], quality: .clean, textLayer: text)))
     let scan = try #require(PDFDocument(data: renderer.pdf([sample("arzt").text], quality: .clean, textLayer: nil)))
     document.insert(try #require(scan.page(at: 0)), at: 1)
     let pages = try await recognize(#require(document.dataRepresentation()), "mixed.pdf")
     try #require(pages.map(\.page) == [1, 2] && pages.map(\.source) == [.embedded, .ocr])
-    #expect(pages[0].text.contains("Jahresabrechnung") && pages[1].text.contains("Schilddrüsenunterfunktion"))
+    #expect(pages[0].text.contains("Beitragsrechnung") && pages[1].text.contains("Schilddrüsenunterfunktion"))
 }
 
 /// The page is stored on its side, and only its upper half is shown.
@@ -252,6 +305,14 @@ func reportsAFileThatIsSomethingElse(name: String) async throws {
     await #expect(throws: TextRecognitionError.notLocal) { try await recognizer.recognize(URL(filePath: "/a.pdf")) }
 }
 
+/// `FileStoreError` would mean that the file cannot be reached, and a caller would wait for it.
+@Test func reportsAFailureOfTheSystemAsItsOwnCase() {
+    #expect(throws: TextRecognitionError.failed) {
+        try VisionTextRecognizer.drawn(width: 1 << 40, height: 1 << 40) { _ in }
+    }
+    #expect(VisionTextRecognizer.failure(VisionError.internalError("text of the page")) as? TextRecognitionError == .failed)
+}
+
 /// Vision notices it by itself, but pages with a text layer never get there.
 @Test(arguments: [true, false])
 func stopsBetweenPagesWhenCancelled(hasTextLayer: Bool) async throws {
@@ -282,7 +343,7 @@ private final class Monitor: Sendable {
     private let stopped = DispatchSemaphore(value: 0)
 
     init() {
-        let start = Self.footprint()
+        let start = MemoryBrake.footprint()
         Thread.detachNewThread { [self] in
             while result.withLock({ $0.isRunning }) {
                 let answered = DispatchSemaphore(value: 0)
@@ -293,7 +354,7 @@ private final class Monitor: Sendable {
                     answered.signal()
                 }
                 answered.wait()
-                let growth = Self.footprint() - start
+                let growth = MemoryBrake.footprint() - start
                 result.withLock {
                     $0.growth = max($0.growth, growth)
                     $0.samples += 1
@@ -309,22 +370,9 @@ private final class Monitor: Sendable {
         stopped.wait()
         return result.withLock { $0 }
     }
-
-    /// The number that Activity Monitor shows as memory.
-    private static func footprint() -> Double {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let status = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_000_000 : .infinity
-    }
 }
 
-/// Reads in a process of its own, because other tests use memory too. Vision frees its memory
-/// late while other programs keep all processors busy, so this can fail on such a machine.
+/// Reads in a process of its own, because other tests use memory too.
 @Test func readsALongScanWithLittleMemory() async throws {
     let folder = try Folder()
     defer { withExtendedLifetime(folder) {} }

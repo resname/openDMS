@@ -5,15 +5,18 @@ public protocol TextRecognizer: Sendable {
     /// All pages in order, counted from 1. A page without text has an empty one. Never
     /// downloads and never changes the file.
     ///
-    /// Throws `TextRecognitionError` if the document itself is the problem, `FileStoreError`
-    /// if the file cannot be reached, and `CancellationError`.
+    /// Throws `FileStoreError` only if the file cannot be reached, `CancellationError`, and
+    /// `TextRecognitionError` for everything else.
     func recognize(_ file: URL) async throws -> [PageText]
 }
 
 public enum TextRecognitionError: Error, Equatable {
-    /// Not a PDF or image, or not complete.
+    /// Not a PDF or image, or its end is missing. A cut-off TIFF is not always noticed.
     case damaged
     case passwordProtected
     /// The content is only in iCloud.
     case notLocal
+    /// The system could not process the page, for example for lack of memory. The file was
+    /// read, so there is no reason to wait for it. A second attempt may work.
+    case failed
 }
