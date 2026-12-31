@@ -21,8 +21,12 @@ let package = Package(
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),
-        .target(name: "OpenDMSSamples"),
-        .testTarget(name: "OpenDMSCoreTests", dependencies: ["OpenDMSCore"]),
+        .target(
+            name: "OpenDMSSamples",
+            dependencies: ["OpenDMSCore"],
+            resources: [.process("Resources/samples.json")]
+        ),
+        .testTarget(name: "OpenDMSCoreTests", dependencies: ["OpenDMSCore", "OpenDMSSamples"]),
     ],
     swiftLanguageModes: [.v6]
 )
