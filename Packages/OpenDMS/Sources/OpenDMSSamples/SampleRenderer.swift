@@ -13,6 +13,8 @@ public struct SampleRenderer: Sendable {
         case clean
         /// Slightly tilted and blurred, with a shadow.
         case photo
+        /// Like a bad copy: readable, but some letters and digits are easily taken for others.
+        case worn
         /// Low resolution, little contrast and heavy noise.
         case poor
     }
@@ -98,17 +100,27 @@ public struct SampleRenderer: Sendable {
                 try drawNoise(in: $0, strength: 0.06)
                 try drawShadow(in: $0, darkness: 0.45)
             }
+        case .worn:
+            let sheet = try image { try draw(text, in: $0, degrees: 1.5, gray: 0.3) }
+            return try coarse(sheet, factor: 5, blur: 0.7, noise: 0.2, shadow: 0.45)
         case .poor:
             let sheet = try image { try draw(text, in: $0, degrees: 4, gray: 0.45) }
-            let small = try image(size: CGSize(width: size.width / 6, height: size.height / 6)) {
-                $0.interpolationQuality = .medium
-                $0.draw(sheet, in: CGRect(origin: .zero, size: CGSize(width: $0.width, height: $0.height)))
-            }
-            return try image {
-                $0.draw(try blurred(small, radius: 0.8), in: bounds)
-                try drawNoise(in: $0, strength: 0.4)
-                try drawShadow(in: $0, darkness: 0.7)
-            }
+            return try coarse(sheet, factor: 6, blur: 0.8, noise: 0.4, shadow: 0.7)
+        }
+    }
+
+    /// Loses the details that a lower resolution cannot show.
+    private static func coarse(
+        _ sheet: CGImage, factor: Double, blur: Double, noise: Double, shadow: Double
+    ) throws -> CGImage {
+        let small = try image(size: CGSize(width: size.width / factor, height: size.height / factor)) {
+            $0.interpolationQuality = .medium
+            $0.draw(sheet, in: CGRect(origin: .zero, size: CGSize(width: $0.width, height: $0.height)))
+        }
+        return try image {
+            $0.draw(try blurred(small, radius: blur), in: bounds)
+            try drawNoise(in: $0, strength: noise)
+            try drawShadow(in: $0, darkness: shadow)
         }
     }
 

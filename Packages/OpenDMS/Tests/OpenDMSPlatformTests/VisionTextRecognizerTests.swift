@@ -147,6 +147,8 @@ func limitsTheSizeOfImages(type: UTType, height: Int) async throws {
 
 @Test(arguments: [
     (SampleRenderer.Quality.clean, 0.95...1), (.photo, 0.85...1),
+    // Most of it is right, but some letters and digits are not.
+    (.worn, 0.85...0.95),
     // Belongs in review. If this becomes readable, it no longer tests what it should.
     (.poor, 0...0.3),
 ])

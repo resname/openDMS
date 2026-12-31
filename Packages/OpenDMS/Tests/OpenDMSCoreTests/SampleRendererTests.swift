@@ -6,7 +6,7 @@ import Testing
 
 private let renderer = SampleRenderer()
 
-@Test(arguments: [SampleRenderer.Quality.clean, .photo, .poor])
+@Test(arguments: [SampleRenderer.Quality.clean, .photo, .worn, .poor])
 func alwaysDrawsTheSame(quality: SampleRenderer.Quality) throws {
     let first = try renderer.jpeg("Rechnung", quality: quality, exifOrientation: 1)
     #expect(try renderer.jpeg("Rechnung", quality: quality, exifOrientation: 1) == first)
