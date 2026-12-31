@@ -32,17 +32,6 @@ private func libraryWithAStranger(movedTo path: String) async throws -> (TestLib
     return (library, id)
 }
 
-private func plan(
-    _ library: TestLibrary, _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing,
-    trigger: JournalEntry.Trigger = .user
-) throws -> JournalEntry {
-    let document = try #require(try library.store.document(id))
-    return try library.store.append(JournalEntry(
-        id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
-        source: document.location, target: target, fileID: document.fileID, size: document.size,
-        sha256: document.sha256, undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
-}
-
 // MARK: Places without a location
 
 /// Nothing in the index can describe a subfolder of an inbox that is outside the library.
@@ -61,7 +50,7 @@ private func plan(
     await #expect(throws: FilingError.sourceMissing) { try await file(id, in: library) }
     if isFiled { await #expect(throws: FilingError.fileNotFound) { try await undo(id, in: library) } }
     if !isFiled {
-        let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+        let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
         guard case .neitherFound(entry.id, _, _) = try #require(try await library.services().recovery.run().first)
         else { Issue.record(); return }
     }
@@ -75,7 +64,7 @@ private func plan(
 @Test(arguments: ["library", "_Inbox"], ["library", "_Inbox", "B"])
 func neverCallsADocumentMissingWithoutTheDisk(vanishing: String, before listed: String) async throws {
     let library = try TestLibrary(inboxInside: false), id = try await library.addDocument()
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     let original = library.inbox.appending(path: "Scan 1.pdf"), kept = library.root.appending(path: "database/kept")
     try FileManager.default.moveItem(at: original, to: kept)
     let document = try library.store.document(id)
@@ -145,7 +134,7 @@ func neverCallsADocumentMissingWithoutTheDisk(vanishing: String, before listed: 
 @Test(arguments: ["library", "_Inbox"]) func repeatsTheMoveWhenTheDiskIsBack(vanishing: String) async throws {
     let library = try TestLibrary(inboxInside: false), id = try await library.addDocument()
     let before = library.checksums()
-    _ = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    _ = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     let document = try library.store.document(id)
     let root = library.root.appending(path: vanishing), away = library.root.appending(path: "away")
     let files = TestFiles(beforeMove: { _, _ in try FileManager.default.moveItem(at: root, to: away) })
@@ -163,7 +152,7 @@ func neverCallsADocumentMissingWithoutTheDisk(vanishing: String, before listed: 
 /// caller learns why nothing was done.
 @Test(arguments: ["library", "_Inbox"]) func waitsForAccessToLibraryAndInbox(closed: String) async throws {
     let library = try TestLibrary(inboxInside: false), id = try await library.addDocument()
-    let before = library.checksums(), entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    let before = library.checksums(), entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"))
     let document = try library.store.document(id)
     try await library.withoutAccess(to: closed == "library" ? "" : "../_Inbox") {
         await #expect(throws: FilingError.store(.accessLost)) { try await library.services().recovery.run() }
@@ -190,7 +179,7 @@ func closesTheEntryIfAFolderCannotBeRead(
     let path = inInbox ? "_Inbox/Scan 1.pdf" : "A/x.pdf"
     let id = try await library.addDocument(at: source, content: "same", state: inInbox ? .pending : .filed)
     let other = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))
-    let entry = try plan(library, id, to: .folder(library.b.id, path: "Name.pdf"), kind: kind, trigger: trigger)
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "Name.pdf"), kind: kind, trigger: trigger)
     try library.addFolder("Old")
     if isAtSource {
         try Data("same".utf8).write(to: library.url.appending(path: path), options: .atomic)
@@ -234,7 +223,7 @@ func closesTheEntryIfAFolderCannotBeRead(
 /// Waiting for the download of one folder does not help if another one cannot be read.
 @Test(arguments: ["A", "B"]) func doesNotWaitForADownloadInVain(closed: String) async throws {
     let library = try TestLibrary(), id = try await library.addDocument(content: "same")
-    let entry = try plan(library, id, to: .library(path: "Name.pdf"))
+    let entry = try library.plan(id, to: .library(path: "Name.pdf"))
     try library.edit("_Inbox/Scan 1.pdf", atomically: true)
     let before = library.checksums()
     try library.files.makePlaceholder(library.url.appending(path: closed == "A" ? "B" : "A"))
@@ -272,7 +261,7 @@ func closesTheEntryIfAFolderCannotBeRead(
 @Test(arguments: [false, true], [false, true])
 func closesTheEntryOfAnUnreadableFile(hasMoved: Bool, isEdited: Bool) async throws {
     let library = try TestLibrary(), id = try await library.addDocument()
-    let entry = try plan(library, id, to: .folder(library.b.id, path: "Name.pdf"))
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "Name.pdf"))
     let path = hasMoved ? "B/Name.pdf" : "_Inbox/Scan 1.pdf"
     if hasMoved { try library.moveByHand("_Inbox/Scan 1.pdf", to: path) }
     if isEdited { try library.edit(path, atomically: false) }
@@ -292,7 +281,7 @@ func closesTheEntryOfAnUnreadableFile(hasMoved: Bool, isEdited: Bool) async thro
 /// The source proves that nothing moved, so the target does not matter.
 @Test func closesTheEntryIfTheTargetFolderCannotBeRead() async throws {
     let library = try TestLibrary(), id = try await library.addDocument()
-    let before = library.checksums(), entry = try plan(library, id, to: .folder(library.b.id, path: "Name.pdf"))
+    let before = library.checksums(), entry = try library.plan(id, to: .folder(library.b.id, path: "Name.pdf"))
     try await library.withoutAccess(to: "B") {
         let outcomes = try await library.services().recovery.run()
         #expect(outcomes == [.leftInPlace(entry.id)])
@@ -349,7 +338,7 @@ func closesTheEntryOfAnUnreadableFile(hasMoved: Bool, isEdited: Bool) async thro
 /// a folder that is not here yet says nothing about the document.
 @Test(arguments: [false, true]) func recoveryWaitsForAFolder(isTarget: Bool) async throws {
     let library = try TestLibrary(), id = try await library.addDocument(content: "same")
-    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"), kind: isTarget ? .filing : .correction)
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "Name.pdf"), kind: isTarget ? .filing : .correction)
     if !isTarget { try library.moveByHand("_Inbox/Scan 1.pdf", to: "B/Kept.pdf") }
     if !isTarget { try library.addFile("_Inbox/Scan 1.pdf", "same") }
     let before = library.checksums(), document = try library.store.document(id), name = isTarget ? "A" : "B"

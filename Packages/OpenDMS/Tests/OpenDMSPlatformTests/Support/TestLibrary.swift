@@ -138,6 +138,23 @@ final class TestLibrary: Sendable {
         try await work()
     }
 
+    // MARK: Journal
+
+    /// What a crash leaves behind: a planned entry, while the file is wherever the test puts it.
+    func plan(
+        _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing, trigger: JournalEntry.Trigger = .user
+    ) throws -> JournalEntry {
+        let document = try #require(try store.document(id))
+        return try store.append(JournalEntry(
+            id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
+            source: document.location, target: target, fileID: document.fileID, size: document.size,
+            sha256: document.sha256, undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
+    }
+
+    func state(of entry: JournalEntry) throws -> JournalEntry.State? {
+        try store.journal(before: nil, limit: 99).first { $0.id == entry.id }?.state
+    }
+
     // MARK: Checks
 
     /// Every document is where the index says, with its content, and nothing is left open.
