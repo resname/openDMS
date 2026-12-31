@@ -10,8 +10,11 @@ final class FolderWatcher {
 
     private let stream: FSEventStreamRef
 
-    /// Returns `nil` if macOS does not deliver events for this folder.
-    init?(folder: URL, queue: DispatchQueue, onEvent: @escaping () -> Void) {
+    /// Returns `nil` if macOS does not deliver events for this folder. Tests replace `start`.
+    init?(
+        folder: URL, queue: DispatchQueue, start: (FSEventStreamRef) -> Bool = FSEventStreamStart,
+        onEvent: @escaping () -> Void
+    ) {
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passRetained(Handler(onEvent)).toOpaque(), retain: nil,
             release: { Unmanaged<Handler>.fromOpaque($0!).release() }, copyDescription: nil
@@ -23,13 +26,14 @@ final class FolderWatcher {
             FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot)
         )
         guard let created else { return nil }
-        stream = created
-        FSEventStreamSetDispatchQueue(stream, queue)
-        guard FSEventStreamStart(stream) else {
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
+        FSEventStreamSetDispatchQueue(created, queue)
+        guard start(created) else {
+            // `stream` is not set yet, so `deinit` does not run and this is the only clean-up.
+            FSEventStreamInvalidate(created)
+            FSEventStreamRelease(created)
             return nil
         }
+        stream = created
     }
 
     deinit {

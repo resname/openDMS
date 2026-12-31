@@ -22,6 +22,10 @@ enum FolderReader {
         return status.st_ino
     }
 
+    static func isInICloudDrive(_ folder: URL) -> Bool {
+        (try? folder.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) == true
+    }
+
     static func list(_ folder: URL) throws -> Listing {
         let started = Date()
         var entries: [FolderEntry] = []

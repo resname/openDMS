@@ -1,7 +1,19 @@
+import CoreServices
 import Foundation
+
+enum FolderAccess: Equatable, Sendable {
+    case noFolder
+    /// The folder was really listed.
+    case granted(String)
+    /// macOS accepted the saved permission, but the folder cannot be read yet. The app keeps trying.
+    case notReadableYet
+    /// macOS did not accept the saved permission.
+    case lost(String)
+}
 
 /// What the window shows.
 struct Snapshot: Equatable, Sendable {
+    var access = FolderAccess.noFolder
     var run: Int?
     var lines: [LogLine] = []
     var summary = ""
@@ -25,8 +37,14 @@ actor ProbeEngine {
 
     private let store: RunStore
     private let version: String
+    private let startEvents: @Sendable (FSEventStreamRef) -> Bool
     private let publish: @Sendable (Snapshot) -> Void
 
+    private var access = FolderAccess.noFolder
+    /// Set until the folder could be listed for the first time: the text to log
+    /// then, and the time from which waiting counts.
+    private var unconfirmed: (access: String, since: Date)?
+    private var nextFolderDownload = Date.distantPast
     private var run: ProbeRun?
     private var folder: URL?
     private var watcher: FolderWatcher?
@@ -38,7 +56,13 @@ actor ProbeEngine {
     private var saveProblem: String?
     private var lastSnapshot: Snapshot?
 
-    init(store: RunStore, version: String, publish: @escaping @Sendable (Snapshot) -> Void) {
+    /// Tests replace `startEvents` to make file events fail.
+    init(
+        store: RunStore, version: String,
+        startEvents: @escaping @Sendable (FSEventStreamRef) -> Bool = { FSEventStreamStart($0) },
+        publish: @escaping @Sendable (Snapshot) -> Void
+    ) {
+        self.startEvents = startEvents
         self.store = store
         self.version = version
         self.publish = publish
@@ -73,26 +97,29 @@ actor ProbeEngine {
         return try FolderReader.id(of: folder) != run.folderID
     }
 
-    /// Starts watching a folder. `since` is when the app was launched or the folder was chosen.
-    /// Throws if the folder cannot be read; then nothing changes.
-    func watch(_ folder: URL, since time: Date, access: String) throws {
-        let id = try FolderReader.id(of: folder)
+    /// Starts watching a folder that the user just chose. Throws if it cannot be
+    /// read; then nothing changes and an earlier folder is still watched.
+    func watchChosen(_ folder: URL) throws {
+        _ = try FolderReader.id(of: folder)
         _ = try FolderReader.list(folder)
+        watch(folder, since: Date(), access: "Access granted")
+    }
+
+    /// Starts watching the folder from the last launch. If it cannot be read yet, for
+    /// example right after a restart, this tries again every second.
+    func watchRestored(_ folder: URL, since time: Date, access: String = "Access restored") {
+        watch(folder, since: time, access: access)
+    }
+
+    private func watch(_ folder: URL, since time: Date, access: String) {
         stopWatching()
-
-        if run?.folderID != id { startRun(folderID: id, at: time) }
-        run?.startWatching(at: time)
-        run?.note(access, at: Date())
         self.folder = folder
+        self.access = .notReadableYet
         folderProblem = nil
-
-        // Events first, so nothing can arrive unnoticed between the scan and the events.
-        watcher = FolderWatcher(folder: folder, queue: queue) { [weak self] in
-            self?.assumeIsolated { $0.scan(.event) }
-        }
-        if watcher == nil { run?.note("no file events from macOS", isProblem: true, at: Date()) }
-        scan(.launch)
-        nextTimerScan = Date() + Self.timerInterval
+        unconfirmed = (access, time)
+        // Waiting counts from here, even if the folder cannot be read yet.
+        run?.startWatching(at: time)
+        confirmAccess()
 
         let clock = DispatchSource.makeTimerSource(queue: queue)
         clock.schedule(deadline: .now() + 1, repeating: 1)
@@ -101,14 +128,51 @@ actor ProbeEngine {
         self.clock = clock
     }
 
-    func noteAccessLost(_ reason: String) {
-        run?.note("access lost: \(reason)", isProblem: true, at: Date())
+    /// Begins the observation as soon as the folder can be listed.
+    private func confirmAccess() {
+        guard let folder, let (text, since) = unconfirmed else { return }
+        let id: UInt64
+        do {
+            id = try FolderReader.id(of: folder)
+            _ = try FolderReader.list(folder)
+        } catch {
+            return report(folderError: error, trigger: .launch)
+        }
+        unconfirmed = nil
+        folderProblem = nil
+        let place = FolderReader.isInICloudDrive(folder) ? "folder is in iCloud Drive" : "folder is NOT in iCloud Drive"
+        access = .granted("\(text) (\(place))")
+
+        if run?.folderID != id {
+            run?.stopWatching(at: Date())
+            save()
+            startRun(folderID: id, at: since)
+            run?.startWatching(at: since)
+        }
+        run?.note("\(text), \(place)", at: Date())
+
+        // Events first, so nothing can arrive unnoticed between the scan and the events.
+        watcher = FolderWatcher(folder: folder, queue: queue, start: startEvents) { [weak self] in
+            self?.assumeIsolated { $0.scan(.event) }
+        }
+        if watcher == nil { run?.note("no file events from macOS", isProblem: true, at: Date()) }
+        scan(.launch)
+        nextTimerScan = Date() + Self.timerInterval
+    }
+
+    func accessLost(_ reason: String) {
+        access = .lost(reason)
+        note("access lost: \(reason)", isProblem: true)
+    }
+
+    func note(_ event: String, isProblem: Bool) {
+        run?.note(event, isProblem: isProblem, at: Date())
         didChange()
     }
 
     /// Begins a new run in the same folder. The old run stays on disk.
     func startNewRun() {
-        guard folder != nil, let id = run?.folderID else { return }
+        guard folder != nil, unconfirmed == nil, let id = run?.folderID else { return }
         run?.stopWatching(at: Date())
         save()
         startRun(folderID: id, at: Date())
@@ -134,6 +198,7 @@ actor ProbeEngine {
         watcher = nil
         guard folder != nil else { return }
         folder = nil
+        unconfirmed = nil
         run?.stopWatching(at: Date())
         save()
     }
@@ -150,6 +215,7 @@ actor ProbeEngine {
     func macWakesUp(at time: Date) {
         guard folder != nil, run?.isActive == false else { return }
         run?.macWakesUp(at: time)
+        if unconfirmed != nil { return confirmAccess() }
         scan(.wake)
         nextTimerScan = Date() + Self.timerInterval
     }
@@ -163,6 +229,7 @@ actor ProbeEngine {
 
     /// Every second: measure arrivals, follow known files and start what is due.
     private func tick() {
+        if unconfirmed != nil { return confirmAccess() }
         // The clock can run a moment before macOS reports the wake. That scan belongs to the wake.
         guard run?.isActive == true else { return }
         let now = Date()
@@ -187,16 +254,23 @@ actor ProbeEngine {
             }
             return listing
         } catch {
-            let problem = FolderReader.code(of: error)
-            if folderProblem != problem {
-                folderProblem = problem
-                run?.note("folder cannot be read: \(problem)", trigger: trigger, isProblem: true, at: Date())
-                // iCloud can turn a whole folder into a placeholder.
-                slowWork.addOperation { try? FileManager.default.startDownloadingUbiquitousItem(at: folder) }
-            }
-            didChange()
+            report(folderError: error, trigger: trigger)
             return nil
         }
+    }
+
+    private func report(folderError error: any Error, trigger: Trigger) {
+        let problem = FolderReader.code(of: error)
+        if folderProblem != problem {
+            folderProblem = problem
+            run?.note("folder cannot be read: \(problem)", trigger: trigger, isProblem: true, at: Date())
+        }
+        // iCloud can turn a whole folder into a placeholder.
+        if let folder, Date() >= nextFolderDownload {
+            nextFolderDownload = Date() + 60
+            slowWork.addOperation { try? FileManager.default.startDownloadingUbiquitousItem(at: folder) }
+        }
+        didChange()
     }
 
     // MARK: Downloads and reads
@@ -245,7 +319,7 @@ actor ProbeEngine {
         if let run, run.lines.count != savedLineCount || now >= nextRoutineSave { save() }
 
         let snapshot = Snapshot(
-            run: run?.number, lines: run?.lines ?? [], summary: run?.summary(version: version) ?? "",
+            access: access, run: run?.number, lines: run?.lines ?? [], summary: run?.summary(version: version) ?? "",
             alreadyThere: run?.alreadyThere?.count ?? 0,
             rehashesDue: run?.files.reduce(0) { $0 + $1.rehashesDue.count } ?? 0,
             folderProblem: folderProblem, saveProblem: saveProblem

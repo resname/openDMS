@@ -65,7 +65,7 @@ struct ProbeRunTests {
         #expect(s.read(9999).isEmpty)
         #expect(s.events == ["seen", "ready", "rehash ok", "rehash ok"])
         #expect(s.value("files ready") == "1")
-        #expect(s.value("ready within 2 min without download time") == "1")
+        #expect(s.value("ready within 2 min including download") == "1")
         #expect(s.value("first seen by") == "launch 0, wake 0, event 1, timer 0")
     }
 
@@ -81,7 +81,7 @@ struct ProbeRunTests {
         #expect(s.times().untilSeen == 290)
         s.read(305)
         #expect(s.value("files ready") == "1")
-        #expect(s.value("ready within 2 min without download time") == "0")
+        #expect(s.value("ready within 2 min including download") == "0")
         #expect(s.value("longest arrival to first seen") == "290 s")
     }
 
@@ -164,7 +164,26 @@ struct ProbeRunTests {
         #expect(s.times().download == 400)
         #expect(s.times().localCheck == 5)
         #expect(s.value("longest first seen to ready") == "405 s")
-        #expect(s.value("ready within 2 min without download time") == "1")
+        #expect(s.value("ready within 2 min including download") == "0")
+        #expect(s.value("ready within 2 min without download") == "1")
+    }
+
+    @Test func contentThatIsTakenAwayAgainCountsAsDownload() {
+        var s = Scenario()
+        s.entries = [Scenario.entry("a.pdf", inode: 10)]
+        s.scan(1, .event)
+        s.entries = [Scenario.entry("a.pdf", inode: 10, placeholder: true)]
+        s.follow(3, 202)
+        #expect(s.times().download == nil)
+        s.entries = [Scenario.entry("a.pdf", inode: 10)]
+        s.follow(203, 203)
+        s.read(208)
+        #expect(s.times().download == 200)
+        #expect(s.times().localCheck == 7)
+        // After the file was ready, its first times stay as they are.
+        s.entries = [Scenario.entry("a.pdf", inode: 10, placeholder: true)]
+        s.follow(300, 400)
+        #expect(s.times().download == 200)
     }
 
     @Test func aFailedDownloadRequestIsRepeatedLater() {

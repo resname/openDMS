@@ -62,13 +62,16 @@ struct ProbeWindow: View {
     }
 
     private var isWatching: Bool {
-        if case .granted = model.access { true } else { false }
+        if case .granted = model.snapshot.access { true } else { false }
     }
 
     @ViewBuilder private var accessLine: some View {
-        switch model.access {
+        switch model.snapshot.access {
         case .noFolder: Text("No folder chosen yet")
         case .granted(let text): Label(text, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .notReadableYet:
+            Label("The saved permission works, but the folder cannot be read yet. Probe keeps trying.",
+                  systemImage: "hourglass").foregroundStyle(.orange)
         case .lost(let reason): Label("Access lost: \(reason)", systemImage: "xmark.circle.fill").foregroundStyle(.red)
         }
     }

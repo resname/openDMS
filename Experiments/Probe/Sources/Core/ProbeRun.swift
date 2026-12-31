@@ -75,8 +75,9 @@ struct TrackedFile: Codable, Sendable {
     let arrivedAfter: Date
     let firstSeen: Date
     let firstSeenBy: Trigger
-    /// When the content was first on this Mac, as far as the probe noticed.
-    var firstLocal: Date?
+    /// When the content was missing, until the file was first ready. iCloud can
+    /// also take the content away again.
+    var downloads: [Period] = []
     var firstReady: Date?
 
     var unchangedSince: Date
@@ -95,11 +96,16 @@ struct TrackedFile: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case number, kind, version, nameKey, isPlaceholder, arrivedAfter, firstSeen, firstSeenBy
-        case firstLocal, firstReady, unchangedSince, checksum, rehashesDue, isGone
+        case downloads, firstReady, unchangedSince, checksum, rehashesDue, isGone
         case openFailureLogged, lastFailure
     }
 
     var stillNeedsContent: Bool { !isGone && (checksum == nil || !rehashesDue.isEmpty) }
+}
+
+struct Period: Codable, Sendable {
+    var start: Date
+    var end: Date?
 }
 
 /// All observations of one experiment run, across several launches of the app.
@@ -110,12 +116,6 @@ struct TrackedFile: Codable, Sendable {
 struct ProbeRun: Codable, Sendable {
     static let quietTime: TimeInterval = 5
     static let rehashDelays: [TimeInterval] = [60, 600]
-
-    /// A time span in which the Mac was awake and the app was watching.
-    struct ActivePeriod: Codable, Sendable {
-        var start: Date
-        var end: Date?
-    }
 
     /// A file that is in the folder but that no scan has discovered yet.
     struct WaitingArrival: Codable, Sendable {
@@ -138,7 +138,8 @@ struct ProbeRun: Codable, Sendable {
     private(set) var waitingArrivals: [WaitingArrival] = []
     /// Files from before the run. `nil` until the first scan. They are not part of the test.
     private(set) var alreadyThere: [KnownItem]?
-    private(set) var activePeriods: [ActivePeriod] = []
+    /// When the Mac was awake and the app was watching.
+    private(set) var activePeriods: [Period] = []
     private(set) var otherItems = 0
     private(set) var rehashesOK = 0
     private(set) var rehashesImpossible = 0
@@ -168,7 +169,7 @@ struct ProbeRun: Codable, Sendable {
     /// The app starts watching: at launch, or when a folder is chosen.
     mutating func startWatching(at time: Date) {
         endActivePeriod(at: lastAlive)
-        activePeriods.append(ActivePeriod(start: time))
+        activePeriods.append(Period(start: time))
         lastAlive = max(lastAlive, time)
     }
 
@@ -185,7 +186,7 @@ struct ProbeRun: Codable, Sendable {
 
     mutating func macWakesUp(at time: Date) {
         guard !isActive else { return }
-        activePeriods.append(ActivePeriod(start: time))
+        activePeriods.append(Period(start: time))
         note("Mac woke up", trigger: .wake, at: time)
     }
 
@@ -315,13 +316,14 @@ struct ProbeRun: Codable, Sendable {
             files[index].isPlaceholder = true
             files[index].downloadRequested = false
             files[index].nextAttempt = nil
+            if files[index].firstReady == nil { files[index].downloads.append(Period(start: time)) }
             log("placeholder", index, trigger, at: time)
-        } else if !entry.isPlaceholder {
-            if files[index].isPlaceholder {
-                files[index].isPlaceholder = false
-                files[index].unchangedSince = time
+        } else if !entry.isPlaceholder, files[index].isPlaceholder {
+            files[index].isPlaceholder = false
+            files[index].unchangedSince = time
+            if let last = files[index].downloads.indices.last, files[index].downloads[last].end == nil {
+                files[index].downloads[last].end = time
             }
-            files[index].firstLocal = files[index].firstLocal ?? time
         }
         // The clock may have been set back.
         files[index].unchangedSince = min(files[index].unchangedSince, time)

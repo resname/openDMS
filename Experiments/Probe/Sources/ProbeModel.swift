@@ -3,14 +3,7 @@ import Observation
 
 @MainActor @Observable
 final class ProbeModel {
-    enum Access: Equatable {
-        case noFolder
-        case granted(String)
-        case lost(String)
-    }
-
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-    private(set) var access = Access.noFolder
     private(set) var snapshot = Snapshot()
     private(set) var message: String?
 
@@ -54,7 +47,9 @@ final class ProbeModel {
         let arguments = ProcessInfo.processInfo.arguments
         if let flag = arguments.firstIndex(of: "--folder"), arguments.indices.contains(flag + 1) {
             let folder = URL(filePath: arguments[flag + 1], directoryHint: .isDirectory)
-            return await watch(folder, since: Launcher.launchedAt, access: "Test folder from launch argument")
+            return await engine.watchRestored(
+                folder, since: Launcher.launchedAt, access: "Test folder from launch argument"
+            )
         }
         #endif
         guard let bookmark = UserDefaults.standard.data(forKey: Self.bookmarkKey) else { return }
@@ -65,12 +60,13 @@ final class ProbeModel {
                 bookmarkDataIsStale: &isStale
             )
             guard folder.startAccessingSecurityScopedResource() else {
-                return await loseAccess("macOS refused the saved permission")
+                return await engine.accessLost("macOS refused the saved permission")
             }
-            if isStale { try? saveBookmark(for: folder) }
-            await watch(folder, since: Launcher.launchedAt, access: "Access restored")
+            self.folder = folder
+            if isStale { await renewBookmark(for: folder) }
+            await engine.watchRestored(folder, since: Launcher.launchedAt)
         } catch {
-            await loseAccess(FolderReader.code(of: error))
+            await engine.accessLost(FolderReader.code(of: error))
         }
     }
 
@@ -88,10 +84,21 @@ final class ProbeModel {
             do {
                 if try await engine.belongsToOtherRun(folder),
                    !confirmNewRun("This is a different folder than before. Choosing it starts a new run.") { return }
-                try saveBookmark(for: folder)
-                await watch(folder, since: Date(), access: "Access granted")
+                try await engine.watchChosen(folder)
             } catch {
-                message = "This folder cannot be used: \(FolderReader.code(of: error))"
+                message = "This folder cannot be used: \(FolderReader.code(of: error)). Nothing was changed."
+                return
+            }
+            // Only now, so a folder that does not work never replaces one that does.
+            if self.folder != folder { self.folder?.stopAccessingSecurityScopedResource() }
+            self.folder = folder
+            message = nil
+            do {
+                try saveBookmark(for: folder)
+            } catch {
+                let code = FolderReader.code(of: error)
+                message = "The permission could not be saved (\(code)). The next launch will not find the folder."
+                await engine.note("permission could not be saved: \(code)", isProblem: true)
             }
         }
     }
@@ -131,23 +138,17 @@ final class ProbeModel {
 
     // MARK: Helpers
 
-    /// `access` is only shown once the folder could really be listed.
-    private func watch(_ newFolder: URL, since time: Date, access text: String) async {
+    /// macOS reports that the saved permission still works but should be saved again.
+    private func renewBookmark(for folder: URL) async {
         do {
-            let isInCloud = try? newFolder.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem
-            let place = isInCloud == true ? "folder is in iCloud Drive" : "folder is NOT in iCloud Drive"
-            try await engine.watch(newFolder, since: time, access: "\(text), \(place)")
-            if folder != newFolder { folder?.stopAccessingSecurityScopedResource() }
-            folder = newFolder
-            access = .granted("\(text) (\(place))")
+            try saveBookmark(for: folder)
+            await engine.note("saved permission was outdated, renewed", isProblem: false)
         } catch {
-            await loseAccess(FolderReader.code(of: error))
+            // The old one stays and is tried again at the next launch.
+            await engine.note(
+                "saved permission is outdated, renewal failed: \(FolderReader.code(of: error))", isProblem: true
+            )
         }
-    }
-
-    private func loseAccess(_ reason: String) async {
-        access = .lost(reason)
-        await engine.noteAccessLost(reason)
     }
 
     private func saveBookmark(for folder: URL) throws {

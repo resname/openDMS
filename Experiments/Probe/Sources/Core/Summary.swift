@@ -8,13 +8,19 @@ struct FileTimes: Equatable, Sendable {
     var untilSeen: TimeInterval
     /// The app was opened or the Mac woke up after the file arrived.
     var waitedForLaunchOrWake: Bool
-    /// From discovery until the content was on this Mac. iCloud's time, not the probe's.
+    /// While the file was known but its content was not on this Mac. `nil` while that lasts.
     var download: TimeInterval?
-    /// From having the content until the file counted as ready.
+    /// The rest of the time until the file counted as ready.
     var localCheck: TimeInterval?
 
-    /// The pass criterion of E1, without the time iCloud needed for the download.
+    /// The pass criterion of E1.
     var isWithinTwoMinutes: Bool {
+        guard let download, let localCheck else { return false }
+        return untilSeen + download + localCheck <= 120
+    }
+
+    /// Explains a missed criterion: true if only the download took too long.
+    var isWithinTwoMinutesWithoutDownload: Bool {
         guard let localCheck else { return false }
         return untilSeen + localCheck <= 120
     }
@@ -29,12 +35,14 @@ extension ProbeRun {
 
     func times(of file: TrackedFile) -> FileTimes {
         let period = activePeriods.last { $0.start <= file.firstSeen && file.firstSeen <= $0.end ?? file.firstSeen }
+        let download = file.downloads.contains { $0.end == nil }
+            ? nil : file.downloads.reduce(0) { $0 + activeTime(from: $1.start, to: $1.end!) }
         return FileTimes(
             untilSeen: activeTime(from: file.arrivedAfter, to: file.firstSeen),
             waitedForLaunchOrWake: period.map { $0.start > file.arrivedAfter } ?? false,
-            download: file.firstLocal.map { activeTime(from: file.firstSeen, to: $0) },
-            localCheck: file.firstLocal.flatMap { local in
-                file.firstReady.map { activeTime(from: local, to: $0) }
+            download: download,
+            localCheck: file.firstReady.flatMap { ready in
+                download.map { activeTime(from: file.firstSeen, to: ready) - $0 }
             }
         )
     }
@@ -55,7 +63,8 @@ extension ProbeRun {
             "run \(number)",
             "files seen \(files.count)",
             "files ready \(files.count { $0.checksum != nil })",
-            "ready within 2 min without download time \(times.count { $0.isWithinTwoMinutes })",
+            "ready within 2 min including download \(times.count { $0.isWithinTwoMinutes })",
+            "ready within 2 min without download \(times.count { $0.isWithinTwoMinutesWithoutDownload })",
             "incomplete reads \(incompleteReads)",
             "longest arrival to first seen \(longest(times.filter { !$0.waitedForLaunchOrWake }.map(\.untilSeen)))",
             "longest launch or wake to first seen \(longest(times.filter(\.waitedForLaunchOrWake).map(\.untilSeen)))",

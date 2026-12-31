@@ -26,7 +26,7 @@ Button names in macOS and iOS may differ a little on your devices.
    Save it under **On My iPhone**, not in iCloud Drive.
 4. In Finder, open iCloud Drive and create a new, empty folder `Probe Test`.
 5. Open Probe in the Applications folder. macOS says that it cannot check the app.
-   Click **Done**.
+   Click **Done**. If the message also offers **Move to Trash**, do not click that.
 6. Open System Settings → **Privacy & Security**, scroll down to the message about
    Probe and click **Open Anyway**. Confirm with your password or Touch ID.
 7. Probe opens and shows **Probe version 1** on blue and **No folder chosen yet**.
@@ -46,15 +46,17 @@ Closing the window also quits Probe.
 
 9. **5 one at a time.** Save one, wait until Probe lists it as `seen`, then save
    the next.
-10. **5 in one go.** Select 5 photos, share them together and save them.
+10. **5 in one go.** Select 5 photos, share them together and save them. Wait until
+    all of them are listed as `ready` before you go on.
 11. **3 with the Mac asleep.** On the Mac, choose Apple menu → **Sleep** and wait
     one minute. Save 3 files on the iPhone. Wait two minutes, then wake the Mac
     and log in. Wait until all 3 are listed as `ready`.
 12. **3 with Probe closed.** Choose Probe → **Quit Probe**. Save 3 files on the
     iPhone and wait two minutes. Open Probe again. It shows **Access restored**
-    and keeps all earlier results.
+    and keeps all earlier results. Wait until all 3 are listed as `ready`.
 13. **1 large file.** In the Files app, copy `large-sample.pdf` into `Probe Test`.
-    The upload can take several minutes.
+    The upload can take several minutes. Wait until Probe lists the file as `ready`
+    before you go on. Otherwise airplane mode would interrupt the upload.
 14. **3 without a connection.** Switch on airplane mode on the iPhone and make
     sure Wi-Fi is off too. Save 3 files. Wait two minutes, then switch airplane
     mode off again.
@@ -73,9 +75,10 @@ Do not click **Start New Run…**. It is only for repeating the whole test.
 
 - The summary: paste it into the session. It is one line that starts with `SUMMARY`.
 - Anything that looked odd, for example a file that never appeared.
-- If the summary does not say `files seen 20`, `files ready 20` and
-  `incomplete reads 0`, also send the saved log. It contains no file names and no
-  content, only times, sizes and file types.
+- Also send the saved log if the summary does not say all of this: `files seen 20`,
+  `files ready 20`, `ready within 2 min including download 20`,
+  `incomplete reads 0`, and in `first seen by` at least 1 for both launch and wake.
+  The log contains no file names and no content, only times, sizes and file types.
 
 ## Clean up
 
@@ -103,13 +106,14 @@ went to sleep, that time counts too.
 |---|---|
 | files seen | Discovered by a trigger. Files from before the run are not included |
 | files ready | On the Mac, unchanged for 5 seconds, opens as PDF or image, and read once |
-| **ready within 2 min without download time** | Files for which *arrival, wake or launch to seen* plus *local check* took at most 2 minutes. This is the pass criterion |
+| **ready within 2 min including download** | Files that were ready at most 2 minutes after arriving, waking or launching. **This is the pass criterion** |
+| ready within 2 min without download | The same without the time in which the content was missing on the Mac. It only explains a missed criterion |
 | incomplete reads | A later read of the same file gave a different checksum |
 | longest arrival to first seen | For files that arrived while Probe was watching |
 | longest launch or wake to first seen | For files that arrived before the launch or wake |
 | longest first seen to ready | Includes iCloud's download |
-| longest iCloud download | From seen until the content was on the Mac. A large value here is a slow download, not a slow scan |
-| longest local check | From having the content to ready. At least 5 seconds by design |
+| longest iCloud download | How long the content of a seen file was missing on the Mac. This includes the moment until Probe asked for the download; the log shows when that was |
+| longest local check | The rest of the time from seen to ready. At least 5 seconds by design |
 | first seen by | The trigger that found the file. `timer` is the 10-minute scan: it means that the file event was missed |
 | rehash still due | Above 0: the log was saved too early |
 | rehash not possible | The file was removed or replaced before the check |
@@ -129,13 +133,30 @@ the app, the folder and the Mac's sleep.
 
 **Passed when** all of these hold:
 
-- files seen 20, files ready 20, ready within 2 min without download time 20
+- files seen 20, files ready 20
+- **ready within 2 min including download 20**
 - incomplete reads 0, rehash still due 0, rehash not possible 0
 - arrived but not seen yet 0, replaced after ready 0, problems 0
+- first seen by: launch and wake at least 1 each, better 3 each
 
-If a number of the last two lines is off, the log decides whether it is a failure.
+**If something is off**, the saved log is needed:
 
-**Limits.** Probe asks macOS not to slow it down in the background (App Nap). The
-real app must do the same, or this result does not apply to it. macOS also opens
-half a JPEG, PNG or HEIC image without an error, so "opens" proves little for
-images. The repeated checksums are what finds an incomplete image.
+- *Including download* below 20 but *without download* 20: only the downloads took
+  too long. That is not a pass by itself. The owner and the developer look at the
+  log and decide together. The log also shows whether Probe asked for the download
+  at once (`placeholder` and `download requested` right after each other).
+- Launch or wake is 0: that scan was not put to the test. A likely reason for wake is
+  that iCloud delivered the files only after the Mac woke up, so an `event` found
+  them. The log shows this as `Mac woke up` followed by `seen` with `event`. Without
+  a line `Mac woke up` the Mac did not sleep, and step 11 has to be repeated.
+- For the other numbers the log decides whether it is a failure.
+
+**Limits.**
+
+- Probe asks macOS not to slow it down in the background (App Nap). The real app
+  must do the same, or this result does not apply to it.
+- Probe notices a finished download with its look every second, not through a
+  trigger. E1 therefore does not show whether macOS sends a file event when a
+  placeholder gets its content. The real app must check waiting downloads itself.
+- macOS opens half a JPEG, PNG or HEIC image without an error, so "opens" proves
+  little for images. The repeated checksums are what finds an incomplete image.
