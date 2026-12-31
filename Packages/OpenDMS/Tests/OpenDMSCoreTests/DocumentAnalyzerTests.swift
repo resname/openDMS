@@ -230,3 +230,15 @@ func leavesAnUnreadableFileForReview(error: TextRecognitionError, reason: Review
     #expect(await classifier.requests.first?.folderNames == ["Versicherungen"])
     #expect(await classifier.requests.first?.instructions.contains("Schule") == false)
 }
+
+@Test func knowsWhatTheUserConfirmedBefore() async throws {
+    func isConfirmedKind(_ earlier: [FolderID], folder: String = "Versicherungen") async throws -> Bool {
+        try await analyze(
+            with: ScriptedClassifier(answers: [answer(folder: folder)]), context: context(sameSenderAndType: { _, _ in earlier })
+        ).isConfirmedKind
+    }
+    #expect(try await isConfirmedKind([insurance.id, insurance.id]))
+    #expect(try await !isConfirmedKind([insurance.id]))
+    #expect(try await !isConfirmedKind([insurance.id, insurance.id], folder: "Steuern"))
+    #expect(try await !isConfirmedKind([insurance.id, insurance.id], folder: "NONE"))
+}

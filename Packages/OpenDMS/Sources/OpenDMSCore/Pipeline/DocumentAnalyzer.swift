@@ -6,16 +6,23 @@ public struct Analysis: Sendable {
     public let pages: [PageText]
     /// `nil` if no model was asked or gave a usable answer.
     public let suggestion: Suggestion?
-    /// Everything that speaks against filing the document. Empty: it is safe to file.
+    /// What the checks found. Empty is not enough to file the document without the user, see
+    /// `reasonsToAsk(automaticFiling:)`.
     public let reasons: [ReviewReason]
+    /// The user has put documents of this sender and type into the suggested folder before.
+    public let isConfirmedKind: Bool
     /// How often the model was asked: 0, 1 or 2 times.
     public let attempts: Int
     public let duration: Duration
 
-    public init(pages: [PageText], suggestion: Suggestion?, reasons: [ReviewReason], attempts: Int, duration: Duration) {
+    public init(
+        pages: [PageText], suggestion: Suggestion?, reasons: [ReviewReason], isConfirmedKind: Bool, attempts: Int,
+        duration: Duration
+    ) {
         self.pages = pages
         self.suggestion = suggestion
         self.reasons = reasons
+        self.isConfirmedKind = isConfirmedKind
         self.attempts = attempts
         self.duration = duration
     }
@@ -26,7 +33,8 @@ public struct AnalysisContext: Sendable {
     public let today: CalendarDate
     public let duplicateOf: DocumentID?
     public let hasConflict: Bool
-    /// Where the user filed earlier documents of a sender and type, one entry per document.
+    /// Where the user filed earlier documents of a sender and type, one entry per document. Without
+    /// decisions that were undone, and without documents that the app filed alone.
     public let sameSenderAndType: @Sendable (_ sender: String, _ type: String) -> [FolderID]
 
     public init(
@@ -62,10 +70,10 @@ public struct DocumentAnalyzer: Sendable {
     ) async throws -> Analysis {
         let start = ContinuousClock.now
         var attempts = 0
-        func analysis(_ pages: [PageText], _ suggestion: Suggestion?, _ reasons: [ReviewReason]) -> Analysis {
+        func analysis(_ pages: [PageText], _ suggestion: Suggestion?, _ reasons: [ReviewReason], isConfirmedKind: Bool = false) -> Analysis {
             Analysis(
-                pages: pages, suggestion: suggestion, reasons: reasons, attempts: attempts,
-                duration: ContinuousClock.now - start)
+                pages: pages, suggestion: suggestion, reasons: reasons, isConfirmedKind: isConfirmedKind,
+                attempts: attempts, duration: ContinuousClock.now - start)
         }
         /// For a document without a suggestion. What is known about the file still counts.
         func review(_ pages: [PageText], _ reason: ReviewReason) -> Analysis {
@@ -96,12 +104,13 @@ public struct DocumentAnalyzer: Sendable {
             return review(pages, .textTooLong)
         }
         let metadata = suggestion.metadata
+        let folder = active.first { $0.path == suggestion.folderName }
+        let decisions = metadata.sender.map { context.sameSenderAndType($0, metadata.documentType) } ?? []
         let reasons = checker.reasons(for: CheckInput(
-            suggestion: suggestion, folder: active.first { $0.path == suggestion.folderName }, text: text,
-            today: context.today,
-            sameSenderAndType: metadata.sender.map { context.sameSenderAndType($0, metadata.documentType) } ?? [],
+            suggestion: suggestion, folder: folder, text: text, today: context.today, sameSenderAndType: decisions,
             duplicateOf: context.duplicateOf, hasConflict: context.hasConflict))
-        return analysis(pages, suggestion, reasons)
+        let isConfirmedKind = folder.map { AutomaticFiling.isConfirmed($0.id, by: decisions) } ?? false
+        return analysis(pages, suggestion, reasons, isConfirmedKind: isConfirmedKind)
     }
 
     /// Asks a second time after an unusable answer, in other words, or with half the text if it

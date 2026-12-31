@@ -1,0 +1,26 @@
+/// The checks cannot see a wrong folder. So the app files alone only what the user has decided before.
+public enum AutomaticFiling {
+    /// Two, because a single decision can be a slip.
+    static let neededDecisions = 2
+
+    /// Whether the user has put enough documents of the same sender and type into this folder, and
+    /// none into another one.
+    ///
+    /// - Parameter decisions: The folders of earlier documents, one entry per document. Only what
+    ///   the user confirmed or corrected counts, never what the app filed alone, or a mistake would
+    ///   confirm itself.
+    public static func isConfirmed(_ folder: FolderID, by decisions: [FolderID]) -> Bool {
+        decisions.count >= neededDecisions && decisions.allSatisfy { $0 == folder }
+    }
+}
+
+extension Analysis {
+    /// Why the app has to ask the user. Empty: it may file the document alone.
+    ///
+    /// - Parameter automaticFiling: The user's setting.
+    public func reasonsToAsk(automaticFiling: Bool) -> [ReviewReason] {
+        if !reasons.isEmpty { return reasons }
+        if !automaticFiling { return [.needsConfirmation] }
+        return isConfirmedKind ? [] : [.firstOfItsKind]
+    }
+}

@@ -41,13 +41,14 @@ public struct CheckInput: Sendable {
     }
 }
 
-/// Decides from facts whether a document can be filed without the user.
+/// Compares the answer of the model with facts.
 public struct DocumentChecker: Sendable {
     private let thresholds: CheckThresholds
 
     public init(thresholds: CheckThresholds = .init()) { self.thresholds = thresholds }
 
-    /// Everything that speaks against filing the document. Empty: it is safe to file.
+    /// Everything that speaks against the suggestion. Empty: nothing was found, which does not
+    /// prove that the folder is right.
     public func reasons(for input: CheckInput) -> [ReviewReason] {
         var reasons: [ReviewReason] = []
         if input.folder == nil { reasons.append(.noFolderFits) }
