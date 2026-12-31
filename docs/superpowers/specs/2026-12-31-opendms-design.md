@@ -127,14 +127,15 @@ All four implement `DocumentClassifier`: text and folder list in, structured res
 | Backend | Use |
 |---|---|
 | `ScriptedClassifier` | Fixed answers for automated tests |
-| `HTTPClassifier` | Ollama or LM Studio over their OpenAI-compatible interface, for development or a model the user already runs |
+| `HTTPClassifier` | Ollama over its own interface (`/api/chat`, which can refuse to cut a prompt), for development or a model the user already runs |
 | `AppleClassifier` | Apple's on-device model |
 | `MLXClassifier` | Qwen3.5 inside the app, through `mlx-swift-lm` (MIT) |
 
 Privacy rules for backends:
 
 - `PrivateCloudComputeLanguageModel` is never used. It would send content to Apple's servers.
-- `HTTPClassifier` accepts only loopback, private-network and `.local` addresses. Settings state plainly that document text leaves this Mac for that computer. Cloud models offered through Ollama are refused: model names marked as cloud are not listed, and the setup guide says how to switch off Ollama's cloud feature.
+- `HTTPClassifier` accepts only loopback, private-network and `.local` addresses. Settings state plainly that document text leaves this Mac for that computer. Cloud models offered through Ollama are refused: model names marked as cloud are not listed, and the setup guide says how to switch off Ollama's cloud feature. A local name can stand for a cloud model, so before every document the app asks Ollama where the model runs, sending the model name only.
+- Only Ollama gets document text: a server that identifies itself as Ollama and whose `/api/show` answers for the model without `remote_host` and `remote_model`. **[Call]** LM Studio and other servers are left out, because LM Studio can pass a request for `localhost` on to a linked remote device and nothing in its interface reveals that reliably. A hint in the settings is not enough, so the app fails closed. A server can come back once a field of its interface shows where the model runs.
 - The app's only internet connection is the model download, which starts only after the user agrees.
 
 ### Model selection

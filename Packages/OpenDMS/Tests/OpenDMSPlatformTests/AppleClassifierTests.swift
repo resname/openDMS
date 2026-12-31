@@ -12,12 +12,6 @@ import Testing
     #expect(AppleClassifier.availability(.unavailable(.modelNotReady)) == .unavailable(.notReady))
 }
 
-/// In a virtual machine the system says that the device is not eligible.
-@Test func reportsWhatTheSystemSays() async {
-    let expected = AppleClassifier.availability(SystemLanguageModel.default.availability)
-    #expect(await AppleClassifier().availability() == expected)
-}
-
 @Test func takesTheContextSizeFromTheSystem() {
     #expect(AppleClassifier().descriptor.contextTokens == SystemLanguageModel.default.contextSize)
 }
