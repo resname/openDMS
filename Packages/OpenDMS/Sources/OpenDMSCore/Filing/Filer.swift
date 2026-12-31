@@ -118,14 +118,15 @@ public actor Filer {
             undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
         fault(.afterPlanned)
         let (entry, moved) = try await carryOut(planned, from: source, folders)
-        return try completeMove(entry, as: moved, sha256: sha256)
+        return try await completeMove(entry, as: moved, sha256: sha256)
     }
 
     /// Closes the entry of a move that happened, and updates the document.
     ///
     /// - Parameter sha256: Of the file as it is now. `nil` if its content is not on the Mac and
     ///   is not the one that was moved. The next move computes it.
-    func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) throws -> Document {
+    func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) async throws -> Document {
+        try await flush(entry)
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
         document.location = entry.target
         document.fileID = file.fileID
@@ -216,11 +217,12 @@ public actor Filer {
             sha256: nil, undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
         fault(.afterPlanned)
         let (entry, renamed) = try await carryOut(planned, from: item.url, folders)
-        return try completeRename(entry, as: renamed)
+        return try await completeRename(entry, as: renamed)
     }
 
     /// Closes the entry of a rename that happened, and updates the folder.
-    func completeRename(_ entry: JournalEntry, as item: FileEntry) throws -> Folder {
+    func completeRename(_ entry: JournalEntry, as item: FileEntry) async throws -> Folder {
+        try await flush(entry)
         guard case .library(let path) = entry.target, let id = entry.folderID,
               var folder = try store.folders().first(where: { $0.id == id })
         else { throw FilingError.fileNotFound }
@@ -280,6 +282,25 @@ public actor Filer {
     }
 
     // MARK: Moving
+
+    /// Puts a move that happened on the disk, so that `done` is not there before the move is.
+    /// If that fails, the file has moved all the same.
+    ///
+    /// - Throws: Only an error of the store.
+    private func flush(_ entry: JournalEntry) async throws {
+        let folders = try store.folders()
+        guard let source = roots.url(for: entry.source, folders: folders),
+              let target = roots.url(for: entry.target, folders: folders)
+        else { return }
+        var items = [target, source.deletingLastPathComponent()]
+        if let path = RelativePath(of: entry.target, folders: folders)?.parent {
+            // Any of them can be new.
+            items += (0...path.names.count).map { path.prefix($0).url(in: roots.library) }
+        } else {
+            items.append(roots.inbox)
+        }
+        try? await files.flush(items)
+    }
 
     /// Moves the item of a planned entry and proves that it arrived. A document gets the
     /// next free name. If it did not move, the entry is closed when this throws.

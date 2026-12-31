@@ -453,6 +453,30 @@ func computesTheChecksum(size: Int) async throws {
     }
 }
 
+/// Whether the disk keeps it shows only a power failure.
+@Test func flushesFilesAndFolders() async throws {
+    let folder = try TestFolder()
+    let file = try folder.add("a.pdf"), inner = try folder.addFolder("B"), before = try store.entry(at: file)
+    // What is gone by now does not matter.
+    try await store.flush([file, folder["missing/deeper"], folder["missing"], inner, folder.url])
+    try await store.flush([folder["missing"]])
+    try await store.flush([])
+    #expect(try store.entry(at: file) == before)
+    #expect(try folder.names() == ["a.pdf", "B"])
+}
+
+@Test func reportsWhatCannotBeFlushed() async throws {
+    let folder = try TestFolder()
+    let file = try folder.add("a.pdf")
+    try FileManager.default.createSymbolicLink(at: folder["link.pdf"], withDestinationURL: file)
+    #expect(mkfifo(folder["pipe.pdf"].path(), 0o600) == 0)
+    #expect(chmod(file.path(), 0) == 0)
+    await #expect(throws: FileStoreError.accessLost) { try await store.flush([file, folder.url]) }
+    // Follows no link and waits for no pipe.
+    await #expect(throws: FileStoreError.other(ELOOP)) { try await store.flush([folder["link.pdf"], folder.url]) }
+    _ = try? await store.flush([folder["pipe.pdf"]])
+}
+
 @Test func createsOneFolder() throws {
     let folder = try TestFolder()
     try store.createDirectory(folder["2026"])

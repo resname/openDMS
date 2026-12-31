@@ -1,5 +1,5 @@
 import Foundation
-import OpenDMSCore
+@testable import OpenDMSCore
 import Synchronization
 import Testing
 @testable import OpenDMSPlatform
@@ -584,6 +584,52 @@ private struct TestLibraryWithDeepInbox {
     isRenamed.withLock { $0 = true }
     #expect(try await filed.location == .folder(library.a.id, path: "Name.pdf"))
     #expect(library.paths() == ["C/Name.pdf"])
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+// MARK: Putting a move on the disk
+
+/// Otherwise a power failure could leave an entry that says `done` for a move that is lost.
+@Test func flushesEveryMoveBeforeItIsDone() async throws {
+    let library = try TestLibrary(), power = Power()
+    let id = try await library.addDocument(), before = library.checksums()
+    let services = library.services(
+        files: PoweredFiles(base: library.files, power: power), store: PoweredStore(base: library.store, power: power))
+    _ = try await services.filer
+        .move(id, to: library.a.id, subfolder: "2025", name: "Name.pdf", kind: .filing, trigger: .user)
+    _ = try await services.filer.renameFolder(library.a.id, to: "C")
+    let rename = try #require(try library.store.journal(before: nil, limit: 1).first)
+    _ = try await services.undo.undo(try #require(try services.undo.undoableEntry(for: id)).id)
+    _ = try await services.undo.undoFolderRename(rename.id)
+
+    let steps = ["moveExclusively(from:to:)", "flush(_:)", "finish done"]
+    #expect(power.calls.filter(steps.contains) == Array(repeating: steps, count: 4).flatMap { $0 })
+    let folder = library.url, inbox = library.inbox
+    let expected = [
+        // The subfolder is new, and so could be every folder above it.
+        [folder.appending(path: "A/2025/Name.pdf"), inbox, folder, folder.appending(path: "A"), folder.appending(path: "A/2025")],
+        [folder.appending(path: "C"), folder, folder],
+        [inbox.appending(path: "Scan 1.pdf"), folder.appending(path: "C/2025"), inbox],
+        [folder.appending(path: "A"), folder, folder],
+    ]
+    let flushes = library.files.state.withLock { $0.flushes }
+    #expect(flushes.map { $0.map(RelativePath.init(absolute:)) } == expected.map { $0.map(RelativePath.init(absolute:)) })
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// The file has moved. Reporting a failure would be wrong.
+@Test func finishesAMoveThatCannotBeFlushed() async throws {
+    let library = try TestLibrary(), services = library.services()
+    let id = try await library.addDocument(), before = library.checksums()
+    library.files.state.withLock { $0.flushError = .other(ENOTSUP) }
+    let filed = try await services.filer
+        .move(id, to: library.a.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    #expect(filed.state == .filed && filed.reasons.isEmpty)
+    #expect(try await services.filer.renameFolder(library.a.id, to: "C").path == "C")
+    #expect(try library.store.journal(before: nil, limit: 9).map(\.state) == [.done, .done])
+    #expect(library.files.state.withLock { $0.flushes.count } == 2)
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
 }

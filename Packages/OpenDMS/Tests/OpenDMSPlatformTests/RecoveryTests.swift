@@ -192,6 +192,29 @@ func completesAMoveOfAFileThatWasEditedAfterwards(kind: JournalEntry.Kind) async
     #expect(library.checksums() == before)
 }
 
+/// The process can have ended between the move and the flush.
+@Test(arguments: [nil, FileStoreError.other(EIO)])
+func flushesAMoveThatHappened(error: FileStoreError?) async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(), before = library.checksums()
+    library.files.state.withLock { $0.flushError = error }
+    func run() async throws -> ([RecoveryOutcome], [String]) {
+        let power = Power()
+        let outcomes = try await library.services(
+            files: PoweredFiles(base: library.files, power: power), store: PoweredStore(base: library.store, power: power)
+        ).recovery.run()
+        return (outcomes, power.calls.filter { $0.hasPrefix("flush") || $0.hasPrefix("finish") })
+    }
+    let move = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/Name.pdf")
+    #expect(try await run() == ([.completed(move.id)], ["flush(_:)", "finish done"]))
+    let rename = try planRename(library, library.a, to: "C")
+    try library.moveByHand("A", to: "C")
+    #expect(try await run() == ([.completed(rename.id)], ["flush(_:)", "finish done"]))
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
 /// Its content is only in iCloud, so there is no checksum until the next move.
 @Test func completesAMoveOfAnEditedPlaceholder() async throws {
     let library = try TestLibrary()

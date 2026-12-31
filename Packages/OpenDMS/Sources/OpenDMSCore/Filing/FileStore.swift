@@ -74,9 +74,20 @@ public protocol FileStore: Sendable {
     /// Success alone does not prove that the file is at `to`. The coordinator can hand in
     /// another target if something moved meanwhile, and a move onto its own path succeeds
     /// without moving anything. Confirm the result with `entry(at:)` and the file ID.
+    ///
+    /// It may not be on the disk yet, see `flush`.
     func moveExclusively(from: URL, to: URL) async throws
     /// Creates one folder. Throws `.nameTaken` if something has the name, and `.notFound`
     /// if the folder around it is missing.
     func createDirectory(_ url: URL) throws
+    /// Puts files and folders on the disk, as far as the system can. For a finished move, these
+    /// are the item, both folders, and new folders around them with the one that contains them.
+    ///
+    /// Changes and downloads nothing and skips what is not there. After an error, the others
+    /// are on the disk all the same. Apple documents this for files and says nothing about
+    /// moves, so it is no guarantee.
+    ///
+    /// - Parameter items: All on one volume.
+    func flush(_ items: [URL]) async throws
     func sameVolume(_ a: URL, _ b: URL) throws -> Bool
 }

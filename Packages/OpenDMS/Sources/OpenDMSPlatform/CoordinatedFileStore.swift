@@ -188,6 +188,27 @@ public struct CoordinatedFileStore: FileStore {
         }
     }
 
+    public func flush(_ items: [URL]) async throws {
+        try await onOwnThread {
+            var last: Int32?, problem: FileStoreError?
+            defer { if let last { close(last) } }
+            for item in items {
+                // Without O_NONBLOCK, opening a pipe would wait forever.
+                let descriptor = open(try Self.path(of: item), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard descriptor >= 0 else {
+                    if errno != ENOENT && errno != ENOTDIR { problem = problem ?? FileStoreError(errno) }
+                    continue
+                }
+                if let last { close(last) }
+                last = descriptor
+                if fsync(descriptor) != 0 { problem = problem ?? FileStoreError(errno) }
+            }
+            // `fsync` only hands everything to the disk. This empties the memory of the disk.
+            if let last, fcntl(last, F_FULLFSYNC) != 0 { problem = problem ?? FileStoreError(errno) }
+            if let problem { throw problem }
+        }
+    }
+
     // MARK: Threads and coordination
 
     private func onOwnThread<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
