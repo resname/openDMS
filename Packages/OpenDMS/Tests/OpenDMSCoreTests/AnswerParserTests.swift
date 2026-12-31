@@ -55,6 +55,22 @@ func ignoresUnusableDates(date: String) throws {
     #expect(try parse(.fixture(date: date)).metadata.date == nil)
 }
 
+/// The sender becomes part of the file name.
+@Test(arguments: [
+    ("Muster GmbH, Musterweg 5, 00123 Musterstadt", "Muster GmbH"), ("Muster GmbH, 00123 Musterstadt", "Muster GmbH"),
+    ("Muster GmbH, Inhaber A. Muster, Musterweg 5", "Muster GmbH, Inhaber A. Muster"),
+    ("Stadt Muster, Ordnungsamt", "Stadt Muster, Ordnungsamt"), ("Studio 54", "Studio 54"), ("1. FC Muster", "1. FC Muster"),
+    ("Muster GmbH,", "Muster GmbH"),
+])
+func removesTheAddressFromTheSender(answer: String, sender: String) throws {
+    #expect(try parse(.fixture(sender: answer)).metadata.sender == sender)
+}
+
+@Test(arguments: ["N/A", "n/a", "None", "unbekannt", "Unknown", "keiner", "-", "(kein Absender)", "not specified", "NONE"])
+func readsAWordForNothingAsMissing(answer: String) throws {
+    #expect(try parse(.fixture(sender: answer)).metadata.sender == nil)
+}
+
 /// A German document has the day first, an English one can be American.
 @Test func readsAmbiguousDatesOnlyInTheGermanWay() throws {
     #expect(try parse(.fixture(date: "03.04.2026")).metadata.date?.iso == "2026-04-03")

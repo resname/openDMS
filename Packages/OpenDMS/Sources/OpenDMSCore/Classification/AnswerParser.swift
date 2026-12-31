@@ -12,7 +12,7 @@ public enum AnswerParser {
         let folderName = try folder(named: answer.folder, in: folderNames)
         let metadata = DocumentMetadata(
             documentType: answer.documentType.onOneLine,
-            sender: answer.sender.onOneLine.nilIfEmpty,
+            sender: sender(from: answer.sender),
             date: date(from: answer.date),
             referenceYear: Int(answer.referenceYear.onOneLine).flatMap { plausibleYears.contains($0) ? $0 : nil },
             title: answer.title.onOneLine,
@@ -22,6 +22,21 @@ public enum AnswerParser {
             folderName: folderName,
             suggestedFolder: folderName == nil ? answer.suggestedFolder.onOneLine.nilIfEmpty : nil)
     }
+
+    /// Without an address: everything from the first part with a digit after a comma.
+    private static func sender(from answer: String) -> String? {
+        let text = answer.onOneLine
+        if wordsForNothing.contains(text.lowercased().trimmingCharacters(in: .punctuationCharacters)) { return nil }
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+        let name = [parts[0]] + parts.dropFirst().prefix { !$0.contains(where: \.isNumber) }
+        return name.joined(separator: ",").trimmingCharacters(in: [" ", ","]).nilIfEmpty
+    }
+
+    /// What small models write into a field that should be empty.
+    private static let wordsForNothing: Set = [
+        "", "n/a", "none", "null", "empty", "unknown", "not specified", "not available", "unbekannt", "keine", "keiner", "kein absender",
+        "nicht angegeben", "nicht bekannt",
+    ]
 
     /// The configured name, exactly as given, or nil for "no folder".
     private static func folder(named answer: String, in folderNames: [String]) throws -> String? {
