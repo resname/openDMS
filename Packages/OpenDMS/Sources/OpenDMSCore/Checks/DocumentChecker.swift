@@ -51,9 +51,7 @@ public struct DocumentChecker: Sendable {
     public func reasons(for input: CheckInput) -> [ReviewReason] {
         var reasons: [ReviewReason] = []
         if input.folder == nil { reasons.append(.noFolderFits) }
-        if input.text.count(where: { $0.isLetter || $0.isNumber }) < thresholds.minimumCharacters {
-            reasons.append(.tooLittleText)
-        }
+        if hasTooLittleText(input.text) { reasons.append(.tooLittleText) }
         reasons += dateReasons(input)
         reasons += senderReasons(input)
         reasons += yearReasons(input)
@@ -61,6 +59,11 @@ public struct DocumentChecker: Sendable {
         if let document = input.duplicateOf { reasons.append(.duplicate(of: document)) }
         if input.hasConflict { reasons.append(.iCloudConflict) }
         return reasons
+    }
+
+    /// Whether so little was recognized that no answer of a model could be trusted.
+    public func hasTooLittleText(_ text: String) -> Bool {
+        text.count { $0.isLetter || $0.isNumber } < thresholds.minimumCharacters
     }
 
     private func dateReasons(_ input: CheckInput) -> [ReviewReason] {

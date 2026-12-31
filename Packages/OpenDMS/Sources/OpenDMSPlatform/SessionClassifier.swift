@@ -49,7 +49,9 @@ enum AnswerSchema {
     static func make(folderNames: [String]) throws -> GenerationSchema {
         let text = DynamicGenerationSchema(type: String.self)
         let tags = DynamicGenerationSchema(arrayOf: text, maximumElements: maxTags)
-        let folder = DynamicGenerationSchema(name: "Folder", anyOf: folderNames + [PromptBuilder.noFolder])
+        // `NONE` comes first because the MLX adapter works out from the first name how many
+        // tokens it keeps back. The length of a folder's name must not change that.
+        let folder = DynamicGenerationSchema(name: "Folder", anyOf: [PromptBuilder.noFolder] + folderNames)
         let root = DynamicGenerationSchema(
             name: "Document",
             properties: fields.map { field in

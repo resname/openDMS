@@ -44,3 +44,12 @@ func knowsLeapYears(year: Int, isLeap: Bool) {
         try JSONDecoder().decode([CalendarDate].self, from: Data(#"["2026-02-30"]"#.utf8))
     }
 }
+
+@Test(arguments: [
+    ("2026-03-14T23:30:00Z", "Europe/Berlin", "2026-03-15"), ("2026-03-14T23:30:00Z", "America/New_York", "2026-03-14"),
+    ("2026-06-30T21:59:59Z", "Europe/Berlin", "2026-06-30"), ("2026-06-30T22:00:00Z", "Europe/Berlin", "2026-07-01"),
+])
+func knowsTheDayOfAMomentInATimeZone(moment: String, zone: String, day: String) throws {
+    let date = CalendarDate(try Date(moment, strategy: .iso8601), in: try #require(TimeZone(identifier: zone)))
+    #expect(date.iso == day)
+}

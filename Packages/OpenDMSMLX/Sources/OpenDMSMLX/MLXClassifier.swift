@@ -14,9 +14,9 @@ import Tokenizers
 public actor MLXClassifier: DocumentClassifier {
     /// Twice the usual limit, because the MLX adapter keeps part of it back. It forces the
     /// answer to a close when 8 times the tokens of the shortest valid answer are left:
-    /// about 200, more if the first folder has a long name. From there on the model can
-    /// only write quotes, brackets and digits. With 300, that hit normal answers of 100 to
-    /// 130 tokens and filled their last fields with digits.
+    /// about 200, because `AnswerSchema` puts `NONE` before the folders. From there on the
+    /// model can only write quotes, brackets and digits. With 300, that hit normal answers
+    /// of 100 to 130 tokens and filled their last fields with digits.
     private static let maximumResponseTokens = 600
 
     public nonisolated let descriptor: OpenDMSCore.ModelDescriptor
