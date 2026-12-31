@@ -1,0 +1,62 @@
+# Development
+
+## Requirements
+
+- Apple silicon Mac with macOS 27 and Xcode 27.3
+- Apple's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`
+  (check with `xcrun metal --version`)
+- XcodeGen 2.49.1 or later: `brew install xcodegen`
+
+## Packages
+
+| Package | Content | Built with |
+|---|---|---|
+| `Packages/OpenDMS` | core, platform layer, sample documents | `swift build`, `swift test` |
+| `Packages/OpenDMSMLX` | MLX classifier, `opendms-eval` | `xcodebuild`, because of the Metal shaders |
+
+Run the commands from the repository root.
+
+```bash
+swift test --package-path Packages/OpenDMS
+```
+
+```bash
+cd Packages/OpenDMSMLX && xcodebuild build -scheme opendms-eval -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath ../../.build/xcode -skipMacroValidation -skipPackagePluginValidation
+```
+
+The tool is then at `.build/xcode/Build/Products/Release/opendms-eval`. MLX loads
+its shaders from `mlx-swift_Cmlx.bundle` in the same folder, so keep the two
+together when copying the tool.
+
+Dependencies are pinned with `exact:`, and both `Package.resolved` files are
+committed. Licenses must be MIT, BSD or Apache 2.0.
+
+## Signing identity
+
+```bash
+Scripts/make-signing-identity.sh
+```
+
+This creates the self-signed certificate `openDMS Local Signing` in the login
+keychain, or does nothing if it exists. macOS lists it as not trusted;
+`codesign` works with it anyway.
+
+The first time `codesign` uses the key, macOS asks for permission. Sign any
+scratch file once from a terminal, enter the login password in the dialog and
+choose "Always Allow":
+
+```bash
+cp /usr/bin/true /tmp/signing-check && codesign --force --sign "openDMS Local Signing" /tmp/signing-check
+```
+
+## Documents
+
+No code deletes, overwrites or edits a user's document.
+`FileManager.removeItem`, `trashItem`, `replaceItem`, `moveItem`, `copyItem`
+and `Data.write` are never called on a path in the library or inbox. The only
+call that moves a document is `renamex_np` with `RENAME_EXCL`. Every move is
+written to the journal first and can be undone.
+
+Never commit passwords, personal data or real documents. Document content never
+goes to a cloud AI service.
