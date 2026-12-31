@@ -55,7 +55,9 @@ Your Mac may ask for confirmation in slightly different words than given here.
 
 ## Clean up
 
-Keep everything if [E2](results.md) is planned soon. It uses the same model.
+Keep everything if E2 is planned soon (see section 13 of the
+[design](../superpowers/specs/2026-12-31-opendms-design.md#13-largest-risks-and-early-experiments)).
+It uses the same model.
 
 Otherwise:
 

@@ -33,7 +33,8 @@ seeds at the same time, on a virtual M1 Max with 8 cores.
 | 5 | 1000 | 297 | 227 | 0 | 0 | 0 | 571 | 89 |
 
 "With an open entry" counts the kills that left recovery something to do, 1,274 of 1,668.
-The others came before the journal entry, after `done` or between two operations.
+The others came before the journal entry, after `done`, between two operations, or in
+recovery after it had closed the entry in another way, for example as not moved.
 
 Each check looks at every file, the index and the journal: after every kill, after every
 recovery, and while every document is finally undone step by step back to the inbox. Every
@@ -60,7 +61,8 @@ the inbox faster than undos bring them back.
 
 **The test can fail:** twenty deliberate mistakes in copies of the code, for example the
 move before the journal entry, were each found with all three seeds that were tried, after
-1 to 332 operations.
+1 to 332 operations. Ten of them were tried only with an earlier, less strict version of the
+checks.
 
 **What E4 does not show:**
 
@@ -68,6 +70,8 @@ move before the journal entry, were each found with all three seeds that were tr
   keeps what was written already, so nothing here proves that it reached the disk.
 - iCloud Drive, placeholders and other apps that change files are not part of it.
 - The process is never killed while it opens the database.
+- If a filing, a correction or a folder rename was killed, the target in its journal entry
+  is not compared with what was asked for.
 
 ### E7 in the development VM
 

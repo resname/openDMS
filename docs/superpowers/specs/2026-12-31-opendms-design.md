@@ -273,10 +273,16 @@ Review shows the reason in plain words. The thresholds are starting values and a
 
 | Found | Action |
 |---|---|
-| Only the original | Nothing happened. Mark as not moved. If the user had confirmed the move, repeat it with the same target. If it was automatic filing, process the document again. If it was an undo or a correction, leave the file where it is and tell the user. |
-| Only the target, same SHA-256 | The move worked. Mark as `done`. |
+| Only the original | Nothing happened. Mark as not moved. If the user had confirmed the move, repeat it with the same target. If it was automatic filing, process the document again. If it was an undo or a correction, leave the file where it is and tell the user. A folder rename is repeated; if it was an undo, the folder keeps its name. **[Call]** |
+| Only the target, with the same file ID or, if no file has that ID any more, the same SHA-256 | The move worked, even if the document was edited after the crash. Mark as `done`. **[Call]** |
 | Both | Touch nothing. Mark as not moved and show the document in review. |
-| Neither | Touch nothing. Show a warning with both paths. |
+| Neither | Touch nothing. Show a warning with both paths. If there is only a different file at the target, that counts as neither. **[Call]** |
+
+**If something cannot be checked. [Call]** Nothing is moved on a guess.
+
+- A folder that matters cannot be read: the entry is closed without a move, and the app says so. An open entry would block other moves for good.
+- The file or a folder is only in iCloud: the app requests the download. The entry stays `planned` until recovery runs again.
+- Library or inbox is not accessible: all entries stay `planned`.
 
 ### 6.7 Undo
 
@@ -286,8 +292,16 @@ Every move can be undone, including weeks later and independently of other docum
 - Example: a document went from the inbox to folder A and was later corrected to folder B. The first undo returns it to A, the second to the inbox. The older entry offers undo only after the newer one is undone.
 - A document that returns to a library folder stays filed there. A document that returns to the inbox goes to review and is never filed automatically again.
 - An undo is itself a journal entry and uses the same steps as 6.6.
+- Undo follows folders that were renamed in the app since that move. **[Call]**
 
 If the file was moved or renamed outside the app, the app looks for it by file ID, then by size and checksum among files that are already downloaded. If it finds nothing, it says so and changes nothing.
+
+**Edits, downloads and interruptions. [Call]**
+
+- A document that is already filed may be edited and can still be corrected and undone. The app recognizes it by its file ID, or by its place if no file has that ID any more, and records the new checksum. Only in the inbox must the content be the one that was read; otherwise the document is processed again.
+- A document whose content is only in iCloud is downloaded first. Until then the app refuses the move and changes nothing.
+- An open journal entry blocks further moves of its document and all folder renames until recovery has closed it. An open folder rename blocks all moves.
+- A power failure is a limit. The journal is on the disk before the app continues, but the move itself may not be, so an entry can say `done` while the file is still at its old place. Experiment E4 does not cover this, see [results](../../experiments/results.md#e4-in-the-development-vm).
 
 ### 6.8 No delete function
 

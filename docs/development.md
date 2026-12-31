@@ -21,13 +21,13 @@ swift test --package-path Packages/OpenDMS
 ```
 
 ```bash
-cd Packages/OpenDMSMLX && xcodebuild build -scheme opendms-eval -configuration Release \
-  -destination 'platform=macOS' -derivedDataPath ../../.build/xcode -skipMacroValidation -skipPackagePluginValidation
+(cd Packages/OpenDMSMLX && xcodebuild build -scheme opendms-eval -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath ../../.build/xcode -skipMacroValidation -skipPackagePluginValidation)
 ```
 
-The tool is then at `.build/xcode/Build/Products/Release/opendms-eval`. MLX loads
-its shaders from `mlx-swift_Cmlx.bundle` in the same folder, so keep the two
-together when copying the tool.
+The tool is then at `.build/xcode/Build/Products/Release/opendms-eval`. When copying it,
+keep all `.bundle` folders from the same place next to it: MLX loads its shaders from
+`mlx-swift_Cmlx.bundle`, and the samples are in `OpenDMS_OpenDMSSamples.bundle`.
 
 Dependencies are pinned with `exact:`, and both `Package.resolved` files are
 committed. Licenses must be MIT, BSD or Apache 2.0.
@@ -89,6 +89,20 @@ choose "Always Allow":
 ```bash
 cp /usr/bin/true /tmp/signing-check && codesign --force --sign "openDMS Local Signing" /tmp/signing-check
 ```
+
+Alternatively, run this command yourself in a terminal. It allows Apple's tools, `codesign`
+among them, to use the key without a dialog:
+
+```bash
+security set-key-partition-list -S apple-tool:,apple: -s ~/Library/Keychains/login.keychain-db
+```
+
+- It asks for the keychain password, normally the login password. Do not pass the password
+  with `-k`: it would end up in the shell history.
+- It applies to every signing key in that keychain. If you have others, prefer
+  "Always Allow".
+
+Either way, repeat the step if the identity is created again.
 
 ## Probe app (E1 and E5)
 
