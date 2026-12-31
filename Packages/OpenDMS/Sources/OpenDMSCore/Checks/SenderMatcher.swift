@@ -27,7 +27,7 @@ public enum SenderMatcher {
         }
         guard letters.contains(where: \.isLetter) else { return false }
 
-        return Spelling.allCases.contains { spelling in
+        return Spelling.tolerant.contains { spelling in
             let name = withoutLegalForms(words(in: sender, spelling), isName: true)
             let text = words(in: text, spelling)
             // The text as it is, too, because `AG` can also mean a court: `Schreiben vom AG Bonn`.
@@ -39,7 +39,7 @@ public enum SenderMatcher {
 
     /// Whether both names mean the same sender.
     public static func same(_ a: String, _ b: String) -> Bool {
-        Spelling.allCases.contains { spelling in
+        Spelling.tolerant.contains { spelling in
             let a = withoutLegalForms(words(in: a, spelling), isName: true)
             let b = withoutLegalForms(words(in: b, spelling), isName: true)
             // Two names are not compared by chance, so `T-Mobile` and `TMobile` may be short.
@@ -53,11 +53,30 @@ public enum SenderMatcher {
         withoutLegalForms(words(in: sender, .plain), isName: true).map(\.text).joined(separator: " ")
     }
 
+    /// The same for two names only if they certainly mean the same sender, so that a document can be
+    /// filed without the user. `nil` if the name says nothing.
+    ///
+    /// Unlike `same`, accepts no misreading and no lost umlaut. Only case, spaces, punctuation, legal
+    /// forms, and `ß` or umlauts written as two letters make no difference.
+    public static func filingKey(_ sender: String) -> String? {
+        let letters = letters(of: sender)
+        guard letters.count > 1, !legalForms.contains(where: { $0.joined() == letters }) else { return nil }
+        // `R+V` is not `R V`. Ligatures become the letters that they stand for.
+        let sender = sender.precomposedStringWithCompatibilityMapping.replacing("+", with: " plus ")
+        let key = withoutLegalForms(words(in: sender, .certain), isName: true).map(\.text).joined(separator: " ")
+        return key.contains(where: \.isLetter) ? key : nil
+    }
+
     // MARK: Words
 
     /// `Müller` can be written as `Muller`, if the dots were lost, or as `Mueller`. These two are
     /// not compared with each other, because `Bauer` and `Baur` are different names.
-    private enum Spelling: CaseIterable { case plain, transcribed }
+    ///
+    /// `certain` is `transcribed` with all other accents.
+    private enum Spelling {
+        case plain, transcribed, certain
+        static let tolerant = [plain, transcribed]
+    }
 
     private struct Word {
         let text: String
@@ -98,10 +117,10 @@ public enum SenderMatcher {
 
     private static func fold(_ word: String, _ spelling: Spelling) -> String {
         if word.isASCII { return word.lowercased() }
-        guard spelling == .transcribed else { return word.foldedForComparison }
-        return word.precomposedStringWithCanonicalMapping.lowercased()
+        if spelling == .plain { return word.foldedForComparison }
+        let transcribed = word.precomposedStringWithCanonicalMapping.lowercased()
             .replacing("ä", with: "ae").replacing("ö", with: "oe").replacing("ü", with: "ue")
-            .foldedForComparison
+        return spelling == .certain ? transcribed.replacing("ß", with: "ss") : transcribed.foldedForComparison
     }
 
     private static let legalForms = [
