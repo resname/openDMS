@@ -105,6 +105,56 @@ func refusesATakenName(target: String) async throws {
     #expect(try text(folder["Versicherung/a.pdf"]) == "content")
 }
 
+@Test(arguments: ["Beh\u{F6}rde.pdf", "BEH\u{D6}RDE.pdf"])
+func changesOnlyTheUnicodeFormAndTheCase(name: String) async throws {
+    let folder = try TestFolder()
+    let onDisk = "Beho\u{308}rde.pdf"
+    #expect(FileManager.default.createFile(atPath: folder.url.path() + onDisk, contents: Data("content".utf8)))
+    #expect(try folder.names().map(scalars) == [scalars(onDisk)])
+    let id = try #require(try store.entry(at: folder[onDisk])).fileID
+
+    try await store.moveExclusively(from: folder[onDisk], to: folder[name])
+
+    #expect(try folder.names().map(scalars) == [scalars(name)])
+    #expect(try store.entry(at: folder[name])?.fileID == id)
+    #expect(try text(folder[name]) == "content")
+}
+
+/// No error, although nothing moves and the name is taken by the file itself.
+@Test func acceptsAMoveOntoItsOwnPath() async throws {
+    let folder = try TestFolder()
+    let file = try folder.add("a.pdf")
+    let before = try store.entry(at: file)
+    try await store.moveExclusively(from: file, to: file)
+    #expect(try store.entry(at: file) == before)
+    #expect(try folder.names() == ["a.pdf"])
+    #expect(try text(file) == "content")
+}
+
+/// U+FDD0. Swift does not accept it in a literal.
+private let nonCharacter = String(Unicode.Scalar(UInt32(0xFDD0))!)
+
+/// Whatever the model answers, the file system must accept the name.
+@Test(arguments: [
+    "\u{378}", nonCharacter, "\u{FFFF}", "\u{10FFFF}", "\u{E000}", "\u{0}", "/", ":", "\u{202E}", "\u{301}", "👨‍👩‍👧",
+])
+func storesEveryNameOfTheFileNamer(text: String) async throws {
+    let folder = try TestFolder()
+    for (number, title) in ["Titel\(text)", "\(text)Titel", text, String(repeating: "x\(text)", count: 200)].enumerated() {
+        let metadata = DocumentMetadata(
+            documentType: "", sender: "A\(text)B", date: CalendarDate(iso: "2026-03-14"), referenceYear: nil,
+            title: title, tags: [])
+        let name = FileNamer.name(for: metadata, originalName: "Scan.pdf")
+        for name in [name, FileNamer.withSuffix(name, 2)] {
+            let source = try folder.add("Scan \(number).pdf")
+            let target = try folder.addFolder(UUID().uuidString)
+            try await store.moveExclusively(from: source, to: target.appending(path: name))
+            #expect(try store.list(target).map { scalars($0.url.lastPathComponent.precomposedStringWithCanonicalMapping) }
+                == [scalars(name)])
+        }
+    }
+}
+
 /// A file URL always holds decomposed names. The name on disk must be the composed one.
 @Test func writesComposedNames() async throws {
     let folder = try TestFolder()

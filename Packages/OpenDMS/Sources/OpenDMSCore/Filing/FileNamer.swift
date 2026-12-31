@@ -60,7 +60,8 @@ public enum FileNamer {
     /// Makes text safe as a part of a name. The result can be empty.
     ///
     /// `/` and `:` become `-`. Control characters and white space become single spaces.
-    /// Leading dots, which would hide the file, and invisible characters disappear.
+    /// Leading dots, which would hide the file, invisible characters and unassigned ones
+    /// disappear.
     public static func sanitize(_ part: String) -> String {
         // Scalars, because a slash with a combining mark is one character that is not "/".
         var result = String.UnicodeScalarView()
@@ -68,7 +69,7 @@ public enum FileNamer {
         for scalar in part.unicodeScalars {
             if scalar.properties.isWhitespace || scalar.properties.generalCategory == .control {
                 spaceIsDue = true
-            } else if !isInvisible(scalar), !result.isEmpty || canStartAName(scalar) {
+            } else if !mustGo(scalar), !result.isEmpty || canStartAName(scalar) {
                 if spaceIsDue, !result.isEmpty { result.append(" ") }
                 spaceIsDue = false
                 result.append(isPathSeparator(scalar) ? "-" : scalar)
@@ -82,10 +83,15 @@ public enum FileNamer {
     /// Finder shows `:` as `/`.
     private static func isPathSeparator(_ scalar: Unicode.Scalar) -> Bool { scalar == "/" || scalar == ":" }
 
-    /// For example soft hyphens, and marks that reverse the direction of text. The two
-    /// joiners stay, because emoji and some languages need them.
-    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.generalCategory == .format && !isJoiner(scalar)
+    /// Unassigned scalars, because APFS refuses names that contain one. Invisible ones, for
+    /// example soft hyphens, and marks that reverse the direction of text. The two joiners
+    /// stay, because emoji and some languages need them.
+    private static func mustGo(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .unassigned: true
+        case .format: !isJoiner(scalar)
+        default: false
+        }
     }
 
     private static func isJoiner(_ scalar: Unicode.Scalar) -> Bool { scalar == "\u{200C}" || scalar == "\u{200D}" }
@@ -104,7 +110,7 @@ public enum FileNamer {
         let name = originalName.precomposedStringWithCanonicalMapping
         let isSafe = !name.isEmpty && Length(name).fits(limit) && canStartAName(name.unicodeScalars.first!)
             && !name.unicodeScalars.contains {
-                isPathSeparator($0) || isInvisible($0) || $0.properties.generalCategory == .control
+                isPathSeparator($0) || mustGo($0) || $0.properties.generalCategory == .control
             }
         if isSafe { return name }
         let (base, fileExtension) = split(name)

@@ -13,7 +13,7 @@ extension DocumentMetadata {
 /// What every generated name must be, whatever the model answered.
 private func expectSafe(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) {
     let forbidden = name.unicodeScalars.filter {
-        $0 == "/" || $0 == ":" || $0.properties.generalCategory == .control
+        $0 == "/" || $0 == ":" || [.control, .unassigned].contains($0.properties.generalCategory)
     }
     #expect(forbidden.isEmpty, sourceLocation: sourceLocation)
     #expect(!name.isEmpty && !name.hasPrefix("."), sourceLocation: sourceLocation)
@@ -27,6 +27,9 @@ private func expectSafe(_ name: String, sourceLocation: SourceLocation = #_sourc
 private func isComposed(_ text: String) -> Bool {
     Array(text.unicodeScalars) == Array(text.precomposedStringWithCanonicalMapping.unicodeScalars)
 }
+
+/// U+FDD0. Swift does not accept it in a literal.
+private let nonCharacter = String(Unicode.Scalar(UInt32(0xFDD0))!)
 
 // MARK: Building
 
@@ -52,6 +55,7 @@ func keepsTheOriginalNameWithoutUsableParts(original: String) {
 @Test(arguments: [
     ("a/b:c.pdf", "a-b-c.pdf"), ("..pdf", "Document.pdf"), (".pdf", "pdf"), ("", "Document"), ("..", "Document"),
     ("/", "-"), ("a\nb.pdf", "a b.pdf"),
+    ("a\u{378}b.pdf", "ab.pdf"), ("\u{FFFF}", "Document"), ("a.p\u{10FFFF}df", "a.pdf"),
 ])
 func makesAnUnsafeOriginalNameSafe(original: String, expected: String) {
     #expect(FileNamer.name(for: .fixture(), originalName: original) == expected)
@@ -77,6 +81,8 @@ func sanitizes(_ input: String, _ expected: String) { #expect(FileNamer.sanitize
     ("a/\u{301}b", "a-\u{301}b"), ("\u{301}x", "x"), (".\u{301}x", "x"),
     // Invisible characters: right-to-left override, soft hyphen, zero-width space, joiner.
     ("a\u{202E}fdp", "afdp"), ("Bei\u{AD}trag", "Beitrag"), ("e\u{200B}\u{301}", "\u{E9}"), ("\u{200D}", ""),
+    // Not assigned to any character, which the file system refuses.
+    ("\u{378}a\(nonCharacter)b\u{FFFF}\u{10FFFF}", "ab"), ("\u{FFFE} \u{378}", ""), ("e\u{378}\u{301}", "\u{E9}"),
     ("👨‍👩‍👧 Familie", "👨‍👩‍👧 Familie"),
     ("Müller & Söhne GmbH, Köln (100 %)", "Müller & Söhne GmbH, Köln (100 %)"),
 ])
@@ -142,7 +148,7 @@ private let tower = "a" + String(repeating: "\u{301}", count: 400)
     String(repeating: family, count: 60), String(repeating: "ä", count: 300), String(repeating: "ǖ", count: 300),
     String(repeating: "한", count: 300), String(repeating: "🇩🇪", count: 300), String(repeating: "e\u{301}", count: 300),
     String(repeating: "/", count: 300), String(repeating: "../", count: 300), String(repeating: "x ", count: 5000),
-    tower, String(repeating: "\u{0}", count: 300), "–", " – ", "",
+    tower, String(repeating: "\u{0}", count: 300), String(repeating: "x\u{378}\(nonCharacter)\u{FFFF}\u{10FFFF}", count: 90), "–", " – ", "",
 ])
 func isAlwaysASafeName(text: String) throws {
     for metadata in [

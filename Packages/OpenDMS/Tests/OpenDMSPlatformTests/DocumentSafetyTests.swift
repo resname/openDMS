@@ -4,8 +4,9 @@ import Testing
 /// Guards the main safety rule: no code deletes, overwrites or edits a user's document,
 /// and a single call moves one.
 ///
-/// The scan covers plain text, so it also finds these names in comments and strings. That
-/// is on purpose: it cannot be misled, and rewording a comment is easy.
+/// This catches mistakes, not intent: it knows the usual names, and there are other ways
+/// to change a file. The scan covers plain text, so it also finds the names in comments
+/// and strings. Rewording a comment is easier than telling code and text apart.
 @Test func onlyOneCallCanMoveADocument() throws {
     let repository = URL(filePath: #filePath)
         .deletingLastPathComponent()  // OpenDMSPlatformTests
@@ -33,9 +34,16 @@ private func forbiddenCalls(in text: String, path: String) -> [String] {
         | \b unlink (?:at)? `? \s* \(  |  \b rename `? \s* \(  |  \. \s* rename \b  |  renameat  |  renamex_np
         | \. \s* write \s* \( \s* to  |  createFile \s* \(  |  FileHandle \s* \( \s* for(?:Writing|Updating)
         | truncate `? \s* \(  |  copyfile  |  clonefile
+        | \b OutputStream \b  |  \b f(?:re)?open \s* \(  |  \b O_(?:WRONLY|RDWR|TRUNC|CREAT) \b  |  \b rmdir \s* \(
+        # Collections have a method of the same name, so a value before the dot is allowed.
+        | \b (?:Darwin|Foundation) \s* \. \s* remove \b
+        | (?<allowed> \. \s* | \b func \s+ )? \b remove `? \s* \(
+        # Setting the name in URLResourceValues renames a file.
+        | setResourceValue
         /#
     // By default, "Darwin.unlink" counts as one word without a boundary inside.
-    var found = text.matches(of: calls.wordBoundaryKind(.simple)).map { String($0.output) }
+    var found = text.matches(of: calls.wordBoundaryKind(.simple))
+        .filter { $0.output.allowed == nil }.map { String($0.output.0) }
     // Exactly one: a second call would be a second way of moving.
     if path == fileThatMoves, let index = found.firstIndex(of: "renamex_np") { found.remove(at: index) }
     return found
@@ -81,6 +89,11 @@ private struct SourceFile {
     "FileHandle(forWritingAtPath: path)", "try FileHandle(forUpdating: url)", "truncate(path, 0)", "ftruncate(file, 0)",
     "try handle.truncate(atOffset: 0)", "copyfile(a, b, nil, 0)", "fcopyfile(a, b, nil, 0)", "clonefile(a, b, 0)",
     "let url = \"https://example.com\"; rename(a, b)",
+    "OutputStream(url: url, append: false)", "fopen(path, \"w\")", "freopen(path, \"w\", file)",
+    "open(path, O_WRONLY)", "open(path, O_RDWR)", "open(path, O_RDONLY | O_TRUNC)", "open(path, O_CREAT, 0o600)",
+    "remove(path)", "if remove(path) != 0 {}", "Darwin.remove(path)", "Darwin . remove (path)", "let delete = Darwin.remove",
+    "rmdir(path)", "Darwin.rmdir(path)",
+    "try url.setResourceValues(values)", "try url.setResourceValue(name, forKey: .nameKey)",
 ])
 func findsForbiddenCalls(line: String) {
     #expect(forbiddenCalls(in: "func work() {\n    \(line)\n}", path: "App/AppModel.swift").count == 1)
@@ -91,7 +104,9 @@ func findsForbiddenCalls(line: String) {
     "try await filer.renameFolder(id, to: name)", "func renameFolder(_ id: FolderID)", "undoFolderRename(id)",
     "renameExclusively(a, b)", "let isRenamed = true", "text.prefix(20) // truncated", "UInt8(truncatingIfNeeded: x)",
     "FileHandle.standardError.write(Data())", "try FileHandle(forReadingFrom: url)", "handle.write(contentsOf: data)",
-    "items.remove(at: 0)", "try store.moveExclusively(from: a, to: b)", "createDirectory(url)",
+    "items.remove(at: 0)", "ids.remove(id)", "items\n    .remove(id)", "mutating func remove(_ id: DocumentID) {}",
+    "fdopendir(descriptor)", "open(path, O_RDONLY | O_NOFOLLOW)", "try url.resourceValues(forKeys: [.nameKey])",
+    "struct Printer: TextOutputStream {}", "library.removeAll()", "try store.moveExclusively(from: a, to: b)", "createDirectory(url)",
 ])
 func allowsOtherNames(line: String) {
     #expect(forbiddenCalls(in: line, path: "App/AppModel.swift").isEmpty)

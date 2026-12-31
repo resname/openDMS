@@ -70,6 +70,10 @@ public protocol FileStore: Sendable {
     /// nothing was moved. The target gets its name in composed Unicode.
     ///
     /// `.notFound` can mean the source or the folder of the target.
+    ///
+    /// Success alone does not prove that the file is at `to`. The coordinator can hand in
+    /// another target if something moved meanwhile, and a move onto its own path succeeds
+    /// without moving anything. Confirm the result with `entry(at:)` and the file ID.
     func moveExclusively(from: URL, to: URL) async throws
     /// Creates one folder. Throws `.nameTaken` if something has the name, and `.notFound`
     /// if the folder around it is missing.
