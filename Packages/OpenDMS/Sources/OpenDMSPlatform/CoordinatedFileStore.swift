@@ -8,9 +8,7 @@ import UniformTypeIdentifiers
 /// `moveExclusively` contains the only call of the app that moves a user's document.
 /// `DocumentSafetyTests` makes sure of that.
 public struct CoordinatedFileStore: FileStore {
-    /// `NSFileCoordinator` blocks its thread while other apps finish their work, so it gets
-    /// threads of its own instead of those that all Swift tasks share.
-    private let queue = DispatchQueue(label: "CoordinatedFileStore", attributes: .concurrent)
+    private let access = CoordinatedAccess()
     private let renameExclusively: @Sendable (_ source: String, _ target: String) -> Int32
 
     public init() {
@@ -27,28 +25,28 @@ public struct CoordinatedFileStore: FileStore {
     // MARK: Looking
 
     public func list(_ directory: URL) throws -> [FileEntry] {
-        try withoutDownloads {
-            let names = try Self.names(in: Self.path(of: directory))
+        try CoordinatedAccess.withoutDownloads {
+            let names = try Self.names(in: CoordinatedAccess.path(of: directory))
             // An item can disappear after its name was read.
             return try names.compactMap { try Self.entry(at: directory.appending(path: $0, directoryHint: .notDirectory)) }
         }
     }
 
     public func entry(at url: URL) throws -> FileEntry? {
-        try withoutDownloads { try Self.entry(at: url) }
+        try CoordinatedAccess.withoutDownloads { try Self.entry(at: url) }
     }
 
     public func sameVolume(_ a: URL, _ b: URL) throws -> Bool {
         func volume(of url: URL) throws -> dev_t {
             var status = stat()
-            guard stat(try Self.path(of: url), &status) == 0 else { throw FileStoreError(errno) }
+            guard stat(try CoordinatedAccess.path(of: url), &status) == 0 else { throw FileStoreError(errno) }
             return status.st_dev
         }
-        return try withoutDownloads { try volume(of: a) == volume(of: b) }
+        return try CoordinatedAccess.withoutDownloads { try volume(of: a) == volume(of: b) }
     }
 
     private static func names(in path: String) throws -> [String] {
-        guard let status = try status(of: path) else { throw FileStoreError.notFound }
+        guard let status = try CoordinatedAccess.status(of: path) else { throw FileStoreError.notFound }
         guard status.isDirectory else { throw FileStoreError.other(ENOTDIR) }
         guard status.isLocal else { throw FileStoreError.notLocal }
         let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -75,7 +73,7 @@ public struct CoordinatedFileStore: FileStore {
     }
 
     private static func entry(at url: URL) throws -> FileEntry? {
-        guard let status = try status(of: path(of: url)) else { return nil }
+        guard let status = try CoordinatedAccess.status(of: CoordinatedAccess.path(of: url)) else { return nil }
         var kind: FileKind?
         var hasConflict = false
         if status.isRegularFile || status.isDirectory {
@@ -100,14 +98,6 @@ public struct CoordinatedFileStore: FileStore {
             isLocal: status.isLocal, hasConflict: hasConflict)
     }
 
-    /// Describes a link itself. `nil` if nothing is there.
-    private static func status(of path: String) throws -> stat? {
-        var status = stat()
-        if lstat(path, &status) == 0 { return status }
-        if errno == ENOENT || errno == ENOTDIR { return nil }
-        throw FileStoreError(errno)
-    }
-
     // MARK: Reading
 
     public func requestDownload(_ url: URL) throws {
@@ -120,56 +110,21 @@ public struct CoordinatedFileStore: FileStore {
     }
 
     public func sha256(of url: URL) async throws -> String {
-        try await onOwnThread {
-            // The coordinator would download a placeholder, so it must not even be asked.
-            guard let status = try Self.status(of: Self.path(of: url)) else { throw FileStoreError.notFound }
-            try Self.checkReadable(status)
-            return try coordinate { coordinator, error, finish in
-                coordinator.coordinate(readingItemAt: url, options: [], error: error) { url in
-                    finish(Result { try Self.sha256(ofFileAt: Self.path(of: url)) })
-                }
-            }
-        }
-    }
-
-    private static func checkReadable(_ status: stat) throws {
-        guard status.isRegularFile else { throw FileStoreError.other(EFTYPE) }
-        guard status.isLocal else { throw FileStoreError.notLocal }
-    }
-
-    private static func sha256(ofFileAt path: String) throws -> String {
-        // Without O_NONBLOCK, opening a pipe would wait forever.
-        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard descriptor >= 0 else { throw FileStoreError(errno) }
-        defer { close(descriptor) }
-        var status = stat()
-        guard fstat(descriptor, &status) == 0 else { throw FileStoreError(errno) }
-        try checkReadable(status)
-
-        var hash = SHA256()
-        var chunk = [UInt8](repeating: 0, count: 1 << 20)
-        while true {
-            let count = read(descriptor, &chunk, chunk.count)
-            if count == 0 { return hash.finalize().map { String(format: "%02x", $0) }.joined() }
-            if count > 0 {
-                chunk.withUnsafeBytes { hash.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0[..<count])) }
-            } else if errno != EINTR {
-                throw FileStoreError(errno)
-            }
-        }
+        try await access.reduceContent(of: url, into: SHA256()) { $0.update(bufferPointer: $1) }
+            .finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: Changing
 
     public func moveExclusively(from: URL, to: URL) async throws {
-        _ = try (Self.path(of: from), Self.path(of: to))
-        try await onOwnThread {
-            try coordinate { coordinator, error, finish in
+        _ = try (CoordinatedAccess.path(of: from), CoordinatedAccess.path(of: to))
+        try await access.onOwnThread {
+            try CoordinatedAccess.coordinate { coordinator, error, finish in
                 coordinator.coordinate(
                     writingItemAt: from, options: .forMoving, writingItemAt: to, options: [], error: error
                 ) { source, target in
                     finish(Result {
-                        let number = try renameExclusively(Self.path(of: source), Self.pathWithComposedName(of: target))
+                        let number = try renameExclusively(CoordinatedAccess.path(of: source), Self.pathWithComposedName(of: target))
                         switch number {
                         case 0: coordinator.item(at: source, didMoveTo: target)
                         // Every other way of moving could replace a file.
@@ -183,57 +138,17 @@ public struct CoordinatedFileStore: FileStore {
     }
 
     public func createDirectory(_ url: URL) throws {
-        try withoutDownloads {
+        try CoordinatedAccess.withoutDownloads {
             guard mkdir(try Self.pathWithComposedName(of: url), 0o777) == 0 else { throw FileStoreError(errno) }
         }
     }
 
-    // MARK: Threads and coordination
-
-    private func onOwnThread<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async { continuation.resume(with: Result { try withoutDownloads(work) }) }
-        }
-    }
-
-    /// Makes the system refuse to load placeholders for the current thread. Whatever would
-    /// need one fails with EDEADLK, which is `.notLocal`.
-    private func withoutDownloads<Value>(_ work: () throws -> Value) throws -> Value {
-        let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
-        let before = getiopolicy_np(type, IOPOL_SCOPE_THREAD)
-        guard before >= 0, setiopolicy_np(type, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0
-        else { throw FileStoreError(errno) }
-        defer { setiopolicy_np(type, IOPOL_SCOPE_THREAD, before) }
-        return try work()
-    }
-
-    /// Runs one coordinated access. Once the accessor has run, its result counts, whatever
-    /// the coordinator reports. An error of the coordinator means that it did not run.
-    private func coordinate<Value>(
-        _ access: (NSFileCoordinator, NSErrorPointer, _ finish: (Result<Value, any Error>) -> Void) -> Void
-    ) throws -> Value {
-        var result: Result<Value, any Error>?
-        var error: NSError?
-        access(NSFileCoordinator(), &error) { result = $0 }
-        if let result { return try result.get() }
-        throw error.map(FileStoreError.init(system:)) ?? .other(EIO)
-    }
-
     // MARK: Paths
-
-    /// Without a slash at the end, which would make the system follow a symbolic link.
-    private static func path(of url: URL) throws -> String {
-        var path = url.absoluteURL.path(percentEncoded: false)
-        // A C string ends at the first null character and would name another file.
-        guard url.isFileURL, path.hasPrefix("/"), !path.utf8.contains(0) else { throw FileStoreError.other(EINVAL) }
-        while path.utf8.count > 1, path.utf8.last == UInt8(ascii: "/") { path.unicodeScalars.removeLast() }
-        return path
-    }
 
     /// File URLs decompose names. This gives a new item the composed name that was asked
     /// for. The folders before it exist already and keep their form.
     private static func pathWithComposedName(of url: URL) throws -> String {
-        let path = try path(of: url).unicodeScalars
+        let path = try CoordinatedAccess.path(of: url).unicodeScalars
         guard let slash = path.lastIndex(of: "/") else { throw FileStoreError.other(EINVAL) }
         let name = String(path[path.index(after: slash)...])
         return String(path[...slash]) + name.precomposedStringWithCanonicalMapping
