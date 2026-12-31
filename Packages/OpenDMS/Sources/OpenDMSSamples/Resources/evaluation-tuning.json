@@ -1,0 +1,1826 @@
+{
+  "note": "Tuning part of the invented evaluation set. All people, companies, places and numbers are fictional.",
+  "today": "2026-12-31",
+  "documents": [
+    {
+      "id": "moebel-inkasso",
+      "kind": "severalDatesOrCompanies",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Federleicht"
+      ],
+      "acceptedDates": [
+        "2026-04-21"
+      ],
+      "pages": [
+        [
+          "FEDERLEICHT",
+          "Forderungsmanagement GmbH",
+          "",
+          "Federleicht Forderungsmanagement GmbH, Amselsteig 4, 00417 Neuwinkel",
+          "",
+          "Frau",
+          "Erika Mustermann",
+          "Gänseblümchenweg 7",
+          "00123 Musterstadt",
+          "",
+          "                                                                                     Neuwinkel, 21. April 2026",
+          "Unser Zeichen: FF-26-88213",
+          "",
+          "Forderung der Möbelhaus Nussbaumhof KG",
+          "Bestellung vom 03.02.2026, Rechnung vom 10.02.2026, Mahnung vom 17.03.2026",
+          "",
+          "Sehr geehrte Frau Mustermann,",
+          "",
+          "die Möbelhaus Nussbaumhof KG hat uns mit dem Einzug der folgenden Forderung beauftragt:",
+          "",
+          "Esstisch \"Kastanie\" 180 x 90 cm, Restbetrag                    249,00 EUR",
+          "Mahnkosten des Möbelhauses                                                5,00 EUR",
+          "Unsere Kosten                                                                      32,40 EUR",
+          "Zu zahlen                                                                           286,40 EUR",
+          "",
+          "Bitte überweisen Sie den Gesamtbetrag bis zum 05.05.2026. Haben Sie den Tisch bereits bezahlt, senden Sie uns bitte einen Nachweis. Reklamationen zum Möbelstück richten Sie weiterhin an das Möbelhaus Nussbaumhof.",
+          "",
+          "Mit freundlichen Grüßen",
+          "i. A. B. Beispiel"
+        ]
+      ]
+    },
+    {
+      "id": "makler-police",
+      "kind": "severalDatesOrCompanies",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Regenschirm"
+      ],
+      "acceptedDates": [
+        "2026-02-19"
+      ],
+      "pages": [
+        [
+          "Maklerkontor Regenschirm e. K.",
+          "Ihr unabhängiger Partner in Neuwinkel seit 1987",
+          "",
+          "Herrn Max Mustermann, Gänseblümchenweg 7, 00123 Musterstadt",
+          "",
+          "19. Februar 2026",
+          "",
+          "Ihr neuer Vertrag bei der Regenbogen Lebensversicherung AG",
+          "",
+          "Lieber Herr Mustermann,",
+          "",
+          "wie am 29. Januar 2026 besprochen, habe ich Ihre Risikolebensversicherung von der Abendrot Versicherung (Ablauf 28.02.2026) zur Regenbogen Lebensversicherung AG umgestellt. Der neue Schutz beginnt am 1. März 2026 und endet am 28. Februar 2046.",
+          "",
+          "Den Versicherungsschein vom 12. Februar 2026 lege ich Ihnen im Original bei. Bitte prüfen Sie Namen und Bankverbindung und heben Sie den Schein gut auf.",
+          "",
+          "Versicherungssumme: 200.000 Euro",
+          "Monatsbeitrag: 14,62 Euro, erste Abbuchung am 2. März 2026",
+          "",
+          "Bei Fragen erreichen Sie mich unter 030 23125 014.",
+          "",
+          "Herzliche Grüße",
+          "Ihr Maklerkontor Regenschirm"
+        ]
+      ]
+    },
+    {
+      "id": "kredit-abloesung",
+      "kind": "severalDatesOrCompanies",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Talerbank"
+      ],
+      "acceptedDates": [
+        "2026-09-08"
+      ],
+      "pages": [
+        [
+          "Talerbank Neuwinkel eG . Marktplatz 1 . 00417 Neuwinkel",
+          "",
+          "Erika und Max Mustermann",
+          "Gänseblümchenweg 7",
+          "00123 Musterstadt",
+          "",
+          "Ihr Ansprechpartner: Kreditabteilung, Telefon 069 90009 310",
+          "Datum: 08.09.2026",
+          "",
+          "Ablösung Ihres Ratenkredits bei der Sparbank Musterstadt eG",
+          "",
+          "Guten Tag Frau Mustermann, guten Tag Herr Mustermann,",
+          "",
+          "wir haben heute 6.418,77 EUR an die Sparbank Musterstadt eG überwiesen. Damit ist Ihr dortiger Kredit aus dem Vertrag vom 14.05.2022 zum 11.09.2026 vollständig abgelöst. Die Sparbank schickt Ihnen innerhalb von vier Wochen eine eigene Bestätigung.",
+          "",
+          "Ihre Raten bei uns beginnen am 01.10.2026 mit 189,00 EUR im Monat. Die letzte Rate ist am 01.09.2029 fällig.",
+          "",
+          "Bitte löschen Sie Ihren Dauerauftrag bei der Sparbank Musterstadt eG.",
+          "",
+          "Freundliche Grüße",
+          "Ihre Talerbank Neuwinkel eG"
+        ]
+      ]
+    },
+    {
+      "id": "betriebsrente",
+      "kind": "severalDatesOrCompanies",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Kupferkessel"
+      ],
+      "acceptedDates": [
+        "2026-10-30"
+      ],
+      "pages": [
+        [
+          "Kupferkessel Maschinenbau GmbH",
+          "Personalwesen",
+          "",
+          "An alle Beschäftigten mit Betriebsrente",
+          "Herrn Max Mustermann, Personalnummer 20 113, Abteilung Montage",
+          "",
+          "Beispielhausen, 30.10.2026",
+          "",
+          "Betriebsrente: neuer Träger ab Januar",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "",
+          "zum 01.01.2027 wechseln wir für alle Beschäftigten von der Pensionskasse Abendstern VVaG zur Pensionskasse Morgentau VVaG. Ihr bis zum 31.12.2026 erworbener Anspruch bleibt bestehen und wird vollständig übertragen. An Ihrem Gehalt und an unserem Zuschuss von 15 Prozent ändert sich nichts.",
+          "",
+          "Sie müssen nichts tun. Wenn Sie der Übertragung widersprechen möchten, schreiben Sie uns bitte bis zum 30.11.2026.",
+          "",
+          "Am 12.11.2026 um 14 Uhr beantwortet die Pensionskasse Morgentau Ihre Fragen in der Kantine.",
+          "",
+          "Mit freundlichem Gruß",
+          "Kupferkessel Maschinenbau GmbH, Leitung Personal"
+        ]
+      ]
+    },
+    {
+      "id": "heizungstausch",
+      "kind": "severalDatesOrCompanies",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Dachziegel"
+      ],
+      "acceptedDates": [
+        "2026-08-24"
+      ],
+      "pages": [
+        [
+          "Dachziegel Immobilienverwaltung",
+          "",
+          "Aushang und Brief an alle Mieterinnen und Mieter",
+          "Gänseblümchenweg 5, 7 und 9",
+          "",
+          "Musterstadt, den 24.8.2026",
+          "",
+          "Austausch der Heizungsanlage",
+          "",
+          "Die Firma Rohrspatz Heizungsbau GmbH erneuert in unserem Auftrag die Heizung im Keller.",
+          "",
+          "Beginn der Arbeiten: 14.9.2026",
+          "Kein warmes Wasser: 16.9.2026 von 8 bis 17 Uhr",
+          "Zutritt zu Ihrer Wohnung (Ventile): 18.9.2026, zwischen 9 und 12 Uhr",
+          "Voraussichtliches Ende: 25.9.2026",
+          "",
+          "Wenn Sie am 18.9.2026 nicht zu Hause sind, geben Sie Ihren Schlüssel bitte einem Nachbarn oder melden Sie sich direkt bei Rohrspatz Heizungsbau, Telefon 0221 4710 220.",
+          "",
+          "Eine Mietminderung für den 16.9.2026 berücksichtigen wir von uns aus in der Abrechnung.",
+          "",
+          "Ihre Dachziegel Immobilienverwaltung"
+        ]
+      ]
+    },
+    {
+      "id": "kita-bescheid",
+      "kind": "severalDatesOrCompanies",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "acceptedSenders": [
+        "Beispielhausen",
+        "Jugendamt"
+      ],
+      "acceptedDates": [
+        "2026-05-13"
+      ],
+      "pages": [
+        [
+          "Stadt Beispielhausen",
+          "Der Bürgermeister",
+          "Jugendamt, Sachgebiet Kindertagesbetreuung",
+          "",
+          "Zeichen 51-3/0815",
+          "Beispielhausen, 13.05.2026",
+          "",
+          "BESCHEID",
+          "über einen Platz in einer Tageseinrichtung für Lena Musterkind, geboren am 02.10.2023",
+          "",
+          "Ihr Antrag vom 11.01.2026, hier eingegangen am 15.01.2026",
+          "",
+          "Sehr geehrte Eltern,",
+          "",
+          "auf Ihren Antrag wird Ihrer Tochter ab dem 01.08.2026 ein Betreuungsplatz mit 35 Stunden in der Woche in der Kindertagesstätte Pusteblume e.V., Ahornweg 2, zugewiesen.",
+          "",
+          "Der Elternbeitrag wird mit einem gesonderten Bescheid festgesetzt. Den Betreuungsvertrag schließen Sie bitte bis zum 15.06.2026 mit der Kindertagesstätte.",
+          "",
+          "Rechtsbehelfsbelehrung",
+          "Gegen diesen Bescheid kann innerhalb eines Monats nach Bekanntgabe Klage erhoben werden.",
+          "",
+          "Im Auftrag",
+          "Beispiel"
+        ]
+      ]
+    },
+    {
+      "id": "rohrbruch-rechnung",
+      "kind": "table",
+      "acceptedFolders": [
+        "Wohnen",
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Wasserfloh"
+      ],
+      "acceptedDates": [
+        "2026-01-29"
+      ],
+      "pages": [
+        [
+          "Wasserfloh Sanitärtechnik",
+          "Meisterbetrieb",
+          "                                                                                              Rechnung R-2026-031",
+          "Kunde 10442                                                                            Datum 29.01.2026",
+          "Erika Mustermann",
+          "Gänseblümchenweg 7, 00123 Musterstadt",
+          "",
+          "Arbeitsort: wie oben, Bad. Ausgeführt am 22.01.2026",
+          "",
+          "Pos    Bezeichnung                                             Menge         Einzelpreis          Gesamt",
+          "1        Anfahrt                                                               1                 28,00                 28,00",
+          "2        Meisterstunde                                                 2,5                 64,00               160,00",
+          "3        Kupferrohr 15 mm, Meter                                4                  9,80                 39,20",
+          "4        Eckventil verchromt                                         2                12,45                 24,90",
+          "5        Dichtungsmaterial                                            1                  6,50                   6,50",
+          "",
+          "                                                                               Nettobetrag                  258,60",
+          "                                                                               19 % Umsatzsteuer         49,13",
+          "                                                                               Rechnungsbetrag         307,73 EUR",
+          "",
+          "Darin enthaltene Arbeitskosten (haushaltsnahe Leistung): 188,00 EUR netto. Zahlbar ohne Abzug bis 12.02.2026.",
+          "Privatkunden bewahren diese Rechnung bitte zwei Jahre auf.",
+          "",
+          "Wasserfloh Sanitärtechnik, Inhaber W. Beispiel, Bachgasse 11, 00124 Musterstadt"
+        ]
+      ]
+    },
+    {
+      "id": "fahrrad-onlinekauf",
+      "kind": "table",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Kettenblatt"
+      ],
+      "acceptedDates": [
+        "2026-06-17"
+      ],
+      "pages": [
+        [
+          "RECHNUNG",
+          "",
+          "Lieferadresse                                                               Rechnungsnummer    KB-7710042",
+          "Max Mustermann                                                          Rechnungsdatum       17.06.2026",
+          "Gänseblümchenweg 7                                                   Bestelldatum             14.06.2026",
+          "00123 Musterstadt                                                       Versanddatum           16.06.2026",
+          "",
+          "Artikel                                                                      Anz.            Preis            Summe",
+          "Trekkingrad \"Waldläufer\" 28 Zoll, Rahmen 54           1          899,00            899,00",
+          "Rahmennummer WL54-00718",
+          "Bügelschloss Stufe 12                                                1            49,95              49,95",
+          "Fahrradhelm Gr. L, blau                                              1            59,00              59,00",
+          "Versand (Spedition)                                                                                         29,90",
+          "",
+          "Zwischensumme                                                                                      1.037,85",
+          "Gutschein SOMMER                                                                                    -50,00",
+          "Gesamtbetrag inkl. MwSt.                                                                          987,85 EUR",
+          "",
+          "Bezahlt per Lastschrift am 18.06.2026.",
+          "Es gilt die gesetzliche Gewährleistung von zwei Jahren. Auf den Rahmen geben wir fünf Jahre Garantie ab Rechnungsdatum. Rückgabe innerhalb von 30 Tagen.",
+          "",
+          "Fahrradversand Kettenblatt GmbH, Speichenring 26, 00555 Kranichtal, www.kettenblatt.example"
+        ]
+      ]
+    },
+    {
+      "id": "internet-rechnung",
+      "kind": "table",
+      "acceptedFolders": [
+        "Wohnen",
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Funkelnetz"
+      ],
+      "acceptedDates": [
+        "2026-11-06"
+      ],
+      "pages": [
+        [
+          "funkelnetz",
+          "Internet und Telefon für zu Hause",
+          "",
+          "Funkelnetz Telekommunikation GmbH, Postfach 1000, 00900 Lichterfeld-Muster",
+          "",
+          "Ihre Rechnung für November 2026                                      Kundennummer        55 02 71 88",
+          "                                                                                          Rechnungsnummer   1126-550271",
+          "Frau Erika Mustermann                                                    Datum                     06.11.2026",
+          "",
+          "Leistung                                          Zeitraum                                  Betrag (EUR)",
+          "Zuhause Flat 100                          01.11.2026 - 30.11.2026                      39,95",
+          "Router Miete                                   01.11.2026 - 30.11.2026                        4,99",
+          "Verbindungen ins Mobilfunknetz     01.10.2026 - 31.10.2026                        2,17",
+          "Gutschrift Störung vom 09.10.2026                                                          -5,00",
+          "",
+          "Summe netto                                                                                          35,39",
+          "Umsatzsteuer 19 %                                                                                   6,72",
+          "Zu zahlen                                                                                                42,11",
+          "",
+          "Wir ziehen den Betrag am 13.11.2026 von Ihrem Konto ein.",
+          "Ihr Vertrag läuft bis zum 31.03.2027 und kann danach monatlich gekündigt werden."
+        ]
+      ]
+    },
+    {
+      "id": "zahnarzt-abrechnung",
+      "kind": "table",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Verrechnungsstelle Kranichtal",
+        "Milchzahn"
+      ],
+      "acceptedDates": [
+        "2026-03-27"
+      ],
+      "pages": [
+        [
+          "Zahnärztliche Verrechnungsstelle Kranichtal",
+          "im Auftrag von: Zahnarztpraxis Dr. Mia Milchzahn, Kranichtal",
+          "",
+          "                                                                          Rechnung Nr. 480-2217 vom 27.03.2026",
+          "Herrn                                                                 Behandelte Person: Lena Musterkind",
+          "Max Mustermann                                               geboren 02.10.2023",
+          "Gänseblümchenweg 7",
+          "00123 Musterstadt",
+          "",
+          "Datum          Zahn     Ziffer    Leistung                                         Faktor        Betrag",
+          "02.03.2026                0010     Eingehende Untersuchung               2,3            12,94",
+          "02.03.2026                1000     Mundhygienestatus                         2,3            25,87",
+          "09.03.2026   54         2060     Füllung, eine Fläche                         2,3            68,17",
+          "09.03.2026   54         0080     Oberflächenbetäubung                    2,3              3,88",
+          "16.03.2026                1020     Fluoridierung                                   2,3              6,47",
+          "",
+          "Honorar                                                                                                     117,33",
+          "Material                                                                                                         4,20",
+          "Gesamtbetrag EUR                                                                                    121,53",
+          "",
+          "Bitte zahlen Sie bis zum 26.04.2026 nur an die Verrechnungsstelle. Fragen zur Behandlung beantwortet die Praxis Dr. Milchzahn."
+        ]
+      ]
+    },
+    {
+      "id": "winterreifen",
+      "kind": "table",
+      "acceptedFolders": [
+        "Auto",
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Gummibär"
+      ],
+      "acceptedDates": [
+        "2026-10-22"
+      ],
+      "pages": [
+        [
+          "Reifendienst Gummibär                                                            Werkstattrechnung",
+          "Kiesgrube 8, 00124 Musterstadt                                              Nr. 2610-771",
+          "Tel. 030 23125 440                                                                  22.10.26",
+          "",
+          "Kennzeichen: MU-XY 123        Kilometerstand: 61.877       Erstzulassung: 04/2019",
+          "",
+          "Menge   Artikel                                                                        E-Preis        Gesamt",
+          "4            Winterreifen 205/55 R16 91H                                      84,50         338,00",
+          "4            Montage und Auswuchten                                          18,00           72,00",
+          "4            Ventil                                                                             2,50           10,00",
+          "4            Entsorgung Altreifen                                                     3,00           12,00",
+          "1            Einlagerung Sommerräder bis Ostern 2027              39,00           39,00",
+          "",
+          "Summe inkl. 19 % MwSt. (75,20)                                                             471,00",
+          "Bar bezahlt, vielen Dank!",
+          "",
+          "Bitte Radschrauben nach 50 km nachziehen lassen."
+        ]
+      ]
+    },
+    {
+      "id": "est-vorauszahlung",
+      "kind": "taxOrPension",
+      "acceptedFolders": [
+        "Steuern"
+      ],
+      "acceptedSenders": [
+        "Finanzamt Neuwinkel"
+      ],
+      "acceptedDates": [
+        "2026-12-08"
+      ],
+      "acceptedYears": [
+        2027
+      ],
+      "pages": [
+        [
+          "Finanzamt Neuwinkel                                                      00417 Neuwinkel, 08.12.2026",
+          "Steuernummer 000/111/22222                                       Zollstraße 20",
+          "(Bitte bei Rückfragen angeben)                                       Telefon 069 90009 700",
+          "",
+          "Finanzamt, 00417 Neuwinkel",
+          "",
+          "Erika und Max Mustermann",
+          "Gänseblümchenweg 7",
+          "00123 Musterstadt",
+          "",
+          "Vorauszahlungsbescheid 2027",
+          "über Einkommensteuer und Solidaritätszuschlag",
+          "",
+          "Festsetzung",
+          "Die Vorauszahlungen werden ab dem 1. Vierteljahr 2027 wie folgt festgesetzt:",
+          "",
+          "fällig am                    Einkommensteuer        Solidaritätszuschlag",
+          "10.03.2027                          412,00                             0,00",
+          "10.06.2027                          412,00                             0,00",
+          "10.09.2027                          412,00                             0,00",
+          "10.12.2027                          412,00                             0,00",
+          "",
+          "Erläuterungen",
+          "Der Berechnung liegt der Einkommensteuerbescheid für 2025 vom 24.11.2026 zugrunde. Rechtsbehelfsbelehrung: Sie können innerhalb eines Monats Einspruch einlegen."
+        ]
+      ]
+    },
+    {
+      "id": "renteninformation",
+      "kind": "taxOrPension",
+      "acceptedFolders": [
+        "Behörden",
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Rentenkasse Musterland"
+      ],
+      "acceptedDates": [
+        "2026-07-03"
+      ],
+      "pages": [
+        [
+          "Rentenkasse Musterland",
+          "Träger der gesetzlichen Alterssicherung",
+          "",
+          "Versicherungsnummer 00 000000 M 000",
+          "",
+          "Herrn Max Mustermann",
+          "Gänseblümchenweg 7",
+          "00123 Musterstadt",
+          "",
+          "3. Juli 2026",
+          "",
+          "Ihre Renteninformation 2026",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "",
+          "in dieser Renteninformation haben wir die für Sie vom 01.08.2004 bis zum 31.12.2025 gespeicherten Daten und das geltende Rentenrecht berücksichtigt. Ihre Regelaltersrente würde nach Erreichen der Regelaltersgrenze am 01.12.2051 beginnen.",
+          "",
+          "Rente wegen voller Erwerbsminderung                                    1.284,16 EUR",
+          "Bisher erreichte Regelaltersrente                                               812,45 EUR",
+          "Regelaltersrente bei gleichbleibenden Beiträgen                    1.796,30 EUR",
+          "",
+          "Beachten Sie bitte, dass von der Rente Beiträge zur Kranken- und Pflegeversicherung und eventuell Steuern zu zahlen sind.",
+          "",
+          "Ihre Rentenkasse Musterland",
+          "Dieses Schreiben wurde maschinell erstellt und ist ohne Unterschrift gültig."
+        ]
+      ]
+    },
+    {
+      "id": "sv-meldung",
+      "kind": "taxOrPension",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Kupferkessel"
+      ],
+      "acceptedDates": [
+        "2026-02-11"
+      ],
+      "pages": [
+        [
+          "Meldebescheinigung zur Sozialversicherung",
+          "nach § 25 DEÜV",
+          "",
+          "Arbeitgeber                                                     Kupferkessel Maschinenbau GmbH",
+          "                                                                        Hammerwerk 1, 00321 Beispielhausen",
+          "Betriebsnummer                                               00000000",
+          "",
+          "Beschäftigter                                                    Max Mustermann",
+          "Personalnummer                                               20113",
+          "Versicherungsnummer                                      00 000000 M 000",
+          "",
+          "Grund der Abgabe                                            50 Jahresmeldung",
+          "Beschäftigungszeit                                          01.01.2025 bis 31.12.2025",
+          "Beitragspflichtiges Bruttoarbeitsentgelt         EUR 51.870",
+          "Beitragsgruppen                                               1 1 1 1",
+          "Krankenkasse                                                   Muster-BKK",
+          "",
+          "Erstellt am 11.02.2026",
+          "",
+          "Bitte prüfen Sie die Angaben und bewahren Sie die Bescheinigung wie einen Rentennachweis auf."
+        ]
+      ]
+    },
+    {
+      "id": "spende-tierheim",
+      "kind": "taxOrPension",
+      "acceptedFolders": [
+        "Steuern"
+      ],
+      "acceptedSenders": [
+        "Schnurrhaar"
+      ],
+      "acceptedDates": [
+        "2026-12-14"
+      ],
+      "acceptedYears": [
+        2026
+      ],
+      "pages": [
+        [
+          "Tierheim Schnurrhaar e.V.",
+          "Hundewiese 3, 00124 Musterstadt",
+          "",
+          "Bestätigung über Geldzuwendungen",
+          "im Sinne des § 10b des Einkommensteuergesetzes an eine der in § 5 Abs. 1 Nr. 9 des Körperschaftsteuergesetzes bezeichneten Körperschaften",
+          "",
+          "Name und Anschrift des Zuwendenden:",
+          "Erika Mustermann, Gänseblümchenweg 7, 00123 Musterstadt",
+          "",
+          "Betrag der Zuwendung in Ziffern: 120,00 Euro",
+          "in Buchstaben: einhundertzwanzig",
+          "Tag der Zuwendung: 02.12.2026",
+          "",
+          "Es handelt sich nicht um den Verzicht auf Erstattung von Aufwendungen.",
+          "",
+          "Wir sind wegen Förderung des Tierschutzes nach dem Freistellungsbescheid des Finanzamts Neuwinkel, StNr. 000/222/33333, vom 19.08.2024 für den letzten Veranlagungszeitraum 2023 von der Körperschaftsteuer befreit.",
+          "",
+          "Musterstadt, 14.12.2026                                      Kassenwart, Tierheim Schnurrhaar e.V."
+        ]
+      ]
+    },
+    {
+      "id": "steuerberater",
+      "kind": "taxOrPension",
+      "acceptedFolders": [
+        "Steuern"
+      ],
+      "acceptedSenders": [
+        "Zahlenreich"
+      ],
+      "acceptedDates": [
+        "2026-09-30"
+      ],
+      "acceptedYears": [
+        2025,
+        2026
+      ],
+      "pages": [
+        [
+          "Steuerkanzlei Zahlenreich PartG mbB",
+          "Lindenallee 40, 00417 Neuwinkel",
+          "",
+          "Eheleute Mustermann, Gänseblümchenweg 7, 00123 Musterstadt",
+          "",
+          "Neuwinkel, 30. September 2026",
+          "Mandant 3307, Honorarrechnung 2026-1184",
+          "",
+          "Für unsere Leistungen im Zusammenhang mit Ihrer Einkommensteuererklärung 2025 erlauben wir uns nach der Steuerberatervergütungsverordnung zu berechnen:",
+          "",
+          "Erstellung der Einkommensteuererklärung 2025                             318,00 EUR",
+          "Ermittlung der Einkünfte aus nichtselbständiger Arbeit                   94,00 EUR",
+          "Auslagenpauschale                                                                        20,00 EUR",
+          "Zwischensumme                                                                           432,00 EUR",
+          "19 % Umsatzsteuer                                                                          82,08 EUR",
+          "Rechnungsbetrag                                                                         514,08 EUR",
+          "",
+          "Ihre Erklärung haben wir am 28. September 2026 elektronisch an das Finanzamt Neuwinkel übermittelt. Sobald uns der Bescheid vorliegt, prüfen wir ihn und melden uns bei Ihnen.",
+          "",
+          "Bitte überweisen Sie bis zum 14. Oktober 2026."
+        ]
+      ]
+    },
+    {
+      "id": "rentenbezug-finanzamt",
+      "kind": "taxOrPension",
+      "acceptedFolders": [
+        "Steuern"
+      ],
+      "acceptedSenders": [
+        "Rentenkasse Musterland"
+      ],
+      "acceptedDates": [
+        "2026-01-23"
+      ],
+      "acceptedYears": [
+        2025
+      ],
+      "pages": [
+        [
+          "Rentenkasse Musterland",
+          "                                                                                                               23.01.2026",
+          "Frau",
+          "Berta Mustermann",
+          "Eulenweg 15",
+          "00321 Beispielhausen",
+          "",
+          "Mitteilung zur Vorlage beim Finanzamt",
+          "für das Kalenderjahr 2025",
+          "",
+          "Sehr geehrte Frau Mustermann,",
+          "",
+          "wir haben der Finanzverwaltung die folgenden Beträge gemeldet. Tragen Sie sie in die Anlage R Ihrer Steuererklärung ein.",
+          "",
+          "Rentenbetrag 2025                                                                        15.904,80 EUR",
+          "darin enthaltener Anpassungsbetrag                                            2.611,32 EUR",
+          "Beiträge zur Krankenversicherung                                                1.351,91 EUR",
+          "Beiträge zur Pflegeversicherung                                                      572,57 EUR",
+          "Beginn der Rente                                                                           01.04.2014",
+          "",
+          "Sie erhalten diese Mitteilung künftig jedes Jahr bis Ende Februar.",
+          "",
+          "Ihre Rentenkasse Musterland"
+        ]
+      ]
+    },
+    {
+      "id": "kaution-quittung",
+      "kind": "note",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Birnbaum"
+      ],
+      "acceptedDates": [
+        "2026-08-01"
+      ],
+      "pages": [
+        [
+          "Quittung",
+          "",
+          "habe heute von Herrn Max Mustermann",
+          "900,- Euro (neunhundert) in bar bekommen",
+          "",
+          "Kaution für das Zimmer im Dachgeschoß,",
+          "Eulenweg 15, Einzug ist am 15.8.",
+          "",
+          "Geld gibts beim Auszug zurück wenn",
+          "alles heil ist",
+          "",
+          "",
+          "Beispielhausen, 1.8.26",
+          "",
+          "B. Birnbaum (Vermieterin)"
+        ]
+      ]
+    },
+    {
+      "id": "zaehlerstaende",
+      "kind": "note",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [],
+      "acceptedDates": [
+        "2026-10-31"
+      ],
+      "pages": [
+        [
+          "Zählerstände Wohnung",
+          "abgelesen am 31.10.26 abends",
+          "",
+          "",
+          "Strom   14 882,6",
+          "Gas        3 071,4",
+          "Wasser kalt   211",
+          "Wasser warm   96",
+          "",
+          "",
+          "noch zu tun:",
+          "- an Vermieter mailen",
+          "- Foto vom Gaszähler machen",
+          "- Abschlag vergleichen, letztes Jahr war es weniger!!"
+        ]
+      ]
+    },
+    {
+      "id": "urlaubsantrag",
+      "kind": "note",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Krümel"
+      ],
+      "acceptedDates": [
+        "2026-04-02"
+      ],
+      "pages": [
+        [
+          "Bäckerei Krümel - Urlaubszettel",
+          "",
+          "Name:  Erika Mustermann",
+          "",
+          "ich hätte gern frei  vom  20.7.  bis  7.8.",
+          "(das sind 15 Tage)",
+          "",
+          "Vertretung: Jana macht die Frühschicht",
+          "",
+          "",
+          "Entscheidung Chef:",
+          "passt, geht klar. Bitte am Samstag 18.7. noch",
+          "die Kasse übergeben!",
+          "",
+          "2.4.2026   K. Krümel"
+        ]
+      ]
+    },
+    {
+      "id": "mietvertrag",
+      "kind": "contract",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Lindenhöhe"
+      ],
+      "acceptedDates": [
+        "2024-06-14"
+      ],
+      "pages": [
+        [
+          "WOHNRAUMMIETVERTRAG",
+          "",
+          "zwischen",
+          "",
+          "der Wohnungsgenossenschaft Lindenhöhe eG, Lindenhöhe 1, 00123 Musterstadt",
+          "- nachfolgend Vermieterin -",
+          "",
+          "und",
+          "",
+          "Frau Erika Mustermann, geboren am 17.03.1986, und",
+          "Herrn Max Mustermann, geboren am 05.11.1984,",
+          "beide bisher wohnhaft Rübenacker 2, 00321 Beispielhausen",
+          "- nachfolgend Mieter -",
+          "",
+          "§ 1 Mietsache",
+          "(1) Vermietet wird die Wohnung Gänseblümchenweg 7, 2. Obergeschoss links, bestehend aus drei Zimmern, Küche, Bad, Flur und Balkon. Die Wohnfläche beträgt 78,4 Quadratmeter.",
+          "(2) Mitvermietet ist der Kellerraum Nr. 9.",
+          "(3) Die Mieter erhalten drei Haustürschlüssel und zwei Wohnungsschlüssel.",
+          "",
+          "§ 2 Mietzeit",
+          "(1) Das Mietverhältnis beginnt am 01.08.2024 und läuft auf unbestimmte Zeit.",
+          "(2) Beide Seiten verzichten bis zum 31.07.2026 auf die ordentliche Kündigung.",
+          "",
+          "§ 3 Miete",
+          "(1) Die Grundmiete beträgt monatlich 745,00 Euro.",
+          "(2) Daneben zahlen die Mieter Vorauszahlungen auf die Betriebskosten von 95,00 Euro und auf die Heizkosten von 50,00 Euro.",
+          "(3) Die Gesamtmiete von 890,00 Euro ist bis zum dritten Werktag eines Monats zu zahlen."
+        ],
+        [
+          "§ 4 Sicherheit",
+          "Die Mieter leisten eine Kaution von drei Grundmieten. Sie kann in drei Raten gezahlt werden.",
+          "",
+          "§ 5 Schönheitsreparaturen",
+          "Die Mieter führen die erforderlichen Schönheitsreparaturen fachgerecht aus, soweit sie durch ihren Gebrauch der Wohnung nötig werden.",
+          "",
+          "§ 6 Tierhaltung",
+          "Kleintiere sind erlaubt. Hunde und Katzen bedürfen der Zustimmung der Vermieterin.",
+          "",
+          "§ 7 Betreten der Mietsache",
+          "Die Vermieterin darf die Wohnung nach Ankündigung zu den üblichen Zeiten besichtigen, wenn ein sachlicher Grund vorliegt.",
+          "",
+          "§ 8 Haftpflicht und Hausrat",
+          "Den Mietern wird empfohlen, eine Haftpflicht- und eine Hausratversicherung abzuschließen.",
+          "",
+          "§ 9 Rückgabe",
+          "Bei Ende des Mietverhältnisses ist die Wohnung geräumt und besenrein mit allen Schlüsseln zurückzugeben."
+        ],
+        [
+          "§ 10 Hausordnung",
+          "Die Hausordnung in der Fassung vom 01.01.2020 ist Bestandteil dieses Vertrags.",
+          "",
+          "§ 11 Schlussbestimmungen",
+          "Änderungen bedürfen der Textform. Ist eine Bestimmung unwirksam, bleibt der übrige Vertrag gültig.",
+          "",
+          "",
+          "Musterstadt, den 14.06.2024",
+          "",
+          "",
+          "........................................................          ........................................................",
+          "Wohnungsgenossenschaft Lindenhöhe eG          Erika Mustermann, Max Mustermann"
+        ]
+      ]
+    },
+    {
+      "id": "ratenkredit",
+      "kind": "contract",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Talerbank"
+      ],
+      "acceptedDates": [
+        "2025-09-09"
+      ],
+      "pages": [
+        [
+          "Talerbank Neuwinkel eG",
+          "",
+          "Verbraucherdarlehensvertrag Nr. 90-004417",
+          "",
+          "Darlehensgeberin: Talerbank Neuwinkel eG, Marktplatz 1, 00417 Neuwinkel",
+          "Darlehensnehmer: Max Mustermann, Gänseblümchenweg 7, 00123 Musterstadt",
+          "",
+          "1. Darlehen",
+          "Nettodarlehensbetrag                                     8.000,00 EUR",
+          "Sollzinssatz, gebunden                                   5,12 % jährlich",
+          "Effektiver Jahreszins                                     5,24 %",
+          "Laufzeit                                                        48 Monate",
+          "Monatliche Rate                                          184,62 EUR",
+          "Gesamtbetrag                                               8.861,76 EUR",
+          "",
+          "2. Auszahlung",
+          "Die Bank zahlt den Betrag bis zum 19.09.2025 auf das Konto des Darlehensnehmers aus.",
+          "",
+          "3. Rückzahlung",
+          "Die erste Rate ist am 01.11.2025 fällig, die letzte am 01.10.2029. Sondertilgungen sind bis zu 50 Prozent der Restschuld im Jahr ohne Kosten möglich.",
+          "",
+          "4. Sicherheiten",
+          "Der Darlehensnehmer tritt den pfändbaren Teil seines Arbeitseinkommens an die Bank ab."
+        ],
+        [
+          "5. Verzug",
+          "Für ausbleibende Zahlungen berechnet die Bank den gesetzlichen Zinssatz für Verzugszinsen. Ausbleibende Zahlungen können schwerwiegende Folgen haben und die Erlangung eines Kredits erschweren.",
+          "",
+          "6. Widerrufsrecht",
+          "Der Darlehensnehmer kann seine Vertragserklärung innerhalb von 14 Tagen ohne Angabe von Gründen widerrufen. Die Frist beginnt nach Abschluss des Vertrags.",
+          "",
+          "7. Datenschutz",
+          "Der Darlehensnehmer hat die Datenschutzhinweise, Stand 01.05.2025, erhalten.",
+          "",
+          "Neuwinkel, 09.09.2025",
+          "",
+          "Für die Talerbank Neuwinkel eG                       Darlehensnehmer",
+          "gez. Beispiel                                                       Max Mustermann"
+        ]
+      ]
+    },
+    {
+      "id": "vertragsaenderung",
+      "kind": "contract",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Kupferkessel"
+      ],
+      "acceptedDates": [
+        "2025-11-27"
+      ],
+      "pages": [
+        [
+          "Änderungsvereinbarung",
+          "",
+          "zum Arbeitsvertrag vom 12.03.2019",
+          "",
+          "Die Kupferkessel Maschinenbau GmbH, Hammerwerk 1, 00321 Beispielhausen, vertreten durch die Geschäftsführung, und Herr Max Mustermann vereinbaren mit Wirkung zum 01.01.2026:",
+          "",
+          "1. Tätigkeit",
+          "Herr Mustermann übernimmt die stellvertretende Leitung der Montage. Er berichtet an die Werkleitung.",
+          "",
+          "2. Arbeitszeit",
+          "Die regelmäßige Arbeitszeit steigt von 32 auf 37 Stunden in der Woche.",
+          "",
+          "3. Vergütung",
+          "Das monatliche Bruttogehalt beträgt 4.322,50 Euro. Hinzu kommt eine Funktionszulage von 180,00 Euro. Das Weihnachtsgeld bleibt unverändert.",
+          "",
+          "4. Mobiles Arbeiten",
+          "An einem Tag in der Woche kann Herr Mustermann Planungsaufgaben von zu Hause erledigen."
+        ],
+        [
+          "5. Urlaub",
+          "Der Anspruch auf 30 Urlaubstage im Kalenderjahr besteht weiter. Resturlaub aus 2025 kann bis zum 30.06.2026 genommen werden.",
+          "",
+          "6. Fortgeltung",
+          "Alle übrigen Regelungen des Arbeitsvertrags vom 12.03.2019 und der Nachtrag vom 01.07.2022 bleiben unberührt.",
+          "",
+          "Beispielhausen, 27.11.2025",
+          "",
+          "",
+          "Kupferkessel Maschinenbau GmbH                         Max Mustermann",
+          "Geschäftsführung"
+        ]
+      ]
+    },
+    {
+      "id": "bu-police",
+      "kind": "contract",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Regenbogen"
+      ],
+      "acceptedDates": [
+        "2023-04-18"
+      ],
+      "pages": [
+        [
+          "Regenbogen Lebensversicherung AG",
+          "Farbenallee 100, 00800 Hafenstadt-Muster",
+          "",
+          "VERSICHERUNGSSCHEIN",
+          "Selbstständige Berufsunfähigkeitsversicherung",
+          "",
+          "Versicherungsnummer                          BU 55-1200-9",
+          "Versicherte Person                                Erika Mustermann, geboren am 17.03.1986",
+          "Beruf bei Vertragsschluss                      Bäckerin",
+          "Versicherungsbeginn                             01.05.2023, 12 Uhr",
+          "Ende der Versicherungsdauer                 30.04.2053",
+          "Ende der Leistungsdauer                        30.04.2053",
+          "",
+          "Versicherte Leistungen",
+          "Monatliche Rente bei Berufsunfähigkeit                             1.500,00 EUR",
+          "Befreiung von der Beitragszahlung                                     versichert",
+          "Garantierte Rentensteigerung im Leistungsfall                    1,5 % jährlich",
+          "",
+          "Beitrag",
+          "Monatlicher Zahlbeitrag nach Überschussverrechnung            71,38 EUR",
+          "Fällig am 1. eines Monats"
+        ],
+        [
+          "Besondere Vereinbarungen",
+          "",
+          "1. Verzicht auf abstrakte Verweisung",
+          "Wir verzichten darauf, Sie auf einen anderen Beruf zu verweisen, den Sie nicht ausüben.",
+          "",
+          "2. Prognosezeitraum",
+          "Berufsunfähigkeit liegt vor, wenn Sie Ihren Beruf voraussichtlich sechs Monate zu höchstens 50 Prozent ausüben können.",
+          "",
+          "3. Nachversicherung",
+          "Bei Heirat, Geburt eines Kindes oder Kauf einer Immobilie können Sie die Rente ohne neue Gesundheitsprüfung um bis zu 500 Euro erhöhen.",
+          "",
+          "4. Ausschluss",
+          "Erkrankungen des linken Handgelenks nach dem Unfall vom 08.06.2017 sind nicht versichert."
+        ],
+        [
+          "Antrag vom 21.03.2023",
+          "Es gelten die Allgemeinen Bedingungen, Fassung 01.2023.",
+          "",
+          "Sie können innerhalb von 30 Tagen nach Erhalt widerrufen.",
+          "",
+          "Hafenstadt-Muster, 18.04.2023",
+          "",
+          "Regenbogen Lebensversicherung AG",
+          "Der Vorstand"
+        ]
+      ]
+    },
+    {
+      "id": "gebrauchtwagen",
+      "kind": "contract",
+      "acceptedFolders": [
+        "Auto",
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Blechlawine"
+      ],
+      "acceptedDates": [
+        "2026-03-05"
+      ],
+      "pages": [
+        [
+          "Autohaus Blechlawine GmbH & Co. KG",
+          "Umgehungsstraße 99, 00555 Kranichtal",
+          "",
+          "Verbindliche Bestellung eines gebrauchten Kraftfahrzeugs",
+          "",
+          "Käufer: Erika Mustermann, Gänseblümchenweg 7, 00123 Musterstadt",
+          "",
+          "Fahrzeug                               Kombi, grau, 5 Türen",
+          "Fahrzeug-Ident-Nr.                XXX00000000004711",
+          "Erstzulassung                        11.04.2019",
+          "Kilometerstand laut Anzeige   52.310",
+          "Nächste Hauptuntersuchung    04/2028",
+          "Zahl der Vorbesitzer               1",
+          "Unfallfrei laut Vorbesitzer      ja, bis auf Parkrempler vom 20.10.2022 (repariert)",
+          "",
+          "Kaufpreis                               13.450,00 EUR",
+          "Inzahlungnahme Altfahrzeug    1.200,00 EUR",
+          "Restbetrag                             12.250,00 EUR",
+          "",
+          "Lieferung bis 20.03.2026"
+        ],
+        [
+          "Vereinbarungen",
+          "",
+          "1. Der Käufer ist drei Wochen an die Bestellung gebunden.",
+          "2. Die Haftung für Sachmängel wird auf ein Jahr ab Übergabe verkürzt. Der Käufer wurde darüber vor der Unterschrift gesondert informiert.",
+          "3. Das Fahrzeug bleibt bis zur vollständigen Bezahlung Eigentum des Verkäufers.",
+          "4. Der Verkäufer übernimmt die Zulassung und besorgt die Kennzeichen.",
+          "",
+          "Kranichtal, 05.03.2026",
+          "",
+          "Verkäufer: Autohaus Blechlawine                       Käuferin: Erika Mustermann"
+        ]
+      ]
+    },
+    {
+      "id": "akkuschrauber-bon",
+      "kind": "receipt",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Hammerkiste"
+      ],
+      "acceptedDates": [
+        "2026-05-09"
+      ],
+      "pages": [
+        [
+          "                    HAMMERKISTE",
+          "                 Bau + Garten Musterstadt",
+          "                    Industrieweg 14",
+          "",
+          "Akkuschrauber 18V Set                    129,00 A",
+          "Bitsatz 32tlg                                      14,99 A",
+          "Schrauben 4x40 200St                       7,49 A",
+          "Tragetasche                                          0,50 A",
+          "--------------------------------------------------",
+          "SUMME EUR                               151,98",
+          "Karte                                          151,98",
+          "--------------------------------------------------",
+          "MwSt A 19%   24,27   Netto 127,71",
+          "",
+          "09.05.26   11:26   Kasse 3   Bon 8841",
+          "",
+          "Umtausch 4 Wochen mit Bon.",
+          "Herstellergarantie 3 Jahre auf Akkugeräte.",
+          "        Danke für Ihren Einkauf!"
+        ]
+      ]
+    },
+    {
+      "id": "apotheke",
+      "kind": "receipt",
+      "acceptedFolders": [
+        "Gesundheit",
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Zaubertrank"
+      ],
+      "acceptedDates": [
+        "2026-11-14"
+      ],
+      "pages": [
+        [
+          "Zaubertrank-Apotheke",
+          "Inh. S. Beispiel",
+          "Kirchplatz 5 . 00124 Musterstadt",
+          "",
+          "Quittung",
+          "",
+          "Rezeptgebühr                              5,00",
+          "Nasenspray 10 ml                         4,45",
+          "Ibuprofen 400 20 St                     6,98",
+          "Hustensaft 100 ml                       8,79",
+          "",
+          "Gesamt EUR                              25,22",
+          "gegeben bar                               30,00",
+          "zurück                                          4,78",
+          "",
+          "14.11.2026  17:52        Es bediente Sie: Fr. Muster",
+          "",
+          "Wir wünschen gute Besserung."
+        ]
+      ]
+    },
+    {
+      "id": "tankbeleg",
+      "kind": "receipt",
+      "acceptedFolders": [
+        "Auto",
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Zapfhahn"
+      ],
+      "acceptedDates": [
+        "2026-07-19"
+      ],
+      "pages": [
+        [
+          "Freie Tankstelle Zapfhahn",
+          "Autobahnkreuz Musterland",
+          "",
+          "B E L E G   0047193",
+          "",
+          "Säule 6",
+          "Super E10",
+          "38,42 Liter     1,739 EUR/Liter",
+          "                                66,81 EUR",
+          "",
+          "19.07.2026    08:03",
+          "girocard kontaktlos",
+          "Terminal 00000000",
+          "Zahlung erfolgt",
+          "",
+          "Gute Fahrt!"
+        ]
+      ]
+    },
+    {
+      "id": "branchenbuch-angebot",
+      "kind": "misleading",
+      "acceptedFolders": [],
+      "acceptedSenders": [
+        "Branchenverzeichnis Zentral"
+      ],
+      "acceptedDates": [
+        "2026-10-12"
+      ],
+      "pages": [
+        [
+          "Zentrale Erfassungsstelle",
+          "Branchenverzeichnis Zentral Verlagsgesellschaft",
+          "",
+          "Kassenzeichen 2026/77120                                                     Datum: 12.10.2026",
+          "",
+          "Max Mustermann",
+          "Gänseblümchenweg 7",
+          "00123 Musterstadt",
+          "",
+          "Eintragungsofferte / Zahlungsübersicht",
+          "",
+          "Position           Leistung                                                        Betrag",
+          "001                  Veröffentlichung Grundeintrag                     398,00 EUR",
+          "002                  Registerführung 12 Monate                         100,40 EUR",
+          "                        Gesamtbetrag                                             498,40 EUR",
+          "",
+          "Zahlbar bis 26.10.2026 mit dem beiliegenden Überweisungsträger.",
+          "",
+          "Dies ist ein Angebot. Ein Vertrag kommt erst durch Ihre Zahlung zustande. Es besteht keine Geschäftsverbindung und keine Pflicht zur Zahlung. Wir sind keine Behörde. Der Eintrag erfolgt in einem privaten Verzeichnis im Internet."
+        ]
+      ]
+    },
+    {
+      "id": "gewinnmitteilung",
+      "kind": "misleading",
+      "acceptedFolders": [],
+      "acceptedSenders": [
+        "Glückstaler"
+      ],
+      "acceptedDates": [
+        "2026-06-01"
+      ],
+      "pages": [
+        [
+          "GLÜCKSTALER",
+          "Gewinnzentrale . Abteilung Auszahlung",
+          "",
+          "Persönlich für: Frau E. Mustermann",
+          "",
+          "1. Juni 2026",
+          "",
+          "Letzte Auszahlungsbenachrichtigung",
+          "",
+          "Sehr geehrte Frau Mustermann,",
+          "",
+          "auf Ihren Namen ist ein Betrag von 24.500,00 EUR zur Überweisung vorgemerkt! Ihr Kontostand in unserem Haus kann noch bis zum 30. Juni 2026 abgerufen werden.",
+          "",
+          "So kommen Sie an Ihr Geld: Rufen Sie an und bestellen Sie unser Kaffeeservice \"Goldrand\" zum Vorzugspreis von 79,90 EUR. Mit jeder Bestellung nehmen Sie an der Ziehung teil.",
+          "",
+          "Teilnahmebedingungen: Alle genannten Beträge sind mögliche Gewinne. Ein Rechtsanspruch auf Auszahlung besteht nicht. Werbeschreiben der Glückstaler Versand Ltd."
+        ]
+      ]
+    },
+    {
+      "id": "zahnzusatz-werbung",
+      "kind": "misleading",
+      "acceptedFolders": [],
+      "acceptedSenders": [
+        "Lächelgut"
+      ],
+      "acceptedDates": [
+        "2026-09-15"
+      ],
+      "pages": [
+        [
+          "Lächelgut",
+          "Die Zahnzusatzversicherung",
+          "",
+          "An die Bewohner des Hauses",
+          "Gänseblümchenweg 7",
+          "",
+          "15.09.2026",
+          "",
+          "Hohe Zahnarztrechnung? Nicht mit uns!",
+          "",
+          "Eine Krone kostet schnell 800 Euro. Ihre Krankenkasse zahlt davon oft nur die Hälfte. Mit dem Tarif Lächelgut Komfort bekommen Sie bis zu 90 Prozent erstattet.",
+          "",
+          "Jetzt abschließen und drei Monate sparen:",
+          "- ab 9,80 Euro im Monat",
+          "- ohne Wartezeit",
+          "- Aktion nur bis 31.10.2026",
+          "",
+          "Einfach die Antwortkarte abtrennen, ausfüllen und kostenlos zurücksenden. Unsere Berater freuen sich auf Sie! Wenn Sie keine Werbung mehr wünschen, genügt eine kurze Nachricht."
+        ]
+      ]
+    },
+    {
+      "id": "hundebiss-haftpflicht",
+      "kind": "misleading",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Schutzengel"
+      ],
+      "acceptedDates": [
+        "2026-08-11"
+      ],
+      "pages": [
+        [
+          "Schutzengel Haftpflichtkasse VVaG",
+          "Schadenabteilung",
+          "",
+          "Schadennummer 26-H-40721",
+          "11.08.2026",
+          "",
+          "Herrn Max Mustermann",
+          "Gänseblümchenweg 7, 00123 Musterstadt",
+          "",
+          "Ihr Hund, Biss vom 28.06.2026",
+          "Arztrechnung der Gemeinschaftspraxis Dr. Heftpflaster vom 14.07.2026",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "",
+          "die Geschädigte hat uns die Rechnung der Praxis eingereicht. Wir haben sie geprüft:",
+          "",
+          "28.06.2026   Wundversorgung                                  38,54 EUR       anerkannt",
+          "28.06.2026   Tetanusimpfung                                   21,86 EUR       anerkannt",
+          "02.07.2026   Verbandswechsel                                 10,72 EUR       anerkannt",
+          "09.07.2026   Kosmetische Beratung                         42,90 EUR       nicht anerkannt",
+          "",
+          "Aus Ihrer Tierhalterhaftpflicht zahlen wir 71,12 EUR direkt an die Patientin. Eine Selbstbeteiligung fällt nicht an. Ihr Beitrag bleibt unverändert.",
+          "",
+          "Mit freundlichen Grüßen",
+          "Schutzengel Haftpflichtkasse VVaG"
+        ]
+      ]
+    },
+    {
+      "id": "hundesteuer",
+      "kind": "misleading",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "acceptedSenders": [
+        "Musterstadt"
+      ],
+      "acceptedDates": [
+        "2026-01-15"
+      ],
+      "pages": [
+        [
+          "Stadt Musterstadt",
+          "Fachbereich Finanzen, Steueramt",
+          "",
+          "00123 Musterstadt, 15.01.2026",
+          "Kassenzeichen 03.000417.8",
+          "",
+          "Hundesteuerbescheid 2026",
+          "",
+          "Herrn Max Mustermann, Gänseblümchenweg 7",
+          "",
+          "Für das Halten eines Hundes im Stadtgebiet wird nach der Hundesteuersatzung vom 12.12.2019 folgende Abgabe festgesetzt:",
+          "",
+          "Hund: Mischling \"Waldi\", Steuermarke 4417",
+          "Zeitraum: 01.01.2026 bis 31.12.2026",
+          "Jahressteuer: 108,00 EUR",
+          "",
+          "Fällig je zur Hälfte am 15.02.2026 und am 15.08.2026.",
+          "",
+          "Der Bescheid gilt auch für die folgenden Jahre, bis Sie einen neuen erhalten. Die Abmeldung des Hundes ist innerhalb von zwei Wochen mitzuteilen.",
+          "",
+          "Rechtsbehelfsbelehrung: Widerspruch ist innerhalb eines Monats möglich."
+        ]
+      ]
+    },
+    {
+      "id": "krankmeldung-arbeitgeber",
+      "kind": "misleading",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Kupferkessel"
+      ],
+      "acceptedDates": [
+        "2026-03-19"
+      ],
+      "pages": [
+        [
+          "Kupferkessel Maschinenbau GmbH, Hammerwerk 1, 00321 Beispielhausen",
+          "",
+          "Herrn Max Mustermann",
+          "persönlich",
+          "",
+          "19. März 2026",
+          "",
+          "Einladung zum betrieblichen Eingliederungsmanagement",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "",
+          "Sie waren in den vergangenen zwölf Monaten länger als sechs Wochen arbeitsunfähig, zuletzt vom 09.02.2026 bis zum 06.03.2026. Wir hoffen, dass es Ihnen nach der Operation und der Behandlung in der Rehaklinik wieder besser geht.",
+          "",
+          "Wir möchten mit Ihnen besprechen, wie wir Ihren Arbeitsplatz anpassen können. An dem Gespräch können auf Ihren Wunsch der Betriebsrat und die Betriebsärztin teilnehmen. Diagnosen oder Befunde Ihrer Ärzte müssen Sie uns nicht mitteilen. Die Teilnahme ist freiwillig.",
+          "",
+          "Bitte senden Sie uns die beiliegende Antwort bis zum 10. April 2026 zurück.",
+          "",
+          "Mit freundlichen Grüßen",
+          "Personalwesen"
+        ]
+      ]
+    },
+    {
+      "id": "parkplatz-vertragsstrafe",
+      "kind": "misleading",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Argusauge"
+      ],
+      "acceptedDates": [
+        "2026-11-30"
+      ],
+      "pages": [
+        [
+          "PARKRAUM ARGUSAUGE GMBH",
+          "Forderungsstelle",
+          "",
+          "Aktenzeichen P-1126-90031                                         30.11.2026",
+          "",
+          "Halterin des Fahrzeugs MU-XY 123",
+          "Erika Mustermann",
+          "",
+          "Vertragsstrafe wegen Parkverstoßes",
+          "",
+          "Tattag: 13.11.2026, 16:42 bis 17:31 Uhr",
+          "Ort: Kundenparkplatz Hammerkiste Bau + Garten, Industrieweg 14",
+          "Verstoß: Parken ohne Parkscheibe",
+          "",
+          "Mit dem Abstellen des Fahrzeugs wurde ein Nutzungsvertrag geschlossen. Nach den ausgehängten Bedingungen fällt eine Vertragsstrafe an.",
+          "",
+          "Vertragsstrafe                        30,00 EUR",
+          "Halterermittlung                      5,10 EUR",
+          "Zu zahlen bis 14.12.2026      35,10 EUR",
+          "",
+          "Dies ist kein Bußgeldbescheid einer Behörde, sondern eine zivilrechtliche Forderung."
+        ]
+      ]
+    },
+    {
+      "id": "klinik-befund-seite2",
+      "kind": "incomplete",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Kranichsee"
+      ],
+      "acceptedDates": [],
+      "pages": [
+        [
+          "Klinik am Kranichsee, Abteilung für Orthopädie                                                Seite 2 von 2",
+          "Patient: Max Mustermann, geb. 05.11.1984",
+          "",
+          "Befund",
+          "Im MRT vom 12.02.2026 zeigt sich ein Riss des Innenmeniskus rechts im Hinterhorn. Die Kreuzbänder sind durchgehend. Mäßiger Gelenkerguss.",
+          "",
+          "Therapie",
+          "Am 16.02.2026 führten wir eine Arthroskopie mit Teilresektion durch. Der Verlauf war ohne Komplikationen, die Entlassung erfolgte am 18.02.2026.",
+          "",
+          "Empfehlung",
+          "- Teilbelastung mit 20 kg für zwei Wochen",
+          "- Krankengymnastik ab der dritten Woche",
+          "- Fadenzug beim Hausarzt etwa am 28.02.2026",
+          "- Wiedervorstellung bei Schwellung oder Fieber sofort",
+          "",
+          "Mit kollegialen Grüßen",
+          "",
+          "Oberärztin                                                                              Assistenzarzt"
+        ]
+      ]
+    },
+    {
+      "id": "nebenkosten-ohne-absender",
+      "kind": "incomplete",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [],
+      "acceptedDates": [
+        "2026-06-25"
+      ],
+      "pages": [
+        [
+          "25.06.2026",
+          "",
+          "An alle Mieter im Haus Gänseblümchenweg 7",
+          "",
+          "Anpassung der Vorauszahlungen für Nebenkosten",
+          "",
+          "Liebe Mieterinnen und Mieter,",
+          "",
+          "wegen der gestiegenen Preise für Müllabfuhr und Fernwärme reichen die bisherigen Vorauszahlungen nicht aus. Ab dem 01.09.2026 erhöhen wir sie wie folgt:",
+          "",
+          "Betriebskosten: von 95,00 Euro auf 108,00 Euro",
+          "Heizkosten: von 50,00 Euro auf 72,00 Euro",
+          "",
+          "Bitte ändern Sie Ihren Dauerauftrag rechtzeitig. Die Abrechnung für das vergangene Jahr bekommen Sie wie gewohnt im Herbst.",
+          "",
+          "Vielen Dank für Ihr Verständnis"
+        ]
+      ]
+    },
+    {
+      "id": "garantiekarte",
+      "kind": "incomplete",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Dampfross"
+      ],
+      "acceptedDates": [],
+      "pages": [
+        [
+          "DAMPFROSS",
+          "Küchengeräte mit Charakter",
+          "",
+          "GARANTIEKARTE",
+          "",
+          "Modell: Kaffeemaschine \"Lokomotive 3\"",
+          "Seriennummer: DR3-118-20447",
+          "",
+          "Wir geben auf dieses Gerät 36 Monate Garantie ab dem Tag des Kaufs. Verschleißteile wie Dichtungen und Filter sind ausgenommen. Bitte bewahren Sie diese Karte zusammen mit dem Kaufbeleg auf.",
+          "",
+          "Kaufdatum: ______________________",
+          "",
+          "Händler (Stempel): ______________________",
+          "",
+          "Im Garantiefall senden Sie das Gerät gut verpackt an unseren Kundendienst. Die Garantie schränkt Ihre gesetzlichen Rechte gegenüber dem Händler nicht ein."
+        ]
+      ]
+    },
+    {
+      "id": "wohngebaeude-poststempel",
+      "kind": "incomplete",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Abendrot"
+      ],
+      "acceptedDates": [],
+      "pages": [
+        [
+          "Abendrot Versicherung a. G.",
+          "",
+          "Datum: siehe Poststempel",
+          "",
+          "Frau Berta Mustermann",
+          "Eulenweg 15, 00321 Beispielhausen",
+          "",
+          "Wohngebäudeversicherung WG 70-331-5",
+          "Anpassung des gleitenden Neuwertfaktors",
+          "",
+          "Sehr geehrte Frau Mustermann,",
+          "",
+          "die Baupreise sind weiter gestiegen. Damit Ihr Haus auch künftig zum vollen Wert versichert ist, passen wir den Faktor zum nächsten Versicherungsjahr an. Dieses beginnt am 01.01.2027.",
+          "",
+          "Faktor bisher                             22,67",
+          "Faktor neu                                 23,81",
+          "Jahresbeitrag neu                     486,20 EUR",
+          "",
+          "Der Versicherungsschutz für Feuer, Leitungswasser und Sturm bleibt gleich. Sie können der Erhöhung innerhalb von sechs Wochen widersprechen.",
+          "",
+          "Ihre Abendrot Versicherung"
+        ]
+      ]
+    },
+    {
+      "id": "english-bank",
+      "kind": "english",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Harbour & Finch"
+      ],
+      "acceptedDates": [
+        "2026-05-14"
+      ],
+      "pages": [
+        [
+          "HARBOUR & FINCH BANK",
+          "International Accounts",
+          "",
+          "14 May 2026",
+          "",
+          "Ms Erika Mustermann",
+          "Gänseblümchenweg 7",
+          "00123 Musterstadt",
+          "Germany",
+          "",
+          "Account ending 0042: change to your interest rate",
+          "",
+          "Dear Ms Mustermann,",
+          "",
+          "We are writing to let you know that the interest rate on your Easy Saver account will change on 1 July 2026.",
+          "",
+          "Current rate (since 3 November 2025): 2.10% AER",
+          "New rate from 1 July 2026: 1.85% AER",
+          "",
+          "You do not need to do anything. If you would like to move your money, you can close the account without charge until 31 August 2026.",
+          "",
+          "Your balance on 30 April 2026 was EUR 5,204.18.",
+          "",
+          "Yours sincerely,",
+          "Customer Services",
+          "Harbour & Finch Bank plc"
+        ]
+      ]
+    },
+    {
+      "id": "english-bonus",
+      "kind": "english",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Teapot & Thimble"
+      ],
+      "acceptedDates": [
+        "2026-03-03"
+      ],
+      "pages": [
+        [
+          "Teapot & Thimble Software Ltd",
+          "People Team",
+          "",
+          "March 3, 2026",
+          "",
+          "Private and confidential",
+          "Max Mustermann, Remote Engineering, Germany",
+          "",
+          "Dear Max,",
+          "",
+          "Annual review 2025",
+          "",
+          "Thank you for your work over the past year. Following your review meeting on February 17, 2026, I am pleased to confirm the following:",
+          "",
+          "- Your base salary will increase to EUR 61,500 per year from April 1, 2026.",
+          "- You will receive a one-time bonus of EUR 2,400 with your March payslip.",
+          "- Your job title changes to Senior Engineer.",
+          "",
+          "All other terms of your employment contract dated September 14, 2022 remain the same. Please sign and return a copy of this letter by March 20, 2026.",
+          "",
+          "Kind regards,",
+          "Head of People",
+          "Teapot & Thimble Software Ltd"
+        ]
+      ]
+    },
+    {
+      "id": "english-laptop",
+      "kind": "english",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Pebble & Pine"
+      ],
+      "acceptedDates": [
+        "2026-10-12"
+      ],
+      "pages": [
+        [
+          "Pebble & Pine Computers                                                        INVOICE",
+          "12 Quay Street, Port Example",
+          "",
+          "Invoice no.      PP-20931                             Bill to",
+          "Invoice date    12 Oct 2026                          Erika Mustermann",
+          "Order date       9 Oct 2026                            Gänseblümchenweg 7",
+          "Due date         26 Oct 2026                          00123 Musterstadt, Germany",
+          "",
+          "Description                                               Qty        Unit price           Amount",
+          "Laptop 14 inch, 16 GB, 512 GB                   1             749.00             749.00",
+          "USB-C dock                                               1               89.00               89.00",
+          "Extended warranty, 3 years                         1               59.00               59.00",
+          "",
+          "Subtotal                                                                                         897.00",
+          "Shipping                                                                                           15.00",
+          "Total due (EUR)                                                                              912.00",
+          "",
+          "Serial number: PP14-55-00831. Keep this invoice as proof of purchase for your warranty. Thank you for shopping with us."
+        ]
+      ]
+    },
+    {
+      "id": "chorkonzert",
+      "kind": "noFolder",
+      "acceptedFolders": [],
+      "acceptedSenders": [
+        "Kehlkopf"
+      ],
+      "acceptedDates": [
+        "2026-11-02"
+      ],
+      "pages": [
+        [
+          "Gemischter Chor \"Froher Kehlkopf\"",
+          "Musterstadt",
+          "",
+          "2. November 2026",
+          "",
+          "Liebe Sängerinnen und Sänger,",
+          "",
+          "unser Adventskonzert rückt näher! Hier die Termine:",
+          "",
+          "Hauptprobe: Donnerstag, 3. Dezember, 19:30 Uhr, Aula",
+          "Generalprobe: Freitag, 11. Dezember, 18:00 Uhr, Stadtkirche",
+          "Konzert: Samstag, 12. Dezember 2026, 17:00 Uhr",
+          "",
+          "Bitte schwarze Kleidung und die grüne Notenmappe mitbringen. Wer kann Plätzchen für den Empfang backen? Tragt euch in die Liste ein, die bei der Probe herumgeht.",
+          "",
+          "Der Alt braucht noch Verstärkung. Wenn ihr jemanden kennt, bringt sie einfach mit.",
+          "",
+          "Eure Chorleitung"
+        ]
+      ]
+    },
+    {
+      "id": "brief-freundin",
+      "kind": "noFolder",
+      "acceptedFolders": [],
+      "acceptedSenders": [
+        "Trudi"
+      ],
+      "acceptedDates": [
+        "2026-08-07"
+      ],
+      "pages": [
+        [
+          "Am See, 7.8.2026",
+          "",
+          "Liebe Erika,",
+          "",
+          "ganz lieben Dank für dein Paket! Die Marmelade ist schon halb leer, und das Buch lese ich gerade zum zweiten Mal.",
+          "",
+          "Hier ist es herrlich ruhig. Morgens schwimmen wir eine Runde, dann gibt es Frühstück auf der Terrasse. Am 29.7. waren wir auf dem Berg und haben einen Steinadler gesehen, stell dir vor! Paul hat sich dabei leider den Fuß verstaucht, aber der Arzt im Dorf meint, es ist nichts Schlimmes.",
+          "",
+          "Kommt uns doch im Herbst besuchen. Das Gästezimmer ist frisch gestrichen und wartet auf euch.",
+          "",
+          "Drück Max und die Kleine von mir!",
+          "",
+          "Deine Trudi"
+        ]
+      ]
+    },
+    {
+      "id": "spielanleitung",
+      "kind": "noFolder",
+      "acceptedFolders": [],
+      "acceptedSenders": [],
+      "acceptedDates": [],
+      "pages": [
+        [
+          "MURMELTIERE IM ANMARSCH",
+          "Ein Würfelspiel für 2 bis 5 Personen ab 7 Jahren",
+          "",
+          "Spielmaterial",
+          "1 Spielplan, 20 Murmeltiere in 5 Farben, 2 Würfel, 36 Vorratskarten",
+          "",
+          "Vorbereitung",
+          "Jeder nimmt sich vier Murmeltiere einer Farbe und stellt sie auf die Startwiese. Die Karten werden gemischt und verdeckt bereitgelegt.",
+          "",
+          "Ablauf",
+          "Wer zuletzt einen Berg bestiegen hat, beginnt. Würfle mit beiden Würfeln und ziehe ein oder zwei Murmeltiere. Landest du auf einem Vorratsfeld, nimm eine Karte. Landest du auf einem Adlerfeld, muss das Murmeltier zurück auf die Startwiese.",
+          "",
+          "Ende des Spiels",
+          "Sobald jemand alle Murmeltiere im Bau hat, wird die Runde zu Ende gespielt. Jede Vorratskarte zählt einen Punkt, jedes Murmeltier im Bau drei Punkte."
+        ]
+      ]
+    },
+    {
+      "id": "hotelbuchung",
+      "kind": "noFolder",
+      "acceptedFolders": [],
+      "acceptedSenders": [
+        "Nixenteich"
+      ],
+      "acceptedDates": [
+        "2026-04-28"
+      ],
+      "pages": [
+        [
+          "Pension Nixenteich",
+          "Uferweg 22, 00777 Wellenbad",
+          "",
+          "Reservierungsbestätigung",
+          "",
+          "Wellenbad, 28.04.2026",
+          "",
+          "Sehr geehrte Familie Mustermann,",
+          "",
+          "wir freuen uns auf Ihren Besuch und bestätigen Ihnen:",
+          "",
+          "Anreise: Samstag, 01.08.2026, ab 15 Uhr",
+          "Abreise: Samstag, 08.08.2026, bis 10 Uhr",
+          "Familienzimmer mit Seeblick, zwei Erwachsene, ein Kind",
+          "Halbpension, Kurtaxe zahlen Sie vor Ort",
+          "",
+          "Ein Kinderbett stellen wir bereit. Eine kostenlose Stornierung ist bis zum 01.07.2026 möglich. Fahrräder können Sie bei uns im Haus leihen.",
+          "",
+          "Herzlich",
+          "Ihre Pension Nixenteich"
+        ]
+      ]
+    },
+    {
+      "id": "gemeindebrief",
+      "kind": "noFolder",
+      "acceptedFolders": [],
+      "acceptedSenders": [
+        "Sankt Beispiel"
+      ],
+      "acceptedDates": [],
+      "pages": [
+        [
+          "GEMEINDEBRIEF",
+          "Kirchengemeinde Sankt Beispiel",
+          "",
+          "Ausgabe Advent",
+          "",
+          "Aus dem Inhalt",
+          "- Neue Glocke für den Turm",
+          "- Krippenspiel: Wer möchte ein Hirte sein?",
+          "- Rückblick auf das Erntedankfest",
+          "",
+          "Die alte Glocke hat nach 92 Jahren einen Sprung bekommen. Dank vieler Helfer konnte die neue schon im Oktober gegossen werden. Beim Gottesdienst am ersten Advent läutet sie zum ersten Mal.",
+          "",
+          "Für das Krippenspiel suchen wir Kinder ab fünf Jahren. Geprobt wird immer mittwochs um 16 Uhr im Gemeindehaus. Schafe sind genug da, es fehlen noch Hirten und ein Wirt.",
+          "",
+          "Der Frauenkreis verkauft nach dem Gottesdienst Marmelade und gestrickte Socken."
+        ]
+      ]
+    }
+  ]
+}

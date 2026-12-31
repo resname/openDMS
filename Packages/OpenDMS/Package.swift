@@ -24,7 +24,7 @@ let package = Package(
         .target(
             name: "OpenDMSSamples",
             dependencies: ["OpenDMSCore"],
-            resources: [.process("Resources/samples.json")]
+            resources: [.process("Resources")]
         ),
         .executableTarget(
             name: "opendms-crashtest",
