@@ -115,6 +115,33 @@ func undoesEveryMoveAfterTheConfirmation(kind: JournalEntry.Kind) async throws {
     #expect(library.checksums() == before)
 }
 
+enum Seen: CaseIterable, Sendable { case unchanged, sameContent, another }
+
+/// The app ended after the user had confirmed the file. What is moved then has to be that file.
+@Test(arguments: Seen.allCases) func repeatsOnlyWhatTheUserConfirmed(now: Seen) async throws {
+    let (library, id) = try await libraryWithAReplacedFile(), file = library.url.appending(path: "A/Name.pdf")
+    let seen = try #require(try library.files.entry(at: file)), document = try #require(try library.store.document(id))
+    let entry = try library.store.append(JournalEntry(
+        id: JournalID(), sequence: 0, kind: .filing, trigger: .user, documentID: id, folderID: nil,
+        source: document.location, target: .folder(library.b.id, path: "y.pdf"), fileID: seen.fileID, size: seen.size,
+        sha256: try await library.files.sha256(of: file), undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
+    if now != .unchanged {
+        try FileManager.default.moveItem(at: file, to: library.root.appending(path: "seen.pdf"))
+        try library.addFile("A/Name.pdf", now == .sameContent ? "a stranger's file" : "never seen")
+    }
+    let before = library.checksums()
+    #expect(try await library.services().recovery.run() == [now == .another ? .leftInPlace(entry.id) : .repeated(entry.id)])
+    #expect(library.paths() == [now == .another ? "A/Name.pdf" : "B/y.pdf"] && library.checksums() == before)
+    #expect(try library.store.plannedEntries().isEmpty)
+    if now == .another {
+        var expected = document
+        expected.reasons.append(.moveFailed)
+        #expect(try library.store.document(id) == expected && expected.reasons.contains(.fileReplaced))
+    } else {
+        try library.expectConsistentIndex(library.store, [id])
+    }
+}
+
 /// The original has its own ID, so nobody has to confirm anything. The other file stays where it is.
 @Test func undoesTheOlderMoveIfTheOriginalIsBack() async throws {
     let (library, id) = try await libraryWithAReplacedFile(), services = library.services()

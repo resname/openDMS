@@ -101,20 +101,24 @@ public actor Filer {
     /// Used by UndoService and Recovery. Same steps as `move`, to any location. Only inside
     /// `exclusively`.
     ///
-    /// - Parameter repeated: A planned entry of the same document that did not happen.
+    /// - Parameter repeated: A planned entry of the same document that did not happen. If the user
+    ///   had confirmed a replaced file with it, only that file is moved.
     func perform(
         _ id: DocumentID, to target: Location, kind: JournalEntry.Kind, trigger: JournalEntry.Trigger,
-        undoes: JournalID?, repeating repeated: JournalID? = nil
+        undoes: JournalID?, repeating repeated: JournalEntry? = nil
     ) async throws -> Document {
         precondition(isBusy)
         try roots.check(in: files)
-        try requireNothingUnfinished(for: id, except: repeated)
+        try requireNothingUnfinished(for: id, except: repeated?.id)
         let folders = try store.folders()
         guard let document = try store.document(id), let source = roots.url(for: document.location, folders: folders)
         else { throw FilingError.sourceMissing }
         // Filing or correcting it is how the user confirms a replaced file.
         let isConfirmed = trigger == .user && (kind == .filing || kind == .correction)
         let (file, sha256) = try await readFile(of: document, at: source, isConfirmed: isConfirmed, folders)
+        if let repeated, document.reasons.contains(.fileReplaced), file.fileID != repeated.fileID, sha256 != repeated.sha256 {
+            throw FilingError.fileNotConfirmed
+        }
         try requireFolder(of: target, folders)
 
         let planned = try store.append(JournalEntry(
@@ -250,8 +254,10 @@ public actor Filer {
     private func directory(of folder: Folder, at path: RelativePath, _ folders: [Folder]) throws -> FileEntry? {
         guard let item = try self.folder(at: path) else { return nil }
         // An unknown ID says nothing, because iCloud can change it. The one of another folder does.
-        let isOther = folder.fileID != nil && folder.fileID != item.fileID
-            && folders.contains { $0.id != folder.id && $0.fileID == item.fileID }
+        // Only a folder without an ID can be one that was taken out of the list and added again.
+        let isOther = folder.fileID != item.fileID && folders.contains {
+            $0.id != folder.id && $0.fileID == item.fileID && ($0.isActive || folder.fileID != nil)
+        }
         return isOther ? nil : item
     }
 

@@ -159,7 +159,8 @@ final class TestLibrary: Sendable {
 
     /// Every document is where the index says, with its content, and nothing is left open.
     func expectConsistentIndex(
-        _ store: any Store, _ documents: [DocumentID], sourceLocation: SourceLocation = #_sourceLocation
+        _ store: any Store, _ documents: [DocumentID], folders active: [Folder]? = nil,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) throws {
         #expect(try store.plannedEntries().isEmpty, sourceLocation: sourceLocation)
         let folders = try store.folders()
@@ -169,7 +170,7 @@ final class TestLibrary: Sendable {
             #expect(Self.sha256(file) == document.sha256, sourceLocation: sourceLocation)
             #expect(try files.entry(at: file)?.fileID == document.fileID, sourceLocation: sourceLocation)
         }
-        for folder in folders {
+        for folder in active ?? folders {
             #expect(try files.entry(at: url.appending(path: folder.path))?.isDirectory == true, sourceLocation: sourceLocation)
         }
     }

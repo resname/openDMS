@@ -99,10 +99,18 @@ struct FileFinder: Sendable {
     /// `nil` only if library and inbox were searched completely, twice, and no file has this
     /// ID. Twice, because whatever moves from a folder that was not read yet into one that was
     /// is not seen the first time.
-    func file(withID id: UInt64) throws -> FileEntry? {
+    func file(withID id: UInt64) throws -> FileEntry? { try item(withID: id, isDirectory: false) }
+
+    /// Below the library. As for files, `nil` only after a complete search.
+    func path(ofFolderWithID id: UInt64) throws -> RelativePath? {
+        guard let library = RelativePath(absolute: roots.library) else { return nil }
+        return try item(withID: id, isDirectory: true).flatMap { RelativePath(absolute: $0.url)?.rest(after: library) }
+    }
+
+    private func item(withID id: UInt64, isDirectory: Bool) throws -> FileEntry? {
         for isLast in [false, true] {
             let (found, problem) = try search()
-            if let file = found.first(where: { $0.fileID == id }) { return file }
+            if let file = found.first(where: { $0.fileID == id && $0.isDirectory == isDirectory }) { return file }
             if let problem, isLast || problem != Self.changed { throw problem }
         }
         return nil
@@ -112,7 +120,7 @@ struct FileFinder: Sendable {
     func allFiles(_ folders: [Folder]) throws -> [FileEntry] {
         let (found, problem) = try search()
         if let problem { throw problem }
-        return found.filter { roots.location(of: $0.url, folders: folders) != nil }
+        return found.filter { !$0.isDirectory && roots.location(of: $0.url, folders: folders) != nil }
     }
 
     /// A folder disappeared during the search. It may be somewhere else now.
@@ -130,7 +138,8 @@ struct FileFinder: Sendable {
         var open: [(url: URL, isHidden: Bool)] = []
         func read(_ folder: URL, isHidden: Bool) throws {
             for item in try list(folder) {
-                if item.isDirectory { open.append((item.url, isHidden || item.isHidden)) } else { found.append(item) }
+                found.append(item)
+                if item.isDirectory { open.append((item.url, isHidden || item.isHidden)) }
             }
         }
         for root in [roots.library, roots.inbox] { try read(root, isHidden: false) }

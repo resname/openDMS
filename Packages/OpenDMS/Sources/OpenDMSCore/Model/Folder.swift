@@ -1,7 +1,8 @@
 /// A configured folder of the library.
 public struct Folder: Codable, Equatable, Sendable {
     public let id: FolderID
-    /// Relative to the library.
+    /// Relative to the library. Empty if nobody knows where the folder is. Then it is not active,
+    /// and none of its documents has a place.
     public var path: String
     public var fileID: UInt64?
     public var details: String

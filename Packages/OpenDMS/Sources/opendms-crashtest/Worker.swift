@@ -85,7 +85,7 @@ struct Worker {
         case .neitherFound(let id, _, _): "neitherFound:\(id.rawValue)"
         case .fileReplaced(let id): "fileReplaced:\(id.rawValue)"
         case .foundAtOldPlace(let id): "foundAtOldPlace:\(id.rawValue)"
-        case .folderPathTaken(let id, _): "folderPathTaken:\(id.rawValue)"
+        case .folderNotFound(let id, _): "folderNotFound:\(id.rawValue)"
         }
     }
 

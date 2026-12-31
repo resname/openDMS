@@ -23,11 +23,10 @@ public enum RecoveryOutcome: Equatable, Sendable {
     /// although the move was `done`. This one and all newer ones are `notMoved` now, the index is
     /// right again, and the document is in review.
     case foundAtOldPlace(JournalID)
-    /// After a restart of the Mac, the folder is where it was before this rename, which has this
-    /// path in the library. Another folder of the index has the path by now, so nothing was
-    /// changed, and the index has a wrong path for this folder. Every run says so again until the
-    /// other folder has another path.
-    case folderPathTaken(JournalID, path: String)
+    /// Another folder was found at this path, which this one had in the index. Its own directory is
+    /// not in the library, or nobody knows its ID. It is not active anymore and has an empty path
+    /// until the user says where it is. Nothing on the disk was changed.
+    case folderNotFound(FolderID, path: String)
 }
 
 /// The store failed for at least one entry, which is still planned.
@@ -81,8 +80,8 @@ public struct Recovery: Sendable {
     ///
     /// An entry stays planned and has no outcome if its file or a folder has to be downloaded
     /// first, if a file changes at this moment, or if library or inbox disappear meanwhile. Also
-    /// if its file seems to be gone or it has to be repeated, while a finished folder rename could
-    /// not be checked. Run this again later. Anything else closes it, because an open entry blocks
+    /// if its file seems to be gone or it has to be repeated, while a finished rename of a folder
+    /// around one of its places could not be checked. Run this again later. Anything else closes it, because an open entry blocks
     /// its document and every folder rename. A finished move that cannot be checked now waits for
     /// the next run and blocks nothing itself.
     ///
@@ -101,13 +100,13 @@ public struct Recovery: Sendable {
             // it says where the item is. Folders come before the documents in them.
             let check = FinishedMoveCheck(store: store, roots: roots, filer: filer, finder: finder)
             let interrupted = Set(planned.map(\.itemID))
-            let folders = await settleFolders(planned, finished, check, &report)
+            let unchecked = await settleFolders(planned, finished, check, &report)
             let moves = finished.filter { $0.documentID != nil }
-            await check.checkDocuments(moves.filter { !interrupted.contains($0.itemID) }, folders, &report)
+            await check.checkDocuments(moves.filter { !interrupted.contains($0.itemID) }, unchecked, &report)
             for entry in planned where entry.documentID != nil {
-                _ = await report.attempt { $0.append(try await settle(entry, folders)) }
+                _ = await report.attempt { $0.append(try await settle(entry, unchecked)) }
             }
-            await check.checkDocuments(moves.filter { interrupted.contains($0.itemID) }, folders, &report)
+            await check.checkDocuments(moves.filter { interrupted.contains($0.itemID) }, unchecked, &report)
 
             let outcomes = withoutNeedlessWarnings(report.outcomes, planned, finished)
             if let error = report.storeError { throw RecoveryInterrupted(outcomes: outcomes, underlyingError: error) }
@@ -117,23 +116,25 @@ public struct Recovery: Sendable {
 
     private func settleFolders(
         _ planned: [JournalEntry], _ finished: [JournalEntry], _ check: FinishedMoveCheck, _ report: inout RecoveryReport
-    ) async -> FinishedMoveCheck.FolderPaths {
+    ) async -> FinishedMoveCheck.UncheckedFolders {
         let planned = planned.filter { $0.documentID == nil }, finished = finished.filter { $0.documentID == nil }
-        guard !planned.isEmpty else { return await check.checkFolders(finished, isLast: true, &report) }
+        guard !planned.isEmpty else { return await check.checkFolders(finished, &report) }
         // A folder is only found if the one around it has the right path. Either of them can be
         // the one with the interrupted rename, so the others are checked before and after it.
         let interrupted = Set(planned.map(\.itemID)), others = finished.filter { !interrupted.contains($0.itemID) }
-        let before = await check.checkFolders(others, isLast: false, &report)
-        var isSettled = true
+        let before = await check.checkFolders(others, interrupted: interrupted, &report)
+        var open: [FolderID] = []
         for entry in planned {
             let outcome: Void? = await report.attempt { $0.append(try await settle(entry, before)) }
-            if outcome == nil { isSettled = false }
+            if outcome == nil { open += [entry.folderID].compactMap { $0 } }
         }
         let left = await report.attempt { _ in
             try store.entriesToCheck().filter { note in finished.contains { $0.id == note.id } }
         }
-        guard let left, isSettled else { return .unknown }
-        return await check.checkFolders(left, isLast: true, &report)
+        guard let left, open.isEmpty else {
+            return FinishedMoveCheck.UncheckedFolders(ids: open + finished.compactMap(\.folderID))
+        }
+        return await check.checkFolders(left, &report)
     }
 
     /// If a finished move was lost, an interrupted one on top of it finds nothing at both of its
@@ -148,10 +149,10 @@ public struct Recovery: Sendable {
         }
     }
 
-    /// - Parameter paths: Of the folders. Without them, a place says nothing about its file, and
-    ///   the entry stays planned if that matters.
+    /// - Parameter unchecked: A place in one of these folders says nothing about its file, and the
+    ///   entry stays planned if that matters.
     private func settle(
-        _ entry: JournalEntry, _ paths: FinishedMoveCheck.FolderPaths
+        _ entry: JournalEntry, _ unchecked: FinishedMoveCheck.UncheckedFolders
     ) async throws -> RecoveryOutcome {
         if let newer = try newerEntry(than: entry) {
             // Recovery was interrupted while it repeated this one. The newer entry counts.
@@ -161,7 +162,7 @@ public struct Recovery: Sendable {
         let folders = try store.folders(), entry = entry.inCurrentFolder(folders)
         let source = roots.url(for: entry.source, folders: folders), target = roots.url(for: entry.target, folders: folders)
         let finding = try await find(entry, source: source, target: target)
-        if paths == .unknown {
+        if [entry.source, entry.target].contains(where: { unchecked.contain($0, folders) }) {
             switch finding {
             case .neither, .replaced: throw FilingError.unfinished(entry.id)
             case .source where entry.kind == .filing && entry.trigger == .user: throw FilingError.unfinished(entry.id)
@@ -221,7 +222,7 @@ public struct Recovery: Sendable {
         do {
             if let id = entry.documentID {
                 _ = try await filer.perform(
-                    id, to: entry.target, kind: entry.kind, trigger: entry.trigger, undoes: nil, repeating: entry.id)
+                    id, to: entry.target, kind: entry.kind, trigger: entry.trigger, undoes: nil, repeating: entry)
             } else if let id = entry.folderID, case .library(let path) = entry.target,
                       let name = RelativePath(path)?.names.last {
                 _ = try await filer.renameFolder(id, to: name, kind: entry.kind, undoes: nil, repeating: entry.id)

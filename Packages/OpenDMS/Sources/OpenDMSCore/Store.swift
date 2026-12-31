@@ -32,8 +32,8 @@ public protocol Store: Sendable {
     /// - Parameters:
     ///   - notMoved: Those of the entries that did not reach the disk. This is the only way to
     ///     change a closed entry. Throws if one is not noted for a check anymore.
-    ///   - folders: With their real paths. All change at once, so they can swap them. None may be
-    ///     inside another one.
+    ///   - folders: With their real paths. All change at once, so they can swap them. One
+    ///     that was inside another one comes before it.
     func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]) throws
     /// Oldest first.
     func plannedEntries() throws -> [JournalEntry]

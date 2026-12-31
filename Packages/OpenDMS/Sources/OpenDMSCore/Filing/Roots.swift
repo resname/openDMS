@@ -161,6 +161,8 @@ struct RelativePath: Equatable, Sendable {
 
     var text: String { names.joined(separator: "/") }
     var parent: RelativePath { RelativePath(names: names.dropLast()) }
+    /// For comparisons. Most volumes do not distinguish upper and lower case.
+    var lowercased: RelativePath { RelativePath(names: names.map { $0.lowercased() }) }
 
     private init(names: some Sequence<String>) { self.names = Array(names) }
 
