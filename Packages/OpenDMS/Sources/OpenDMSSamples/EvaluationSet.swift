@@ -72,6 +72,8 @@ public struct EvaluationSet: Sendable {
                 let acceptedFolders, acceptedSenders: [String]
                 let acceptedDates: [CalendarDate]
                 let acceptedYears: [Int]?
+                /// The date is written so that a person can read it, but `DateNotations` cannot.
+                let unusualDate: Bool?
                 let pages: [[String]]
             }
             let today: CalendarDate
@@ -86,7 +88,9 @@ public struct EvaluationSet: Sendable {
                 pages: $0.pages.map { $0.joined(separator: "\n") })
         }
         for (document, source) in zip(documents, file.documents) {
-            if let mistake = mistake(in: document, namesYears: source.acceptedYears != nil) {
+            if let mistake = mistake(
+                in: document, namesYears: source.acceptedYears != nil, hasUnusualDate: source.unusualDate == true
+            ) {
                 throw malformed("\(document.id): \(mistake)")
             }
         }
@@ -95,7 +99,7 @@ public struct EvaluationSet: Sendable {
     }
 
     /// A wrong expectation would count a right answer as wrong, so everything is checked that can be.
-    private static func mistake(in document: EvaluationDocument, namesYears: Bool) -> String? {
+    private static func mistake(in document: EvaluationDocument, namesYears: Bool, hasUnusualDate: Bool) -> String? {
         let folders = SampleDocuments.starterFolders
         let text = document.pages.joined(separator: "\n")
         let hasYear = folders.contains { $0.subfolderPerYear && document.acceptedFolders.contains($0.path) }
@@ -111,7 +115,7 @@ public struct EvaluationSet: Sendable {
             let name = SenderMatcher.normalize(sender).split(separator: " ")
             if name.isEmpty || !words.isSuperset(of: name) { return "sender is not in the text: \(sender)" }
         }
-        for date in document.acceptedDates where !DateNotations.occurs(date, in: text) {
+        for date in document.acceptedDates where !hasUnusualDate && !DateNotations.occurs(date, in: text) {
             return "date is not in the text: \(date.iso)"
         }
         for year in document.acceptedYears where !YearFinder.occurs(year, in: text) {

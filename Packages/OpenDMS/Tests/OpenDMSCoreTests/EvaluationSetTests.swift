@@ -9,10 +9,11 @@ private func set(_ document: String, today: String = "2026-12-31") -> Data {
 
 private func document(
     kind: String = "table", folders: String = #"["Auto"]"#, senders: String = #"["Schrauber"]"#,
-    dates: String = #"["2026-09-02"]"#, years: String? = nil, pages: String = #"[["Autohaus", "SCHRAUBER"], ["2.9.2026"]]"#
+    dates: String = #"["2026-09-02"]"#, years: String? = nil, pages: String = #"[["Autohaus", "SCHRAUBER"], ["2.9.2026"]]"#,
+    unusualDate: Bool? = nil
 ) -> String {
     #"{"id": "a", "kind": "\#(kind)", "acceptedFolders": \#(folders), "acceptedSenders": \#(senders), "#
-        + #""acceptedDates": \#(dates), \#(years.map { #""acceptedYears": \#($0), "# } ?? "")"pages": \#(pages)}"#
+        + #""acceptedDates": \#(dates), \#(years.map { #""acceptedYears": \#($0), "# } ?? "")\#(unusualDate.map { #""unusualDate": \#($0), "# } ?? "")"pages": \#(pages)}"#
 }
 
 @Test func readsAnEvaluationDocument() throws {
@@ -34,6 +35,23 @@ private func document(
 ])
 func refusesAWrongEvaluationDocument(document: String) {
     #expect(throws: DecodingError.self) { try EvaluationSet.decode(set(document)) }
+}
+
+/// Such a document stays in the set, so that the measurement is honest.
+@Test func acceptsADateThatOnlyAPersonCanRead() throws {
+    let pages = #"[["Autohaus Schrauber", "am zweiten Tag des Monats September 2026"]]"#
+    #expect(throws: DecodingError.self) { try EvaluationSet.decode(set(document(pages: pages))) }
+    #expect(throws: DecodingError.self) { try EvaluationSet.decode(set(document(pages: pages, unusualDate: false))) }
+    let documents = try EvaluationSet.decode(set(document(pages: pages, unusualDate: true))).documents
+    #expect(documents.first?.acceptedDates == [CalendarDate(iso: "2026-09-02")!])
+
+    // Everything else is still checked.
+    for wrong in [
+        document(senders: #"["Bonn"]"#, pages: pages, unusualDate: true), document(dates: #"["2026-02-30"]"#, unusualDate: true),
+        document(folders: #"["Steuern"]"#, years: "[2025]", pages: pages, unusualDate: true),
+    ] {
+        #expect(throws: DecodingError.self) { try EvaluationSet.decode(set(wrong)) }
+    }
 }
 
 @Test func acceptsWhatADocumentDoesNotHave() throws {
