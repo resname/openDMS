@@ -23,7 +23,10 @@ import Testing
     // Typical misreadings, also in short words if another word of the name is right.
     ("Finanzamt Köln", "Finanzamt Köin"), ("Finanzamt Köln", "Finanzamt K0ln"), ("Hausverwaltung Klee", "Hausverwaltung K1ee"),
     ("Autohaus Horn", "Autohaus Hom"), ("Unternehmensberatung", "Untemehmensberatung"), ("Musterhaus Versicherung", "Musterhaus Versicherun9"),
+    ("Schäfer", "Praxis Schaefer"), ("Schaefer", "Praxis Schäfer"), ("Autohaus Schäfer", "Autohaus Schafer"),
     // Legal forms.
+    ("Turnverein Musterstadt", "Turnverein e.V. Musterstadt"), ("Turnverein e.V. Musterstadt", "Turnverein Musterstadt"),
+    ("Muster e.K.", "MUSTER E.K."), ("Muster E.K.", "Muster e.K."),
     ("Muster OHG", "Muster"), ("Muster GmbH & Co. KGaA", "Muster"), ("Klinik Muster gGmbH", "Klinik Muster"), ("Muster e.K.", "Muster"),
     ("Musterhaus AG", "Musterhaus Aktiengesellschaft"),
     ("Dr. E. K. Muster", "Praxis Dr. E. K. Muster"),
@@ -48,7 +51,19 @@ func findsTheSender(sender: String, text: String) { #expect(SenderMatcher.occurs
     ("Musterhaus Versicherung", "Musterhaus"), ("Musterhaus Versicherung", "Versicherung Musterhaus"),
     ("Landesverwaltungsamt", "Bundesverwaltungsamt"), ("Landeskriminalamt", "Bundeskriminalamt"),
     ("Landesversicherungsanstalt", "Bundesversicherungsanstalt"), ("Musterhaus Versicherung", "Musterhaus Versicherumq"),
-    ("Praxis Bauer", "Praxis Baur"), ("Dr. E. K. Muster", "Dr. Muster"), ("Kreditbank2", "Kreditbank"),
+    ("Praxis Bauer", "Praxis Baur"), ("Dr. E. K. Muster", "Dr. Muster"),
+    // Initials are not a legal form.
+    ("Dr. Muster", "Praxis Dr. E. K. Muster"), ("Dr. Muster", "Praxis Dr. E. G. Muster"), ("Dr. Muster", "Praxis Dr. E. V. Muster"),
+    ("Dr. Muster", "Praxis Dr. A. G. Muster"),
+    // A transcribed umlaut does not make a short word long.
+    ("Schäfer", "Schiefer"), ("Schiefer", "Schäfer"), ("Schaefer", "Schiefer"), ("Schiefer", "Schaefer"),
+    ("Autohaus Schäfer", "Autohaus Schiefer"), ("Autohaus Schiefer", "Autohaus Schäfer"), ("Müllers", "Möllers"), ("Möllers", "Müllers"),
+    ("Muellers", "Moellers"), ("Preßler", "Kreßler"),
+    // A different umlaut is more than one wrong letter, also in a long word.
+    ("Schäfers", "Schiefers"), ("Schiefers", "Schäfers"), ("Schroeder", "Schröter"), ("Schröter", "Schroeder"),
+    ("Schönfeld", "Schienfeld"), ("Schoenfeld", "Schänfeld"),
+    // More than one confusion in a word.
+    ("Finanzamt Bielefeld", "Finanzamt Blelefeid"), ("Finanzamt Köln", "Finanzamt K0in"), ("Hornberger", "Homberqer"), ("Kreditbank2", "Kreditbank"),
     // In short words only typical misreadings count, and only next to a longer word that is right.
     ("Finanzamt Köln", "Finanzamt Köhn"), ("Heim", "Helm"), ("Mai", "mal"), ("Dr. Heim", "Dr. Helm"),
     // A bare legal form.
@@ -65,7 +80,7 @@ func doesNotFindAnotherSender(sender: String, text: String) { #expect(!SenderMat
     ("DB", "DB Fernverkehr"), ("VW", "Post von VW."), ("TK", "Ihre\nTK\n"), ("O2", "(O2)"), ("1&1", "1&1, Montabaur"), ("R+V", "R+V-Haus"),
     ("H&M", "Danke, H&M"), ("VW AG", "VW, Halle 1"), ("1&1 GmbH & Co. KG", "1&1"), ("DB e.V.", "DB"), ("DB,", "DB"),
     ("ING", "ING, Frankfurt"), ("AOK", "AOK Rheinland"), ("DAK", "DAK-Gesundheit"), ("BKK", "Ihre\nBKK"), ("HUK", "(HUK)"),
-    ("OBI", "OBI Markt"), ("OBI GmbH & Co. KG", "OBI"), ("H & M", "H &\nM"),
+    ("OBI", "OBI Markt"), ("OBI", "O\u{AD}BI"), ("O\u{AD}BI", "OBI"), ("OBI GmbH & Co. KG", "OBI"), ("H & M", "H &\nM"),
 ])
 func findsVeryShortNames(sender: String, text: String) { #expect(SenderMatcher.occurs(sender, in: text)) }
 
@@ -73,7 +88,7 @@ func findsVeryShortNames(sender: String, text: String) { #expect(SenderMatcher.o
     ("DB", "60 db"), ("DB", "Db"), ("DB", "DBS"), ("DB", "ADB"), ("DB", "DB2"), ("O2", "CO2"), ("1&1", "11&1"), ("1&1", "1&12"),
     ("1&1", "1 1"), ("1&1", "1+1"), ("1&1", "1 und 1"), ("1&1 AG", "1 und 1"), ("VW AG", "vw"), ("H&M", "HM"), ("H&M", "H+M"), ("H&M", "C&H&M"), ("R+V", "RV"),
     ("ING", "Dipl.-Ing. Muster"), ("ING", "Ing. Muster"), ("ING", "ing"), ("ING", "INGA"), ("AOK", "AOK2"), ("AOK", "Aok"),
-    ("AOK", "A0K"), ("ING AG", "Dipl.-Ing. Muster"),
+    ("AOK", "A0K"), ("ING AG", "Dipl.-Ing. Muster"), ("ING", "HOLD\u{AD}ING"), ("ING", "HOLD\u{200B}ING"), ("DB", "D\u{AD}BX"),
     // Everyday words. Names that are not in capitals cannot be told from them.
     ("An", "An Frau Mustermann"), ("dm", "5 dm"), ("Mai", "Mai"), ("Der", "Der Betrag"),
 ])
@@ -97,7 +112,11 @@ func doesNotFindVeryShortNamesByChance(sender: String, text: String) { #expect(!
     ("Musterhaus Versicherung AG", "Musterhaus Versicherunq", true), ("Turnverein Musterstadt e.V.", "Turnverein Musterstadt e. V.", true),
     ("Muster-BKK", "Muster BKK", true), ("Elektro-Blitz", "Elektroblitz", true),
     ("Musterhaus", "Musterhaus Versicherung", false), ("DB", "db", true), ("DB", "VW", false),
-    ("", "", false), (".", "-", false), ("1&1", "11", false), ("Müller & Söhne", "Mueller und Soehne", true),
+    ("", "", false), (".", "-", false), ("1&1", "11", false), ("E.ON", "EON", true), ("T-Mobile", "TMobile", true), ("O 2", "O2", true),
+    ("Schäfer", "Schaefer", true), ("Schäfer", "Schiefer", false), ("Schaefer", "Schiefer", false),
+    ("Autohaus Schäfer", "Autohaus Schiefer", false), ("Müllers", "Möllers", false), ("Schäfers", "Schiefers", false),
+    ("Schroeder", "Schröter", false), ("Müller Versicherung", "Mueller Versicherunq", true), ("Dr. E. K. Muster", "Dr. Muster", false),
+    ("Finanzamt Bielefeld", "Finanzamt Blelefeid", false), ("Müller & Söhne", "Mueller und Soehne", true),
     ("Hermann Müller", "Hermann Möller", false), ("Finanzamt Köln", "Finanzamt Köin", true),
     ("Landesverwaltungsamt", "Bundesverwaltungsamt", false), ("Landeskriminalamt", "Bundeskriminalamt", false),
     ("Landesversicherungsanstalt", "Bundesversicherungsanstalt", false),

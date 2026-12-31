@@ -92,5 +92,7 @@ extension String {
         return text
     }
 
+    var isASCII: Bool { utf8.allSatisfy { $0 < 128 } }
+
     func matches(_ pattern: String) -> Bool { range(of: pattern, options: .regularExpression) != nil }
 }
