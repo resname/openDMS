@@ -267,7 +267,8 @@ Review shows the reason in plain words. The thresholds are starting values and a
 
 1. Write a journal entry with state `planned`: kind of move (filing, correction, undo), original path, target path, file ID, size and SHA-256.
 2. Inside a coordinated move, rename the file with `renamex_np` and `RENAME_EXCL`. The system then refuses to replace an existing file, with no gap between check and move. If the name is taken, try the next suffix and update the entry first. If the volume does not support the flag, the document goes to review.
-3. Set the entry to `done` and update the index.
+3. Put the move on the disk: the file, its old and new folder, and the folders above the new one. **[Call]** If that fails, the move still counts, because the file has moved.
+4. Set the entry to `done` and update the index.
 
 **After a crash**, the app checks every `planned` entry at launch:
 
@@ -276,14 +277,32 @@ Review shows the reason in plain words. The thresholds are starting values and a
 | Only the original | Nothing happened. Mark as not moved. If the user had confirmed the move, repeat it with the same target. If it was automatic filing, process the document again. If it was an undo or a correction, leave the file where it is and tell the user. A folder rename is repeated; if it was an undo, the folder keeps its name. **[Call]** |
 | Only the target, with the same file ID or, if no file has that ID any more, the same SHA-256 | The move worked, even if the document was edited after the crash. Mark as `done`. **[Call]** |
 | Both | Touch nothing. Mark as not moved and show the document in review. |
-| Neither | Touch nothing. Show a warning with both paths. If there is only a different file at the target, that counts as neither. **[Call]** |
+| Only a different file at the target, and the original is nowhere | Another app may have saved the document into a new file. Touch nothing. Show the document in review with the place of that file. It keeps its old file ID, size and checksum until the user has confirmed the file. **[Call]** |
+| Neither | Touch nothing. Show a warning with both paths. A different file at the target also counts as neither if something is at the original path, if the original is somewhere else, or if the file belongs to another document. **[Call]** |
 
 **If something cannot be checked. [Call]** Nothing is moved on a guess.
 
 - A folder that matters cannot be read: the entry is closed without a move, and the app says so. An open entry would block other moves for good.
 - A folder that has to be checked is only in iCloud, or the file of a confirmed move that has to be repeated: the app requests the download. The entry stays `planned` until recovery runs again.
-- Any other file that is only in iCloud is recognized by its file ID, without a download. If iCloud gave it a new ID, its content cannot be compared: at the target or in the inbox, it then counts as neither.
+- Any other file that is only in iCloud is recognized by its file ID, without a download. If iCloud gave it a new ID, its content cannot be compared. At the target it then counts as a different file, and the app requests the download for the review. In the inbox it counts as neither.
 - Library or inbox is not accessible: all entries stay `planned`.
+
+**After a restart of the Mac. [Call]** Step 3 asks the disk to keep the move. Apple describes this for file contents and promises nothing explicit about renames, so a power failure could still leave a file at its old place while its entry says `done`. The app therefore looks at every finished move once more after the next restart of the Mac, however long ago the move was:
+
+| Found | Action |
+|---|---|
+| The file is where the index says | Nothing to do |
+| Nothing is there, and the file with the same ID is at the old place of one of these moves | This move and all newer ones become `notMoved`. The index gets the place where the file is, and the document goes to review. The file is not moved |
+| Anything else, for example moved elsewhere or deleted | Change nothing. The comparison in section 8 deals with it |
+
+- "Nothing is there" includes a file that is known to be another document. It could take the place only because this one had left it.
+- A configured folder is checked in the same way. If it has its old name, the index follows, together with everything inside. Folders come before the documents in them.
+- An undo that was lost does not count: the move that it took back can be undone again. A move that was lost cannot be undone.
+- An interrupted move is settled before the finished moves of the same document.
+- If a place cannot be read now, the check waits for the next launch and blocks nothing.
+- If the user has moved a file back by hand to exactly its old place, the app cannot tell the difference. The result is right for that as well: the index says where the file is.
+- The check needs a restart. If a disk loses power while the Mac keeps running, only step 3 protects the move.
+- No real power failure was tested, see [results](../../experiments/results.md#e4-in-the-development-vm).
 
 ### 6.7 Undo
 
@@ -302,7 +321,7 @@ If the file was moved or renamed outside the app, the app looks for it by file I
 - A document that is already filed may be edited and can still be corrected and undone. The app recognizes it by its file ID, or by its place if no file has that ID any more, and records the new checksum. Only in the inbox must the content be the one that was read; otherwise the document is processed again.
 - A document whose content is only in iCloud is downloaded first. Until then the app refuses the move and changes nothing.
 - An open journal entry blocks further moves of its document and all folder renames until recovery has closed it. An open folder rename blocks all moves.
-- A power failure is a limit. The journal is on the disk before the app continues, but the move itself may not be, so an entry can say `done` while the file is still at its old place. Experiment E4 does not cover this, see [results](../../experiments/results.md#e4-in-the-development-vm).
+- After a power failure, a move or an undo can turn out not to have happened although it was `done`. Section 6.6 describes how the app finds out.
 
 ### 6.8 No delete function
 
@@ -328,7 +347,8 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 | `document_text` | Recognized text per page and a full-text index (SQLite FTS5) over text, title, sender, type and tags |
 | `suggestion` | What the AI answered, model and prompt version, duration |
 | `decision` | What the user confirmed or changed |
-| `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted |
+| `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
+| `finished_move` | The moves that have to be checked after the next restart of the Mac, with the boot session in which they were finished. A row disappears with its check |
 
 Settings such as the chosen folders, model and switches are in the app's preferences.
 
