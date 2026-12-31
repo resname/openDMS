@@ -13,13 +13,9 @@ private let answer = """
     "title": "Inspektion", "tags": ["Auto"], "folder": "Auto", "suggestedFolder": ""}
     """
 
-private func completion(
-    _ content: String, finish: String = "stop", refusal: String? = nil, promptTokens: Int? = nil
-) -> Data {
-    var message: [String: Any] = ["role": "assistant", "content": content]
-    message["refusal"] = refusal
-    var reply: [String: Any] = ["choices": [["finish_reason": finish, "message": message]]]
-    reply["usage"] = promptTokens.map { ["prompt_tokens": $0] }
+private func completion(_ content: String, done: String = "stop", promptTokens: Int? = nil) -> Data {
+    var reply: [String: Any] = ["message": ["role": "assistant", "content": content], "done_reason": done]
+    reply["prompt_eval_count"] = promptTokens
     return try! JSONSerialization.data(withJSONObject: reply)
 }
 
@@ -67,33 +63,35 @@ private func body(of request: URLRequest) throws -> Data {
 }
 
 @Test func asksForTheFixedStructure() async throws {
-    let (classifier, server) = try stubbed(["completions": completion(answer)])
+    let (classifier, server) = try stubbed(["chat": completion(answer)])
     #expect(try await classifier.classify(request) == ClassificationAnswer(
         documentType: "Rechnung", sender: "Werkstatt", date: "2026-05-04", referenceYear: "2026",
         title: "Inspektion", tags: ["Auto"], folder: "Auto", suggestedFolder: ""))
 
     let sent = try #require(server.requests.last)
     #expect(sent.httpMethod == "POST")
-    #expect(sent.url?.path() == "/\(server.repository)/v1/chat/completions")
+    #expect(sent.url?.path() == "/\(server.repository)/api/chat")
     #expect(sent.value(forHTTPHeaderField: "Content-Type") == "application/json")
     #expect(sent.timeoutInterval == 600)
     #expect(server.requests.dropLast().map(\.timeoutInterval) == [10, 10])
     let data = try body(of: sent)
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     #expect(json["model"] as? String == "qwen3.5:4b")
-    #expect(json["temperature"] as? Int == 0)
-    #expect(json["reasoning_effort"] as? String == "none")
-    #expect(json["max_tokens"] as? Int == 300)
     #expect(json["stream"] as? Bool == false)
+    #expect(json["think"] as? Bool == false)
+    // Ollama must refuse a prompt that is too long instead of cutting it.
+    #expect(json["truncate"] as? Bool == false)
+    #expect(json["shift"] as? Bool == false)
+    // A model can bring its own penalty for repeating, which spoils dates and numbers.
+    #expect(json["options"] as? [String: Int] == [
+        "temperature": 0, "presence_penalty": 0, "num_predict": 300, "num_ctx": 8192,
+    ])
+    #expect(classifier.descriptor.contextTokens == 4096)
     #expect(json["messages"] as? [[String: String]] == [
         ["role": "system", "content": request.instructions], ["role": "user", "content": request.documentText],
     ])
 
-    let format = try #require(json["response_format"] as? [String: Any])
-    #expect(format["type"] as? String == "json_schema")
-    let named = try #require(format["json_schema"] as? [String: Any])
-    #expect(named["strict"] as? Bool == true)
-    let schema = try #require(named["schema"] as? [String: Any])
+    let schema = try #require(json["format"] as? [String: Any])
     #expect(schema["type"] as? String == "object")
     #expect(schema["additionalProperties"] as? Bool == false)
     let fields = [
@@ -116,25 +114,19 @@ private func body(of request: URLRequest) throws -> Data {
 @Test(arguments: [
     completion("Rechnung"), completion(String(answer.prefix(60))), completion("{\"folder\": \"Auto\"}"),
     // Cut off, even if what arrived can be read.
-    completion(answer, finish: "length"), completion(String(answer.prefix(60)), finish: "length"),
-    Data("{\"choices\": [".utf8), Data("{\"choices\": []}".utf8), Data("<html>".utf8), Data(),
+    completion(answer, done: "length"), completion(String(answer.prefix(60)), done: "length"),
+    Data("{\"message\": ".utf8), Data("{\"message\": {}}".utf8), Data("<html>".utf8), Data(),
 ])
 func reportsAnUnusableAnswer(reply: Data) async throws {
-    let (classifier, _) = try stubbed(["completions": reply])
+    let (classifier, _) = try stubbed(["chat": reply])
     await #expect(throws: ClassifierError.invalidAnswer) { try await classifier.classify(request) }
-}
-
-@Test(arguments: [completion("", refusal: "No."), completion("", finish: "content_filter")])
-func reportsARefusal(reply: Data) async throws {
-    let (classifier, _) = try stubbed(["completions": reply])
-    await #expect(throws: ClassifierError.refused) { try await classifier.classify(request) }
 }
 
 @Test(arguments: [404, 401, 403, 408, 429, 499, 500, 502, 503])
 func waitsForAServerThatDoesNotServe(status: Int) async throws {
     // The text of the server does not decide about these.
-    let (classifier, server) = try stubbed(["completions": Data("context length exceeded".utf8)])
-    server.set(.status(status), for: "completions")
+    let (classifier, server) = try stubbed(["chat": Data("context length exceeded".utf8)])
+    server.set(.status(status), for: "chat")
     let problem: ClassifierProblem = status == 404 ? .notDownloaded : .unreachable
     await #expect(throws: ClassifierError.unavailable(problem)) { try await classifier.classify(request) }
 }
@@ -145,53 +137,57 @@ func waitsForAServerThatDoesNotServe(status: Int) async throws {
     (400, #"{"error": {"type": "exceed_context_size_error"}}"#),
     (400, #"{"error": "the input exceeds the available context"}"#),
     (422, #"{"error": "The input exceeds the context window."}"#),
+    // Ollama 0.40 with `truncate` off.
+    (400, #"{"error":"the prompt is longer than the context length currently available to the model; shorten it"}"#),
     (413, ""),
 ])
 func reportsADocumentThatTheServerFindsTooLong(status: Int, body: String) async throws {
-    let (classifier, server) = try stubbed(["completions": Data(body.utf8)])
-    server.set(.status(status), for: "completions")
+    let (classifier, server) = try stubbed(["chat": Data(body.utf8)])
+    server.set(.status(status), for: "chat")
     await #expect(throws: ClassifierError.contextTooLong) { try await classifier.classify(request) }
 }
 
 @Test(arguments: [(400, #"{"error": "invalid schema"}"#), (422, ""), (400, "context canceled")])
 func givesUpOnARequestThatTheServerRejects(status: Int, body: String) async throws {
-    let (classifier, server) = try stubbed(["completions": Data(body.utf8)])
-    server.set(.status(status), for: "completions")
+    let (classifier, server) = try stubbed(["chat": Data(body.utf8)])
+    server.set(.status(status), for: "chat")
     await #expect(throws: ClassifierError.invalidAnswer) { try await classifier.classify(request) }
 }
 
-private func longRequest(characters: Int) -> ClassificationRequest {
-    ClassificationRequest(
-        instructions: "File it.", documentText: String(repeating: "a", count: characters), folderNames: ["Auto"])
+private func longRequest(_ text: String) -> ClassificationRequest {
+    ClassificationRequest(instructions: "File it", documentText: text, folderNames: ["Auto"])
 }
 
-@Test func sendsNothingThatIsTooLongForTheModel() async throws {
-    let (classifier, server) = try stubbed(["completions": completion(answer)])
-    // 4096 tokens, 300 of them for the answer, at 2.5 characters each.
-    await #expect(throws: ClassifierError.contextTooLong) {
-        try await classifier.classify(longRequest(characters: 9500))
-    }
+/// 8192 tokens, 300 of them for the answer. A digit or a mark in a number can be a token
+/// of its own; other text has 2.5 bytes for a token.
+@Test(arguments: [
+    (String(repeating: "a", count: 19_800), String(repeating: "a", count: 19_600)),
+    (String(repeating: "1", count: 7_900), String(repeating: "1", count: 7_880)),
+    (String(repeating: "1.2,3:4-5/6+7%8 ", count: 530), String(repeating: "1.2,3:4-5/6+7%8 ", count: 510)),
+])
+func sendsNothingThatIsTooLongForTheModel(tooLong: String, fitting: String) async throws {
+    let (classifier, server) = try stubbed(["chat": completion(answer)])
+    await #expect(throws: ClassifierError.contextTooLong) { try await classifier.classify(longRequest(tooLong)) }
     #expect(server.requests.isEmpty)
-    _ = try await classifier.classify(longRequest(characters: 9400))
+    _ = try await classifier.classify(longRequest(fitting))
 }
 
-@Test func distrustsAnAnswerToAPromptThatWasCut() async throws {
-    let request = longRequest(characters: 5000)
-    let (cut, _) = try stubbed(["completions": completion(answer, promptTokens: 900)])
-    await #expect(throws: ClassifierError.contextTooLong) { try await cut.classify(request) }
-    let (whole, _) = try stubbed(["completions": completion(answer, promptTokens: 1100)])
-    _ = try await whole.classify(request)
+/// Some versions of Ollama leave out of the count what they still had from the request
+/// before, so a low count does not show a cut prompt.
+@Test func acceptsACountWithoutTheCachedTokens() async throws {
+    let (classifier, _) = try stubbed(["chat": completion(answer, promptTokens: 12)])
+    _ = try await classifier.classify(longRequest(String(repeating: "a", count: 5000)))
 }
 
 @Test(arguments: ["/v1", "/v1/", "/"])
 func acceptsAnAddressThatAlreadyNamesTheInterface(suffix: String) async throws {
-    let server = stubServer(["completions": completion(answer)])
+    let server = stubServer(["chat": completion(answer)])
     let url = URL(string: "http://localhost:11434/\(server.repository)\(suffix)")!
     let classifier = try HTTPClassifier(baseURL: url, model: "qwen3.5:4b", session: server.session)
     _ = try await classifier.classify(request)
     _ = try await HTTPClassifier.models(at: url, session: server.session)
     #expect(server.requests.map { $0.url!.path() } == [
-        "api/version", "api/show", "v1/chat/completions", "api/version", "api/tags",
+        "api/version", "api/show", "api/chat", "api/version", "api/tags",
     ].map { "/\(server.repository)/\($0)" })
 }
 
@@ -283,7 +279,7 @@ private func expectNoText(at server: LocalServer) {
         #expect(!received.contains("Rechnung"))
         #expect(!received.contains("Werkstatt"))
         #expect(!received.contains("File it."))
-        #expect(!received.contains("/v1/chat"))
+        #expect(!received.contains("/api/chat"))
     }
 }
 
@@ -303,6 +299,9 @@ func sendsNoTextToACloudModelUnderALocalName(shown: String) async throws {
 @Test(arguments: [
     (reply("500 Internal Server Error"), ClassifierProblem.unreachable),
     (reply("401 Unauthorized"), .unreachable),
+    // Ollama with its cloud switched off.
+    (reply("403 Forbidden"), .remoteModel),
+    (json(#"{"details": null}"#), .modelLocationUnknown), (json(#"{"details": "none"}"#), .modelLocationUnknown),
     (reply("404 Not Found"), .notDownloaded),
     (reply("400 Bad Request"), .modelLocationUnknown),
     (json(""), .modelLocationUnknown), (json("<html>"), .modelLocationUnknown), (json("{}"), .modelLocationUnknown),
@@ -379,7 +378,7 @@ func listsNoModelsIfOllamaDoesNotSayWhereTheyRun(tags: Data, problem: Classifier
 @Test(arguments: ["302 Found", "307 Temporary Redirect"])
 func followsNoRedirect(status: String) async throws {
     let target = try await LocalServer.start { _ in reply("200 OK", body: completion(answer)) }
-    let location = "Location: \(target.url.absoluteString)/v1/chat/completions"
+    let location = "Location: \(target.url.absoluteString)/api/chat"
     let server = try await ollama(chat: reply(status, headers: [location]))
     await #expect(throws: ClassifierError.unavailable(.unreachable)) {
         try await classifier(at: server.url).classify(request)

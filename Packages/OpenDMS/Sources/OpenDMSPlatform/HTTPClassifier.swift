@@ -2,16 +2,20 @@ import Foundation
 import Network
 import OpenDMSCore
 
-/// A model in Ollama, on this Mac or on a computer of the own network.
+/// A model in Ollama, on this Mac or on a computer of the own network. It speaks Ollama's
+/// own interface, which can refuse to cut a prompt that is too long.
 ///
 /// Ollama can pass a model of any name on to a cloud. A server therefore gets document
 /// text only if it identifies itself as Ollama and says that the model runs on it. Every
-/// other server gets none, also one with the same interface such as LM Studio.
+/// other server, such as LM Studio, gets none.
 ///
 /// Of the session it is given, only the protocol classes are used, for tests.
 public struct HTTPClassifier: DocumentClassifier {
-    /// The interface does not say how much a model can read, so this assumes little.
+    /// What the excerpt of a document is sized for.
     private static let contextTokens = 4096
+    /// What the server is asked to hold: room for text that takes many tokens, such as
+    /// columns of digits.
+    private static let serverContextTokens = 8192
     private static let maximumResponseTokens = 300
     /// A slow computer has to load the model and then write the answer.
     private static let classifyTimeout: TimeInterval = 600
@@ -62,14 +66,15 @@ public struct HTTPClassifier: DocumentClassifier {
     }
 
     public func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer {
-        // Ollama cuts a prompt that is too long without saying so. The estimate is on the
-        // safe side for German and English, at 2.5 characters for a token.
-        let length = request.instructions.utf8.count + request.documentText.utf8.count
-        guard length * 2 / 5 + Self.maximumResponseTokens <= Self.contextTokens else {
+        // The server is told not to cut a prompt. Old versions of Ollama do not know that
+        // and cut without saying so, which this estimate is for.
+        let tokens = Self.estimatedTokens(in: request.instructions)
+            + Self.estimatedTokens(in: request.documentText)
+        guard tokens + Self.maximumResponseTokens <= Self.serverContextTokens else {
             throw ClassifierError.contextTooLong
         }
         var call = URLRequest(
-            url: baseURL.appending(path: "v1/chat/completions"), timeoutInterval: Self.classifyTimeout)
+            url: baseURL.appending(path: "api/chat"), timeoutInterval: Self.classifyTimeout)
         call.httpMethod = "POST"
         call.setValue("application/json", forHTTPHeaderField: "Content-Type")
         call.httpBody = try body(for: request)
@@ -78,20 +83,10 @@ public struct HTTPClassifier: DocumentClassifier {
         let (status, data) = try await Self.send(call, with: session)
         guard status == 200 else { throw Self.error(forStatus: status, body: data) }
 
-        guard let completion = try? JSONDecoder().decode(Completion.self, from: data),
-              let choice = completion.choices.first
-        else { throw ClassifierError.invalidAnswer }
-        // Fewer tokens than any text of this length has: the server has cut the prompt.
-        if let tokens = completion.usage?.prompt_tokens, tokens < length / 5 {
-            throw ClassifierError.contextTooLong
-        }
-        if choice.finish_reason == "content_filter" || choice.message.refusal?.isEmpty == false {
-            throw ClassifierError.refused
-        }
         // A cut off answer can still be readable and yet lack half of a value.
-        guard choice.finish_reason != "length",
-              let content = choice.message.content,
-              let answer = try? JSONDecoder().decode(ClassificationAnswer.self, from: Data(content.utf8))
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              reply.done_reason != "length",
+              let answer = try? JSONDecoder().decode(ClassificationAnswer.self, from: Data(reply.message.content.utf8))
         else { throw ClassifierError.invalidAnswer }
         return answer
     }
@@ -106,7 +101,9 @@ public struct HTTPClassifier: DocumentClassifier {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["model": model])
-        let shown = try await Self.ask(ShownModel.self, request, with: session, notFound: .notDownloaded)
+        // With its cloud switched off, Ollama forbids to show a model that runs there.
+        let shown = try await Self.ask(
+            ShownModel.self, request, with: session, meaning: [403: .remoteModel, 404: .notDownloaded])
         if shown.runsElsewhere { throw ClassifierError.unavailable(.remoteModel) }
     }
 
@@ -120,17 +117,18 @@ public struct HTTPClassifier: DocumentClassifier {
 
     /// A question about the server or a model, which carries no document text.
     ///
+    /// - Parameter meaning: What a status says about this question in particular.
     /// - Throws: `ClassifierError.unavailable` for everything but a readable answer.
-    private static func ask<Reply: Decodable>(
-        _: Reply.Type, _ request: URLRequest, with session: URLSession,
-        notFound: ClassifierProblem = .modelLocationUnknown
-    ) async throws -> Reply {
+    private static func ask<Answer: Decodable>(
+        _: Answer.Type, _ request: URLRequest, with session: URLSession,
+        meaning: [Int: ClassifierProblem] = [:]
+    ) async throws -> Answer {
         let (status, data) = try await send(request, with: session)
+        if let problem = meaning[status] { throw ClassifierError.unavailable(problem) }
         switch status {
         case 200:
-            if let reply = try? JSONDecoder().decode(Reply.self, from: data) { return reply }
+            if let answer = try? JSONDecoder().decode(Answer.self, from: data) { return answer }
             throw ClassifierError.unavailable(.modelLocationUnknown)
-        case 404: throw ClassifierError.unavailable(notFound)
         case 401, 403, 408, 429, 499, 500...: throw ClassifierError.unavailable(.unreachable)
         default: throw ClassifierError.unavailable(.modelLocationUnknown)
         }
@@ -148,6 +146,14 @@ public struct HTTPClassifier: DocumentClassifier {
         case 404: return .unavailable(.notDownloaded)
         default: return .unavailable(.unreachable)
         }
+    }
+
+    /// A digit or a mark in a number counts as a token of its own, other text as one token
+    /// for 2.5 bytes.
+    private static func estimatedTokens(in text: String) -> Int {
+        let inNumbers = Set("0123456789.,:-+/%".utf8)
+        let digits = text.utf8.count { inNumbers.contains($0) }
+        return digits + (text.utf8.count - digits) * 2 / 5
     }
 
     /// Without a `/v1` at the end, which users copy from the documentation of the server.
@@ -178,11 +184,13 @@ public struct HTTPClassifier: DocumentClassifier {
             ["role": "system", "content": request.instructions],
             ["role": "user", "content": request.documentText],
         ]
+        // Without `presence_penalty` the model's own applies. Qwen3.5 brings 1.5, which spoils
+        // dates, because a date repeats characters of the text.
         let body = """
-            {"model":\(try json(model)),"messages":\(try json(messages)),"stream":false,"temperature":0,\
-            "max_tokens":\(Self.maximumResponseTokens),"reasoning_effort":"none",\
-            "response_format":{"type":"json_schema",\
-            "json_schema":{"name":"Document","strict":true,"schema":\(schema)}}}
+            {"model":\(try json(model)),"messages":\(try json(messages)),"stream":false,"think":false,\
+            "truncate":false,"shift":false,"format":\(schema),\
+            "options":{"temperature":0,"presence_penalty":0,"num_predict":\(Self.maximumResponseTokens),\
+            "num_ctx":\(Self.serverContextTokens)}}
             """
         return Data(body.utf8)
     }
@@ -242,7 +250,8 @@ private func isElsewhere(_ host: String?, _ model: String?) -> Bool {
 }
 
 private struct ShownModel: Decodable {
-    struct Details: Decodable {}
+    /// A key makes the decoder insist on an object, so `null` does not pass.
+    struct Details: Decodable { let format: String? }
     /// Part of every answer about a model. Without it, this is no such answer.
     let details: Details
     let remote_host, remote_model: String?
@@ -260,13 +269,8 @@ private struct ModelList: Decodable {
     let models: [Model]
 }
 
-private struct Completion: Decodable {
-    struct Choice: Decodable {
-        struct Message: Decodable { let content, refusal: String? }
-        let message: Message
-        let finish_reason: String?
-    }
-    struct Usage: Decodable { let prompt_tokens: Int? }
-    let choices: [Choice]
-    let usage: Usage?
+private struct Reply: Decodable {
+    struct Message: Decodable { let content: String }
+    let message: Message
+    let done_reason: String?
 }
