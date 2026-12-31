@@ -16,6 +16,14 @@ public enum RecoveryOutcome: Equatable, Sendable {
     case neitherFound(JournalID, source: String, target: String)
 }
 
+/// The store failed for at least one entry, which is still planned.
+public struct RecoveryInterrupted: Error {
+    /// Of the other entries. They are settled, so no later run reports them again.
+    public let outcomes: [RecoveryOutcome]
+    /// The first error of the store.
+    public let underlyingError: any Error
+}
+
 /// Closes the journal entries that a crash left behind. Runs at launch, before anything else.
 ///
 /// It can be interrupted at any point and simply run again.
@@ -37,8 +45,9 @@ public struct Recovery: Sendable {
     /// An entry that cannot be settled now, for example because its file has to be
     /// downloaded first, stays planned and has no outcome. Run this again later.
     ///
-    /// - Throws: `FilingError.store` if library or inbox is not there. An error of the store,
-    ///   but only after all other entries. Their results are in the journal and the index.
+    /// - Throws: `RecoveryInterrupted` if the store fails for an entry, but only after all others
+    ///   and with their outcomes. Before the first entry, `FilingError.store` if library or inbox
+    ///   is not there, or the error of the store itself.
     public func run() async throws -> [RecoveryOutcome] {
         try await filer.exclusively {
             let entries = try store.plannedEntries()
@@ -56,7 +65,7 @@ public struct Recovery: Sendable {
                     storeError = storeError ?? error
                 }
             }
-            if let storeError { throw storeError }
+            if let storeError { throw RecoveryInterrupted(outcomes: outcomes, underlyingError: storeError) }
             return outcomes
         }
     }
@@ -178,8 +187,7 @@ public struct Recovery: Sendable {
         // iCloud can give a file a new ID when it downloads it again. Then its content counts,
         // unless the file with the ID is somewhere else.
         let folders = try store.folders()
-        guard entry.documentID != nil, try !finder.allFiles(folders).contains(where: { $0.fileID == entry.fileID })
-        else { return .neither }
+        guard entry.documentID != nil, try finder.file(withID: entry.fileID, folders) == nil else { return .neither }
         if let source, let atSource, try await hasContent(atSource, of: entry, folders) {
             return try compare(atSource, at: source, atTarget, at: target)
         }

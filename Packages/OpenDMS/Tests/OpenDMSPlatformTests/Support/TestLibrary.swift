@@ -156,6 +156,7 @@ final class TestFiles: FileStore {
         /// File IDs of files whose content is only in iCloud.
         var placeholders: Set<UInt64> = []
         var downloads: [URL] = []
+        /// Names of files and folders without access.
         var unreadable: Set<String> = []
     }
     let state = Mutex(State())
@@ -184,7 +185,10 @@ final class TestFiles: FileStore {
             isDirectory: entry.isDirectory, isHidden: entry.isHidden, isLocal: false, hasConflict: entry.hasConflict)
     }
 
-    func list(_ directory: URL) throws -> [FileEntry] { try real.list(directory).map(adjusted) }
+    func list(_ directory: URL) throws -> [FileEntry] {
+        if state.withLock({ $0.unreadable.contains(directory.lastPathComponent) }) { throw FileStoreError.accessLost }
+        return try real.list(directory).map(adjusted)
+    }
     func entry(at url: URL) throws -> FileEntry? {
         if state.withLock({ $0.unreadable.contains(url.lastPathComponent) }) { throw FileStoreError.accessLost }
         return try real.entry(at: url).map(adjusted)

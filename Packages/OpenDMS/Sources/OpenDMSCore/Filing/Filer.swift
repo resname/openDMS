@@ -167,18 +167,18 @@ public actor Filer {
     private func readFile(
         of document: Document, at url: URL, _ folders: [Folder]
     ) async throws -> (FileEntry, sha256: String) {
-        guard let file = try files.entry(at: url), !file.isDirectory else { throw FilingError.sourceMissing }
-        // Many apps save into a new file with a new ID, and iCloud can change it as well.
-        if file.fileID != document.fileID, try finder.belongsToAnother(file, than: document.id, folders) {
-            throw FilingError.sourceMissing
-        }
+        // Not if it was moved by hand: then the file at this place is a stranger.
+        guard let file = try finder.file(of: document, folders), RelativePath(absolute: file.url) == RelativePath(absolute: url)
+        else { throw FilingError.sourceMissing }
         try requireLocal(file)
         let sha256: String
         do { sha256 = try await files.sha256(of: url) } catch FileStoreError.notFound { throw FilingError.sourceMissing }
         // Unchanged while it was read.
         guard try files.entry(at: url) == file else { throw FilingError.contentChanged }
-        if document.location.isInInbox, let expected = document.sha256, sha256 != expected {
-            throw FilingError.contentChanged
+        if document.location.isInInbox {
+            // Without a checksum, only the file ID can prove that it is the same file.
+            let isSame = document.sha256.map { $0 == sha256 } ?? (file.fileID == document.fileID)
+            guard isSame else { throw FilingError.contentChanged }
         }
         return (file, sha256)
     }
@@ -254,7 +254,7 @@ public actor Filer {
     }
 
     /// Creates the folders around a document that nobody configured: normally one for the
-    /// year, or those to which an undo returns it. A configured folder is never created.
+    /// year, or those to which an undo returns it. A folder in the list is never created.
     /// Throws `.nameTaken` if there is a file or a link instead.
     private func createSubfolders(for target: Location, _ folders: [Folder]) throws {
         var url = roots.library

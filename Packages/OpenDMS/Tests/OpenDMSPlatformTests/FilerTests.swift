@@ -368,6 +368,81 @@ func leavesTheFileAfterAFailedMove(error: FileStoreError, reason: ReviewReason) 
     }
 }
 
+/// The user moved the document and put another file at its place, which is in no index entry.
+@Test(arguments: [false, true]) func neverMovesAStranger(isInInbox: Bool) async throws {
+    let library = try TestLibrary(), services = library.services()
+    let id = try await library.addDocument(content: "same")
+    if !isInInbox {
+        _ = try await services.filer.move(id, to: library.a.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    }
+    let place = isInInbox ? "_Inbox/Scan 1.pdf" : "A/Name.pdf"
+    try library.moveByHand(place, to: "A/kept.pdf")
+    let stranger = try library.addFile(place, isInInbox ? "same" : "other"), strangerID = try library.files.entry(at: stranger)?.fileID
+    let before = library.checksums(), paths = library.paths(), document = try library.store.document(id)
+    let entries = try library.store.journal(for: id)
+    await #expect(throws: FilingError.sourceMissing) {
+        try await services.filer
+            .move(id, to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .correction, trigger: .user)
+    }
+    #expect(library.paths() == paths)
+    #expect(try library.store.document(id) == document)
+    #expect(try library.store.journal(for: id) == entries)
+    if let entry = try services.undo.undoableEntry(for: id) {
+        #expect(try await services.undo.undo(entry.id).fileID == document?.fileID)
+        #expect(library.paths() == ["_Inbox/Scan 1.pdf", place])
+        try library.expectConsistentIndex(library.store, [id])
+    }
+    #expect(try library.files.entry(at: stranger)?.fileID == strangerID)
+    #expect(library.checksums() == before)
+}
+
+/// The document could be in the folder that cannot be read, so nobody knows whose file it is.
+@Test func movesNothingIfItCannotLookEverywhere() async throws {
+    let library = try TestLibrary(), services = library.services()
+    let id = try await library.addDocument()
+    _ = try await services.filer.move(id, to: library.a.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    for name in ["Closed", ".closed"] { try library.addFolder(name) }
+    try library.moveByHand("A/Name.pdf", to: "Closed/Name.pdf")
+    try library.addFile("A/Name.pdf")
+    let before = library.checksums(), paths = library.paths(), entry = try #require(try services.undo.undoableEntry(for: id))
+    library.files.state.withLock { $0.unreadable = ["Closed"] }
+    await #expect(throws: FilingError.store(.accessLost)) { try await services.undo.undo(entry.id) }
+    await #expect(throws: FilingError.store(.accessLost)) {
+        try await services.filer
+            .move(id, to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .correction, trigger: .user)
+    }
+    #expect(library.paths() == paths)
+    // Hidden folders without access are normal, for example the trash of a disk.
+    library.files.state.withLock { $0.unreadable = [".closed"] }
+    #expect(try await services.undo.undo(entry.id).location == .inbox(name: "Scan 1.pdf"))
+    #expect(library.paths() == ["_Inbox/Scan 1.pdf", "A/Name.pdf"])
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// A name in the inbox is used again and again, so it proves nothing.
+@Test func needsTheFileIDInTheInboxWithoutAChecksum() async throws {
+    let library = try TestLibrary(), scan = library.inbox.appending(path: "Scan 1.pdf")
+    let id = try await library.addDocument()
+    var document = try #require(try library.store.document(id))
+    document.sha256 = nil
+    try library.store.save(document)
+    let original = try Data(contentsOf: scan)
+    try FileManager.default.removeItem(at: scan)
+    try library.addFile("_Inbox/Scan 1.pdf")
+    try await expectRefusal(.contentChanged, library, id)
+
+    let other = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"), content: String(decoding: original, as: UTF8.self))
+    var second = try #require(try library.store.document(other))
+    second.sha256 = nil
+    try library.store.save(second)
+    let before = library.checksums()
+    _ = try await library.services().filer
+        .move(other, to: library.a.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    try library.expectConsistentIndex(library.store, [other])
+    #expect(library.checksums() == before)
+}
+
 // MARK: Folders
 
 @Test func renamesAFolderAndKeepsItsDocuments() async throws {

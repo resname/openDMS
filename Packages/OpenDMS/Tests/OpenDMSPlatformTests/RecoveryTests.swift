@@ -517,18 +517,25 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     #expect(library.checksums() == before)
 }
 
-/// The caller has to know that the database does not work, but the others are settled first.
-@Test func reportsAnErrorOfTheStoreAtTheEnd() async throws {
+/// The caller has to know that the database does not work, but the others are settled first,
+/// and a warning about them is not lost.
+@Test func reportsAnErrorOfTheStoreWithTheOtherOutcomes() async throws {
     let library = try TestLibrary()
-    let lost = try await library.addDocument(), id = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))
-    let first = try plan(library, lost, to: .folder(library.a.id, path: "1.pdf"))
-    _ = try plan(library, id, to: .folder(library.a.id, path: "2.pdf"))
-    try library.moveByHand("_Inbox/Scan 1.pdf", to: "elsewhere.pdf")
+    let rename = try planRename(library, library.b, to: "C")
+    try library.moveByHand("B", to: "Elsewhere")
+    let stuck = try await library.addDocument(), other = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))
+    let first = try plan(library, stuck, to: .folder(library.a.id, path: "1.pdf"))
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/1.pdf")
+    let last = try plan(library, other, to: .folder(library.a.id, path: "2.pdf"), trigger: .automatic)
     let before = library.checksums()
-    let store = PoweredStore(base: library.store, power: Power(), refusedState: .failed)
-    await #expect(throws: Power.Cut.self) { try await library.services(store: store).recovery.run() }
+    let store = PoweredStore(base: library.store, power: Power(), refusedState: .done)
+    let error = await #expect(throws: RecoveryInterrupted.self) { try await library.services(store: store).recovery.run() }
+    #expect(error?.underlyingError is Power.Cut)
+    let folder = library.url.path(percentEncoded: false)
+    #expect(error?.outcomes == [.neitherFound(rename.id, source: folder + "B", target: folder + "C"), .reprocess(other)])
     #expect(try library.store.plannedEntries() == [first])
-    #expect(try library.store.document(id)?.location == .folder(library.a.id, path: "2.pdf"))
+    #expect(try state(of: rename, in: library) == .failed && state(of: last, in: library) == .notMoved)
+    #expect(try await library.services().recovery.run() == [.completed(first.id)])
     #expect(library.checksums() == before)
 }
 

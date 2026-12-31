@@ -24,7 +24,7 @@ public struct UndoService: Sendable {
 
     /// Returns the file to the folder and name it had directly before that move, with a
     /// suffix if the name is taken. Follows folders that were renamed since. Creates a missing
-    /// folder, unless it is a configured one. Finds the file if it was moved by hand, and
+    /// folder, unless it is in the list of configured ones. Finds the file if it was moved by hand, and
     /// accepts one that was edited.
     ///
     /// - Throws: `FilingError`, or an error of the store. Then the file is where it was.
@@ -68,8 +68,15 @@ public struct UndoService: Sendable {
         }
         let folders = try store.folders()
         let location = FolderRenames(newer).currentLocation(of: entry.source, folders)
-        // A folder on the way may be a configured one by now.
-        return roots.url(for: location, folders: folders).flatMap { roots.location(of: $0, folders: folders) } ?? location
+        guard let url = roots.url(for: location, folders: folders) else { return location }
+        // A folder on the way may be a configured one by now. One that the user took out of the
+        // list and deleted is only a path, which can be created again.
+        let usable = try folders.filter { folder in
+            if folder.isActive { return true }
+            guard let path = RelativePath(folder.path) else { return false }
+            return try files.entry(at: path.url(in: roots.library))?.isDirectory == true
+        }
+        return roots.location(of: url, folders: usable) ?? location
     }
 
     // MARK: Files moved by hand
@@ -89,18 +96,13 @@ public struct UndoService: Sendable {
 
     /// By file ID, then at the indexed place, then by size and checksum among downloaded files.
     private func file(of document: Document, _ folders: [Folder]) async throws -> FileEntry {
-        let expected = try roots.url(for: document.location, folders: folders).flatMap { try files.entry(at: $0) }
-        if let expected, expected.fileID == document.fileID { return expected }
-        let all = try finder.allFiles(folders)
-        if let file = all.first(where: { $0.fileID == document.fileID }) { return file }
-
-        // An app that saves an edited document often replaces the file. In the inbox it is
-        // rather a new scan.
-        if !document.location.isInInbox, let expected, expected.kind != nil,
-           try !finder.belongsToAnother(expected, than: document.id, folders) { return expected }
-
+        if let file = try finder.file(of: document, folders) {
+            // In the inbox, a file with another ID is rather a new scan.
+            if file.fileID == document.fileID || !document.location.isInInbox { return file }
+        }
         guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
-        for file in all where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size {
+        for file in try finder.allFiles(folders)
+        where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size {
             // A file that cannot be read now is not found.
             guard (try? await files.sha256(of: file.url)) == sha256 else { continue }
             if try !finder.belongsToAnother(file, than: document.id, folders) { return file }

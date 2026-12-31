@@ -341,6 +341,54 @@ func returnsIntoARenamedFolder(names: [String]) async throws {
     #expect(library.checksums() == filed.before)
 }
 
+/// The user configured a folder, took it out of the list and deleted it. It is an ordinary
+/// missing folder then.
+@Test(arguments: ["A/2025", "Extra"], [false, true])
+func createsAFolderAgainThatIsNotInTheListAnymore(path: String, wasConfiguredBefore: Bool) async throws {
+    let library = try TestLibrary(), services = library.services(), id = try await library.addDocument()
+    let before = library.checksums()
+    try library.addFolder(path)
+    var extra = folder(path)
+    if wasConfiguredBefore {
+        try library.store.save(extra)
+        _ = try await services.filer
+            .move(id, to: extra.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    } else {
+        // As if it had been filed there by hand.
+        try library.moveByHand("_Inbox/Scan 1.pdf", to: "\(path)/Name.pdf")
+        var document = try #require(try library.store.document(id))
+        document.location = path == "Extra" ? .library(path: "Extra/Name.pdf") : .folder(library.a.id, path: "2025/Name.pdf")
+        document.state = .filed
+        try library.store.save(document)
+        try library.store.save(extra)
+    }
+    _ = try await services.filer
+        .move(id, to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .correction, trigger: .user)
+    let entry = try #require(try services.undo.undoableEntry(for: id))
+    try FileManager.default.removeItem(at: library.url.appending(path: path))
+    // As long as it is in the list, the user has to say where it is.
+    await #expect(throws: FilingError.folderMissing(extra.id)) { try await services.undo.undo(entry.id) }
+    extra.isActive = false
+    try library.store.save(extra)
+    let back = try await services.undo.undo(entry.id)
+    #expect(back.location == (path == "Extra" ? .library(path: "Extra/Name.pdf") : .folder(library.a.id, path: "2025/Name.pdf")))
+    #expect(library.paths() == ["\(path)/Name.pdf"])
+    let file = try #require(library.roots.url(for: back.location, folders: try library.store.folders()))
+    #expect(try library.files.entry(at: file)?.fileID == back.fileID && library.store.plannedEntries().isEmpty)
+    #expect(library.checksums() == before)
+}
+
+/// Taken out of the list, but still there: nothing changes.
+@Test func returnsIntoAnInactiveFolder() async throws {
+    let filed = try await Filed(isCorrected: true), library = filed.library
+    var inactive = try #require(try library.store.folders().first)
+    inactive.isActive = false
+    try library.store.save(inactive)
+    #expect(try await filed.undoNewest().location == .folder(library.a.id, path: "Name.pdf"))
+    try library.expectConsistentIndex(library.store, [filed.id])
+    #expect(library.checksums() == filed.before)
+}
+
 @Test func createsAnUnconfiguredFolderAgain() async throws {
     let library = try TestLibrary(), services = library.services()
     try library.addFolder("Other")
