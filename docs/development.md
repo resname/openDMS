@@ -22,12 +22,21 @@ swift test --package-path Packages/OpenDMS
 
 ```bash
 (cd Packages/OpenDMSMLX && xcodebuild build -scheme opendms-eval -configuration Release \
-  -destination 'platform=macOS' -derivedDataPath ../../.build/xcode -skipMacroValidation -skipPackagePluginValidation)
+  -destination 'platform=macOS' -derivedDataPath ../../.build/xcode -skipMacroValidation -skipPackagePluginValidation \
+  CLANG_COVERAGE_MAPPING=NO)
 ```
 
-The tool is then at `.build/xcode/Build/Products/Release/opendms-eval`. When copying it,
-keep all `.bundle` folders from the same place next to it: MLX loads its shaders from
+Without the last setting, the tool measures code coverage and is slower. The tool is then
+at `.build/xcode/Build/Products/Release/opendms-eval`. When copying it, keep all
+`.bundle` folders from the same place next to it: MLX loads its shaders from
 `mlx-swift_Cmlx.bundle`, and the samples are in `OpenDMS_OpenDMSSamples.bundle`.
+
+The tests of the tool need no model:
+
+```bash
+(cd Packages/OpenDMSMLX && xcodebuild test -scheme OpenDMSMLX-Package -destination 'platform=macOS' \
+  -derivedDataPath ../../.build/xcode -skipMacroValidation -skipPackagePluginValidation)
+```
 
 Dependencies are pinned with `exact:`, and both `Package.resolved` files are
 committed. Licenses must be MIT, BSD or Apache 2.0.
@@ -62,8 +71,34 @@ the better evidence.
 
 This classifies the 20 invented documents with Qwen3.5 (`2b`, `4b` or `9b`) and prints
 counts, times and memory. It asks before it downloads a model. Models are stored in
-`~/Library/Application Support/openDMS/Models`, or in the folder given with `--models`.
-Delete that folder to get the space back.
+`~/Library/Application Support/openDMS/Models`, or in the folder given with
+`--models-folder`. Delete that folder to get the space back.
+
+```bash
+.build/xcode/Build/Products/Release/opendms-eval invented --part tuning --models 2b,4b
+```
+
+This draws harder invented documents as scans in the qualities `clean`, `photo` and `poor`,
+and reads, classifies and checks them with the code of the app. The documents are in
+`Packages/OpenDMS/Sources/OpenDMSSamples/Resources/evaluation-<part>.json`:
+
+- `tuning` is for finding out what goes wrong. `--details <file>` shows every document.
+- `report` gives the numbers that count. Whoever changes the prompt, the folder
+  descriptions or the thresholds must not read it, and runs it once at the end.
+
+```bash
+.build/xcode/Build/Products/Release/opendms-eval run <folder> --models 4b
+```
+
+This does the same with your own documents and only reads them. Each subfolder is named like
+the folder that is right for its documents, or `_Review` if none fits. An optional
+`folders.json` in the folder replaces the starter set:
+
+```json
+[{"name": "Steuern", "description": "Einkommensteuer, Finanzamt", "subfolderPerYear": true}]
+```
+
+The output has counts only. The file written with `--details` contains personal data.
 
 ```bash
 Scripts/build-eval.sh

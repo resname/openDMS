@@ -30,10 +30,13 @@ mkdir -p "$stage" "$dist"
 rm -f "$zip"
 
 echo "Building (the first time takes several minutes)"
-# The path maps keep the folder names of this machine out of the binary.
+# The path maps keep the folder names of this machine out of the binary. Since the package
+# has tests, Xcode would also measure code coverage, which slows the tool down and makes it
+# write a file into the current folder.
 if ! (cd "$root/Packages/OpenDMSMLX" && xcodebuild build -scheme opendms-eval -configuration Release \
     -destination 'platform=macOS' -derivedDataPath "$derived" \
     -skipMacroValidation -skipPackagePluginValidation \
+    CLANG_COVERAGE_MAPPING=NO \
     OTHER_CFLAGS="\$(inherited) -ffile-prefix-map=$root=." \
     OTHER_SWIFT_FLAGS="\$(inherited) -file-prefix-map $root=." \
     > "$work/build.log" 2>&1); then
@@ -62,6 +65,11 @@ ditto -c -k --norsrc --noextattr --keepParent "$stage" "$zip"
 mkdir -p "$work/check"
 ditto -x -k "$zip" "$work/check"
 codesign --verify --strict "$work/check/opendms-eval/opendms-eval"
+# Without the documents the tool still starts and prints its help.
+for file in "$root"/Packages/OpenDMS/Sources/OpenDMSSamples/Resources/*.json; do
+    cmp -s "$file" "$work/check/opendms-eval/OpenDMS_OpenDMSSamples.bundle/Contents/Resources/$(basename "$file")" \
+        || fail "OpenDMS_OpenDMSSamples.bundle in the zip lacks $(basename "$file") or has an old one."
+done
 (cd / && "$work/check/opendms-eval/opendms-eval" --help > /dev/null) || fail "The unpacked tool does not start."
 
 echo "Created $zip"

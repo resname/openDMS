@@ -1,0 +1,173 @@
+import Foundation
+import OpenDMSCore
+import Testing
+@testable import opendms_eval
+
+private let folders = [folder("Auto"), folder("Behörden"), folder("Steuern", subfolderPerYear: true)]
+
+private func folder(_ path: String, subfolderPerYear: Bool = false) -> Folder {
+    Folder(id: FolderID(), path: path, fileID: nil, details: "", subfolderPerYear: subfolderPerYear, isActive: true)
+}
+
+private let day = CalendarDate(iso: "2026-03-14")!
+private let known = ExpectedFiling(folders: ["Auto"], senders: ["Müller"], dates: [day], years: [])
+
+/// Names, senders and titles that would be noticed in a report.
+private func result(
+    _ expectation: ExpectedFiling = known, folder: String? = "Auto", sender: String? = "Autohaus Müller",
+    date: CalendarDate? = day, year: Int? = nil, reasons: [ReviewReason] = [], seconds: Double = 2
+) -> DocumentResult {
+    let metadata = DocumentMetadata(
+        documentType: "Geheimtyp", sender: sender, date: date, referenceYear: year, title: "Geheimtitel", tags: ["Geheimwort"])
+    return result(expectation, .success(Analysis(
+        pages: [PageText(page: 1, text: "Geheimtext", source: .ocr)],
+        suggestion: Suggestion(metadata: metadata, folderName: folder, suggestedFolder: "Geheimordner"), reasons: reasons,
+        duration: .seconds(seconds))))
+}
+
+private func result(_ expectation: ExpectedFiling = known, _ outcome: Result<Analysis, any Error>) -> DocumentResult {
+    DocumentResult(name: "Auto/Geheimakte.pdf", kind: "table", expectation: expectation, outcome: outcome, folders: folders)
+}
+
+private func withoutSuggestion(_ reason: ReviewReason) -> Result<Analysis, any Error> {
+    .success(Analysis(pages: [], suggestion: nil, reasons: [reason], duration: .seconds(1)))
+}
+
+private struct TellingError: Error { let path = "/Users/geheim/Geheimakte.pdf" }
+
+private func report(_ results: [DocumentResult], knowsAllFields: Bool = true) -> String {
+    Report(rows: [.init(name: "4b photo", results: results, memory: 4_100_000_000)], knowsAllFields: knowsAllFields).text
+}
+
+/// The values of the only row, by the title of the column.
+private func cells(_ text: String) throws -> [String: String] {
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    func parts(_ line: Substring) -> [String] {
+        line.replacing(/\ {2,}/, with: "\t").split(separator: "\t").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    let titles = parts(lines[0]), values = parts(lines[1])
+    try #require(titles.count == values.count)
+    return Dictionary(uniqueKeysWithValues: zip(titles, values))
+}
+
+// MARK: Report
+
+@Test func countsEveryDocumentExactlyOnce() throws {
+    let text = report([
+        result(seconds: 1), result(seconds: 2), result(folder: "Behörden", seconds: 3),
+        result(sender: "Lackiererei Schmidt", seconds: 6),
+        result(date: nil, reasons: [.dateMissing], seconds: 7), result(reasons: [.dateNotInText, .iCloudConflict], seconds: 8),
+        result(known, withoutSuggestion(.modelRefused)), result(known, .failure(FileStoreError.notFound)),
+    ])
+    #expect(try cells(text) == [
+        "Model": "4b photo", "Documents": "8", "Folder right": "5", "To review": "3", "Filed and right": "2",
+        "Filed and WRONG": "2", "Refused": "1", "Failed": "1", "Median s": "3.0", "Memory": "4.1 GB",
+    ])
+    #expect(text.contains("\nFiled and WRONG (4b photo): folder 1, sender 1\n"))
+    #expect(text.contains(
+        "\nReview reasons (4b photo): dateMissing 1, dateNotInText 1, iCloudConflict 1, modelRefused 1\n"))
+    #expect(text.contains("\nFailed (4b photo): notFound 1\n"))
+    #expect(text.contains(
+        "\nAnswers right (4b photo): sender 5, date 5; in review although everything was right: 1\n"))
+}
+
+@Test func showsNothingFromADocument() {
+    let results = [
+        result(), result(folder: "Behörden"), result(sender: "Geheimsender", reasons: [.senderNotInText]),
+        result(reasons: [.contradictsPastFiling(usualFolder: FolderID()), .duplicate(of: DocumentID())]),
+        result(known, .failure(TellingError())), result(known, .failure(ClassifierError.unavailable(.notReady))),
+        result(known, .failure(TextRecognitionError.notLocal)), result(known, .failure(FileStoreError.other(5))),
+    ]
+    for knowsAllFields in [true, false] {
+        let text = report(results, knowsAllFields: knowsAllFields)
+        for secret in ["geheim", "müller", "auto", "behörden", "2026", "users", "/", ".pdf"] {
+            #expect(!text.lowercased().contains(secret), "\(secret)")
+        }
+        #expect(text.contains("Failed (4b photo): TellingError 1, notLocal 1, other 1, unavailable(") )
+        // Nor the IDs that some reasons carry.
+        #expect(text.contains("contradictsPastFiling 1, duplicate 1, senderNotInText 1\n"))
+    }
+}
+
+@Test func saysWhatItDoesNotKnow() {
+    let text = report([result(ExpectedFiling(folders: ["Auto"]))], knowsAllFields: false)
+    #expect(text.contains("mistakes in those are NOT counted"))
+    #expect(!text.contains("Answers right"))
+    #expect(!report([result()]).contains("NOT counted"))
+}
+
+@Test func reportsARunWithoutAnyResult() throws {
+    let values = try cells(report([result(known, .failure(ClassifierError.unavailable(.notReady)))]))
+    #expect(values["Median s"] == "-")
+    #expect(values["Folder right"] == "0")
+}
+
+// MARK: What is right
+
+@Test func comparesEveryField() {
+    #expect(result().wrong == [])
+    #expect(result(folder: "Behörden").wrong == [.folder])
+    #expect(result(folder: nil, reasons: [.noFolderFits]).wrong == [.folder])
+    #expect(result(sender: "AUTOHAUS MULLER GmbH").wrong == [])
+    #expect(result(sender: "Autohaus Miller").wrong == [.sender])
+    #expect(result(sender: nil).wrong == [.sender])
+    #expect(result(date: CalendarDate(iso: "2026-03-15")).wrong == [.date])
+    #expect(result(date: nil).wrong == [.date])
+}
+
+/// File systems return names in decomposed Unicode.
+@Test func comparesFoldersInAnyUnicodeForm() {
+    let expectation = ExpectedFiling(folders: ["Behörden".decomposedStringWithCanonicalMapping])
+    #expect(result(expectation, folder: "Behörden").wrong == [])
+}
+
+@Test func whatADocumentDoesNotHaveMustStayEmpty() {
+    let nothing = ExpectedFiling(folders: [], senders: [], dates: [], years: [])
+    #expect(result(nothing, folder: nil, sender: nil, date: nil).wrong == [])
+    #expect(result(nothing).wrong == [.folder, .sender, .date])
+    #expect(result(nothing).verdict == .filedWrong)
+}
+
+@Test func comparesTheYearOnlyWhereItDecidesTheFolder() {
+    let taxes = ExpectedFiling(folders: ["Steuern", "Auto"], senders: ["Müller"], dates: [day], years: [2025])
+    #expect(result(taxes, folder: "Steuern", year: 2025).wrong == [])
+    #expect(result(taxes, folder: "Steuern", year: 2026).wrong == [.year])
+    #expect(result(taxes, folder: "Steuern", year: nil, reasons: [.yearMissing]).wrong == [.year])
+    #expect(result(taxes, folder: "Auto", year: 2026).wrong == [])
+    #expect(result(known, folder: "Steuern", year: 2026).wrong == [.folder])
+}
+
+@Test func whatNobodyNotedCannotBeWrong() {
+    let folderOnly = ExpectedFiling(folders: ["Auto"])
+    #expect(result(folderOnly, sender: nil, date: nil).wrong == [])
+    #expect(result(folderOnly, folder: "Behörden").wrong == [.folder])
+}
+
+/// A document that has to be reviewed anyway is not there in vain.
+@Test func countsOnlyNeedlessReviews() {
+    let nowhere = ExpectedFiling(folders: [], senders: ["Müller"], dates: [day], years: [])
+    let undated = ExpectedFiling(folders: ["Auto"], senders: ["Müller"], dates: [], years: [])
+    let text = report([
+        result(nowhere, folder: nil, reasons: [.noFolderFits]), result(undated, date: nil, reasons: [.dateMissing]),
+        result(reasons: [.senderNotInText]),
+    ])
+    #expect(text.contains("in review although everything was right: 1\n"))
+}
+
+// MARK: Details
+
+@Test func detailsNameEverythingOnOneLine() {
+    let lines = [
+        Report.detailsLine(of: result(sender: "Mül\tler\nGmbH", reasons: [.senderNotInText]), in: "4b photo"),
+        Report.detailsLine(of: result(known, .failure(TellingError())), in: "4b photo"),
+        Report.detailsLine(of: result(ExpectedFiling(folders: [])), in: "4b photo"),
+    ]
+    let columns = Report.detailsHeader.split(separator: "\t").count
+    for line in lines {
+        #expect(line.split(separator: "\t", omittingEmptySubsequences: false).count == columns)
+        #expect(!line.contains("\n"))
+        #expect(line.contains("Geheimakte.pdf"))
+    }
+    #expect(lines[0].contains("Mül ler GmbH"))
+    #expect(lines[0].contains("Geheimtitel"))
+}
