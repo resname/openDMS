@@ -35,9 +35,11 @@ private func forbiddenCalls(in text: String, path: String) -> [String] {
         | \. \s* write \s* \( \s* to  |  createFile \s* \(  |  FileHandle \s* \( \s* for(?:Writing|Updating)
         | truncate `? \s* \(  |  copyfile  |  clonefile
         | \b OutputStream \b  |  \b f(?:re)?open \s* \(  |  \b O_(?:WRONLY|RDWR|TRUNC|CREAT) \b  |  \b rmdir \s* \(
-        # Collections have a method of the same name, so a value before the dot is allowed.
+        | \b recycle \s* \(  |  setUbiquitous
+        # Collections have a method of the same name, so a value before the dot is allowed. The
+        # dot has to be on the same line, because a comment can end in one.
         | \b (?:Darwin|Foundation) \s* \. \s* remove \b
-        | (?<allowed> \. \s* | \b func \s+ )? \b remove `? \s* \(
+        | (?<allowed> \. \h* | \b func \s+ )? \b remove `? \s* \(
         # Setting the name in URLResourceValues renames a file.
         | setResourceValue
         /#
@@ -93,6 +95,9 @@ private struct SourceFile {
     "open(path, O_WRONLY)", "open(path, O_RDWR)", "open(path, O_RDONLY | O_TRUNC)", "open(path, O_CREAT, 0o600)",
     "remove(path)", "if remove(path) != 0 {}", "Darwin.remove(path)", "Darwin . remove (path)", "let delete = Darwin.remove",
     "rmdir(path)", "Darwin.rmdir(path)",
+    // A dot at the end of the line before does not make it a method.
+    "// Now it can go.\n    remove(path)", "/// Deletes the file.\n    remove(path)", "let numbers = 1...\n    remove(path)",
+    "NSWorkspace.shared.recycle([url])", "try manager.setUbiquitous(false, itemAt: a, destinationURL: b)",
     "try url.setResourceValues(values)", "try url.setResourceValue(name, forKey: .nameKey)",
 ])
 func findsForbiddenCalls(line: String) {
