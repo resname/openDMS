@@ -13,7 +13,11 @@ import Testing
     ("Musterhaus Versicherung", "Musterhaus Versi\u{AD}cherung"),
     ("Bürgeramt Köln", "Burgeramt Koln"), ("Bürgeramt Köln", "Bu\u{308}rgeramt Ko\u{308}ln"),
     ("Schloßapotheke", "SCHLOSSAPOTHEKE"), ("Muster-BKK", "Muster BKK, Ihre Krankenkasse"),
-    ("AOK", "AOK Rheinland"), ("Dr. med. Jürgen Beispiel", "Dr. med. Jürgen Beispiel, Facharzt"),
+    ("AOK Bayern", "AOK Bayern"), ("AOK Bayern", "AOK BAYERN"), ("ING Bank", "ING Bank"), ("ING Bankhaus", "ING-\nBankhaus"),
+    ("Hausverwaltung am See", "HAUSVERWALTUNG AM SEE"), ("MÜLLER UND SÖHNE", "Müller & Söhne"),
+    // The dot divides it into two words.
+    ("E.ON", "E.ON Energie"), ("E.ON SE", "Ihre E.ON"), ("e.on", "e.on"), ("e.on", "E.ON"),
+    ("Dr. med. Jürgen Beispiel", "Dr. med. Jürgen Beispiel, Facharzt"),
     // The same word, written differently.
     ("Müller und Söhne", "MUELLER & SOEHNE"), ("Muller & Sohne", "Müller und Söhne"), ("Straßenbau Muster", "Strassenbau Muster"),
     // Typical misreadings, also in short words if another word of the name is right.
@@ -36,6 +40,9 @@ func findsTheSender(sender: String, text: String) { #expect(SenderMatcher.occurs
     ("Ev. Kirchengemeinde Bonn", "Kath. Kirchengemeinde Bonn"), ("Kreditbank24 Online", "Kreditbank25 Online"),
     // What is left without the court would occur in every letter from the town.
     ("AG Musterstadt", "Stadtwerke Musterstadt"),
+    // The abbreviation tells the name apart, and here it is another word.
+    ("ING Bank", "Dipl.-Ing. Bank"), ("ING Bank", "Dipl.-Ing. Bank\nKonto bei der ING"), ("ING Bankhaus", "Dipl.-Ing. Bankhaus"),
+    ("BÄR Muster", "Bär Muster"), ("BÄR Muster", "Baer Muster"), ("VW Muster", "vw Muster"), ("Muster ING", "Muster Ing."),
     // Only a part of a word or of the name.
     ("ING", "Lieferung und Inbetriebnahme"), ("Allianz", "Allianzplatz 1"), ("Klee", "Kleeblatt"),
     ("Musterhaus Versicherung", "Musterhaus"), ("Musterhaus Versicherung", "Versicherung Musterhaus"),
@@ -56,15 +63,19 @@ func doesNotFindAnotherSender(sender: String, text: String) { #expect(!SenderMat
 /// They have to be in the text exactly as written.
 @Test(arguments: [
     ("DB", "DB Fernverkehr"), ("VW", "Post von VW."), ("TK", "Ihre\nTK\n"), ("O2", "(O2)"), ("1&1", "1&1, Montabaur"), ("R+V", "R+V-Haus"),
-    ("H&M", "Danke, H&M"), ("VW AG", "VW, Halle 1"), ("1&1 GmbH & Co. KG", "1&1"), ("DB e.V.", "DB"), ("DB,", "DB"), ("H & M", "H &\nM"),
+    ("H&M", "Danke, H&M"), ("VW AG", "VW, Halle 1"), ("1&1 GmbH & Co. KG", "1&1"), ("DB e.V.", "DB"), ("DB,", "DB"),
+    ("ING", "ING, Frankfurt"), ("AOK", "AOK Rheinland"), ("DAK", "DAK-Gesundheit"), ("BKK", "Ihre\nBKK"), ("HUK", "(HUK)"),
+    ("OBI", "OBI Markt"), ("OBI GmbH & Co. KG", "OBI"), ("H & M", "H &\nM"),
 ])
 func findsVeryShortNames(sender: String, text: String) { #expect(SenderMatcher.occurs(sender, in: text)) }
 
 @Test(arguments: [
     ("DB", "60 db"), ("DB", "Db"), ("DB", "DBS"), ("DB", "ADB"), ("DB", "DB2"), ("O2", "CO2"), ("1&1", "11&1"), ("1&1", "1&12"),
     ("1&1", "1 1"), ("1&1", "1+1"), ("1&1", "1 und 1"), ("1&1 AG", "1 und 1"), ("VW AG", "vw"), ("H&M", "HM"), ("H&M", "H+M"), ("H&M", "C&H&M"), ("R+V", "RV"),
+    ("ING", "Dipl.-Ing. Muster"), ("ING", "Ing. Muster"), ("ING", "ing"), ("ING", "INGA"), ("AOK", "AOK2"), ("AOK", "Aok"),
+    ("AOK", "A0K"), ("ING AG", "Dipl.-Ing. Muster"),
     // Everyday words. Names that are not in capitals cannot be told from them.
-    ("An", "An Frau Mustermann"), ("dm", "5 dm"),
+    ("An", "An Frau Mustermann"), ("dm", "5 dm"), ("Mai", "Mai"), ("Der", "Der Betrag"),
 ])
 func doesNotFindVeryShortNamesByChance(sender: String, text: String) { #expect(!SenderMatcher.occurs(sender, in: text)) }
 

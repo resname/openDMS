@@ -79,6 +79,12 @@ func tellsStateAndFederalOfficesApart(state: String, federal: String) {
     #expect(reasons(input(sender: federal, text: letter + "\n" + federal)) == [])
 }
 
+@Test func tellsABankFromAnEngineer() {
+    #expect(reasons(input(sender: "ING", text: letter + "\nDipl.-Ing. Muster")) == [.senderNotInText])
+    #expect(reasons(input(sender: "ING Bank", text: letter + "\nDipl.-Ing. Bank")) == [.senderNotInText])
+    #expect(reasons(input(sender: "ING", text: letter + "\nING")) == [])
+}
+
 @Test func checksTheYearOnlyIfTheFolderNeedsIt() {
     #expect(reasons(input(referenceYear: nil, folder: taxes)) == [.yearMissing])
     #expect(reasons(input(referenceYear: 2024, folder: taxes)) == [.yearNotInText])

@@ -78,13 +78,18 @@ public enum DateNotations {
 extension String {
     /// Without case, diacritics and invisible characters, so `MÄRZ` and `Marz` become the same.
     var foldedForComparison: String {
-        var text = self
-        text.unicodeScalars.removeAll { $0.properties.generalCategory == .format }
-        return text
+        withoutInvisibleCharacters
             .folding(
                 options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
                 locale: Locale(identifier: "en_US_POSIX"))
             .replacing("ß", with: "ss")
+    }
+
+    /// For example soft hyphens.
+    var withoutInvisibleCharacters: String {
+        var text = self
+        text.unicodeScalars.removeAll { $0.properties.generalCategory == .format }
+        return text
     }
 
     func matches(_ pattern: String) -> Bool { range(of: pattern, options: .regularExpression) != nil }

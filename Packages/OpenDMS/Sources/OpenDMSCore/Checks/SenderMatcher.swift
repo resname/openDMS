@@ -6,8 +6,9 @@ import Foundation
 /// misreadings are accepted. Every word has to match for itself, because names that differ in
 /// one word belong to different senders: `Finanzamt Köln`, `Finanzamt Bonn`.
 public enum SenderMatcher {
-    /// Shorter names occur in many texts by chance, unless they are compared as written.
-    private static let shortestName = 3
+    /// Words of up to three letters are often abbreviations. In capitals they are different words:
+    /// `ING` is a bank, `Ing.` an engineer.
+    private static let longestAbbreviation = 3
     /// One letter makes a different name of a shorter word: `Müller`, `Möller`.
     private static let shortestLongWord = 8
 
@@ -19,9 +20,11 @@ public enum SenderMatcher {
     /// - Parameter similarity: How alike two long words must be to count as the same, from 0 to 1.
     ///   More than one wrong letter is never accepted.
     public static func occurs(_ sender: String, in text: String, similarity: Double = usualSimilarity) -> Bool {
-        let letters = letters(of: sender)
+        let letters = letters(of: sender), isOneWord = normalize(sender) == letters
         if legalForms.contains(where: { $0.joined() == letters }) { return false }
-        if letters.count < shortestName { return occursAsWritten(sender, in: text) }
+        if letters.count < longestAbbreviation || isOneWord && letters.count == longestAbbreviation {
+            return occursAsWritten(sender, in: text)
+        }
         guard letters.contains(where: \.isLetter) else { return false }
 
         return Spelling.allCases.contains { spelling in
@@ -59,9 +62,15 @@ public enum SenderMatcher {
         /// The same for letters and digits that are easily confused in a scan.
         let lookalike: String
         let digits: String
+        /// Whether it is written in capitals.
+        let isCapital: Bool
+        let isAbbreviation: Bool
 
-        init(_ text: String) {
+        init(_ original: String, _ spelling: Spelling) {
+            let text = SenderMatcher.fold(original, spelling)
             self.text = text
+            isCapital = original.contains(where: \.isLetter) && !original.contains(where: \.isLowercase)
+            isAbbreviation = isCapital && original.count <= longestAbbreviation && text != and
             lookalike = String(text.replacing("rn", with: "m").map { character in
                 switch character {
                 case "i", "1": "l"
@@ -76,12 +85,17 @@ public enum SenderMatcher {
     private static let and = "und"
 
     private static func words(in text: String, _ spelling: Spelling) -> [Word] {
-        var text = text.replacing("&", with: " \(and) ")
-        if spelling == .transcribed {
-            text = text.precomposedStringWithCanonicalMapping.lowercased()
-                .replacing("ä", with: "ae").replacing("ö", with: "oe").replacing("ü", with: "ue")
-        }
-        return text.foldedForComparison.split { !$0.isLetter && !$0.isNumber }.map { Word(String($0)) }
+        text.withoutInvisibleCharacters.replacing("&", with: " \(and) ")
+            .split { !$0.isLetter && !$0.isNumber }
+            .map { Word(String($0), spelling) }
+    }
+
+    private static func fold(_ word: String, _ spelling: Spelling) -> String {
+        if word.utf8.allSatisfy({ $0 < 128 }) { return word.lowercased() }
+        guard spelling == .transcribed else { return word.foldedForComparison }
+        return word.precomposedStringWithCanonicalMapping.lowercased()
+            .replacing("ä", with: "ae").replacing("ö", with: "oe").replacing("ü", with: "ue")
+            .foldedForComparison
     }
 
     private static let legalForms = [
@@ -117,7 +131,7 @@ public enum SenderMatcher {
 
     // MARK: Matching
 
-    /// For names such as `DB`, `O2` and `H&M`. Only in capitals, because `An` and `dm` cannot be
+    /// For names such as `ING`, `O2` and `H&M`. Only in capitals, because `An` and `dm` cannot be
     /// told from everyday words.
     private static func occursAsWritten(_ sender: String, in text: String) -> Bool {
         let all = letters(of: sender)
@@ -133,7 +147,12 @@ public enum SenderMatcher {
     }
 
     private static func startsWith(_ name: [Word], _ text: ArraySlice<Word>, _ similarity: Double) -> Bool {
-        text.count >= name.count && alike(name, text.prefix(name.count), similarity) || dividedDifferently(name, text) != nil
+        let start = text.prefix(name.count)
+        if alike(name, start, similarity), zip(name, start).allSatisfy({ $1.isCapital || !$0.isAbbreviation }) { return true }
+
+        guard let count = dividedDifferently(name, text) else { return false }
+        let capitals = text.prefix(count).filter(\.isCapital).map(\.text)
+        return name.allSatisfy { !$0.isAbbreviation || capitals.contains($0.text) }
     }
 
     /// Whether every word is the same or was probably misread. A misread short word counts only
@@ -143,7 +162,7 @@ public enum SenderMatcher {
         var needsProof = false, hasProof = false
         for (a, b) in zip(name, text) {
             if a.text == b.text {
-                if a.text.count >= shortestName, a.text != and { hasProof = true }
+                if a.text.count > 2, a.text != and { hasProof = true }
             } else if !a.digits.isEmpty, !b.digits.isEmpty, a.digits != b.digits {
                 return false
             } else {
