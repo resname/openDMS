@@ -54,6 +54,15 @@ private func reasons(_ input: CheckInput) -> [ReviewReason] { DocumentChecker().
     #expect(reasons(input(date: day("2027-03-14"))) == [.dateInFuture, .dateNotInText])
 }
 
+@Test func reportsDoubtsAboutTheDateAndTheYear() {
+    let text = "Musterhaus Versicherung AG, Unterlagen\nKöln, 14.03.2026\nUnser Gespräch am 01.02.2026\nBescheid für 2025"
+    #expect(reasons(input(folder: taxes, text: text)) == [])
+    #expect(reasons(input(date: day("2026-02-01"), referenceYear: 2026, text: text)) == [.dateDoubtful])
+    #expect(reasons(input(referenceYear: 2026, folder: taxes, text: text)) == [.yearDoubtful])
+    // One reason for each field is enough.
+    #expect(reasons(input(date: day("2026-02-01"), text: text, today: day("2026-01-01"))) == [.dateInFuture])
+}
+
 @Test(arguments: ["2026-03-14T00:01:00+01:00", "2026-03-14T23:59:00+01:00"])
 func aDocumentFromTodayIsNotInTheFuture(now: String) throws {
     var calendar = Calendar(identifier: .gregorian)
@@ -144,14 +153,25 @@ func tellsStateAndFederalOfficesApart(state: String, federal: String) {
 
 // MARK: Samples
 
-private func check(_ sample: SampleDocument, sender: String? = nil, referenceYear: Int?) -> [ReviewReason] {
+private func check(
+    _ sample: SampleDocument, sender: String? = nil, referenceYear: Int?, subfolderPerYear: Bool? = nil
+) -> [ReviewReason] {
     reasons(input(
         sender: sender ?? (sample.senderContains.isEmpty ? nil : sample.senderContains), date: sample.date, referenceYear: referenceYear,
-        folder: sample.acceptedFolders.first.map { folder($0, subfolderPerYear: true) }, text: sample.text))
+        folder: sample.acceptedFolders.first.map { folder($0, subfolderPerYear: subfolderPerYear ?? ($0 == "Steuern")) },
+        text: sample.text))
 }
 
-@Test(arguments: SampleDocuments.all.filter { !$0.belongsInReview })
-func filesTheSamples(sample: SampleDocument) { #expect(check(sample, referenceYear: sample.date?.year) == []) }
+/// Two of the samples are about the year before.
+private func year(of sample: SampleDocument) -> Int? {
+    ["steuerbescheid", "lohnsteuerbesch"].contains(sample.id) ? 2025 : sample.date?.year
+}
+
+/// Its only dates belong to the two balances.
+private let withoutDateOfIssue = "kontoauszug"
+
+@Test(arguments: SampleDocuments.all.filter { !$0.belongsInReview && $0.id != withoutDateOfIssue })
+func filesTheSamples(sample: SampleDocument) { #expect(check(sample, referenceYear: year(of: sample)) == []) }
 
 /// The names as a model returns them.
 @Test(arguments: [
@@ -166,7 +186,7 @@ func filesTheSamples(sample: SampleDocument) { #expect(check(sample, referenceYe
 func filesTheSamplesWithFullNames(id: String, sender: String) throws {
     let sample = try #require(SampleDocuments.all.first { $0.id == id })
     #expect(sender.contains(sample.senderContains))
-    #expect(check(sample, sender: sender, referenceYear: sample.date?.year) == [])
+    #expect(check(sample, sender: sender, referenceYear: year(of: sample)) == (id == withoutDateOfIssue ? [.dateDoubtful] : []))
 }
 
 @Test(arguments: [
@@ -182,6 +202,7 @@ func leavesTheOtherSamplesForReview(id: String, expected: [ReviewReason]) throws
 @Test(arguments: ["steuerbescheid", "lohnsteuerbesch", "depot", "mieterhoehung"])
 func findsTheReferenceYearOfTheSamples(id: String) throws {
     let sample = try #require(SampleDocuments.all.first { $0.id == id })
-    #expect(check(sample, referenceYear: 2025) == [])
-    #expect(check(sample, referenceYear: 2024) == [.yearNotInText])
+    #expect(check(sample, referenceYear: 2025, subfolderPerYear: true) == [])
+    #expect(check(sample, referenceYear: 2026, subfolderPerYear: true) == [.yearDoubtful])
+    #expect(check(sample, referenceYear: 2024, subfolderPerYear: true) == [.yearNotInText])
 }

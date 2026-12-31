@@ -72,6 +72,7 @@ public struct DocumentChecker: Sendable {
         var reasons: [ReviewReason] = []
         if date > input.today { reasons.append(.dateInFuture) }
         if !DateNotations.occurs(date, in: input.text) { reasons.append(.dateNotInText) }
+        if reasons.isEmpty, DateOfIssue.isDoubtful(date, in: input.text) { reasons.append(.dateDoubtful) }
         return reasons
     }
 
@@ -84,7 +85,9 @@ public struct DocumentChecker: Sendable {
     private func yearReasons(_ input: CheckInput) -> [ReviewReason] {
         guard input.folder?.subfolderPerYear == true else { return [] }
         guard let year = input.suggestion.metadata.referenceYear else { return [.yearMissing] }
-        return YearFinder.occurs(year, in: input.text) ? [] : [.yearNotInText]
+        if !YearFinder.occurs(year, in: input.text) { return [.yearNotInText] }
+        let date = input.suggestion.metadata.date
+        return TaxYear.isDoubtful(year, dateOfIssue: date, in: input.text) ? [.yearDoubtful] : []
     }
 
     /// The folder that the user prefers, if the suggested one was never used. The most common

@@ -30,6 +30,36 @@ public enum DateNotations {
         return patterns.contains(where: text.matches)
     }
 
+    /// All complete dates in one line that was folded for comparison, in their order.
+    static func all(in line: String) -> [(date: CalendarDate, range: Range<String.Index>)] {
+        var found: [(date: CalendarDate, range: Range<String.Index>)] = []
+        func add(_ day: Substring, _ month: Int?, _ year: Substring, _ range: Range<String.Index>) {
+            guard let day = Int(day), let month, var number = Int(year) else { return }
+            if year.count == 2 { number += number < 50 ? 2000 : 1900 }
+            guard let date = CalendarDate(year: number, month: month, day: day), occurs(date, in: line) else { return }
+            found.append((date, range))
+        }
+        func month(_ name: Substring) -> Int? {
+            monthNames.firstIndex { String(name).matches("^(?:\($0.all))$") }.map { $0 + 1 }
+        }
+        for match in line.matches(of: /([0-9]{1,2})\.\h{0,2}([0-9]{1,2})\.\h{0,2}([0-9]{4}|[0-9]{2})(?![0-9])/) {
+            add(match.1, Int(match.2), match.3, match.range)
+        }
+        for match in line.matches(of: /([0-9]{1,2})([\/-])([0-9]{1,2})\2([0-9]{4})(?![0-9])/) {
+            add(match.1, Int(match.3), match.4, match.range)
+        }
+        for match in line.matches(of: /([0-9]{4})-([0-9]{2})-([0-9]{2})(?![0-9])/) {
+            add(match.3, Int(match.2), match.1, match.range)
+        }
+        for match in line.matches(of: /([0-9]{1,2})(?:\.|st|nd|rd|th)?\h{0,2}([a-z]{3,9})[.,]?\h{0,2}([0-9]{4})(?![0-9])/) {
+            add(match.1, month(match.2), match.3, match.range)
+        }
+        for match in line.matches(of: /([a-z]{3,9})\.?\h{1,2}([0-9]{1,2})(?:st|nd|rd|th)?,?\h{1,2}([0-9]{4})(?![0-9])/) {
+            add(match.2, month(match.1), match.3, match.range)
+        }
+        return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
+    }
+
     /// Whether the text contains any complete date in digits with this year.
     static func occursInADate(year: Int, in foldedText: String) -> Bool {
         let patterns = numeric(
