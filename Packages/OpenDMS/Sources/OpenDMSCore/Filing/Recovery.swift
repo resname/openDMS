@@ -16,6 +16,9 @@ public enum RecoveryOutcome: Equatable, Sendable {
     /// The document or folder is at neither place, or cannot be seen there. The paths are for a
     /// warning.
     case neitherFound(JournalID, source: String, target: String)
+    /// The document is at neither place, but there is another file at the target. Another app may
+    /// have saved the document into a new file. It is in review with the place of that file.
+    case fileReplaced(JournalID)
     /// After a restart of the Mac, the document or folder is where it was before this move,
     /// although the move was `done`. This one and all newer ones are `notMoved` now, the index is
     /// right again, and the document is in review.
@@ -148,6 +151,13 @@ public struct Recovery: Sendable {
             let document = try await filer.documentForReview(of: entry, .bothCopiesFound)
             try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
             return .bothFound(entry.id)
+        case .replaced(let item):
+            var document = try await filer.documentForReview(of: entry, .fileReplaced)
+            document?.place(at: entry.target)
+            try store.finish(entry.id, state: .failed, document: document, folder: nil)
+            // The user has to see it. If iCloud refuses, the next attempt asks again.
+            if !item.isLocal { try? files.requestDownload(item.url) }
+            return .fileReplaced(entry.id)
         case .neither:
             // Without the disk, everything would look like this.
             try finder.checkRoots()
@@ -220,7 +230,7 @@ public struct Recovery: Sendable {
 
     private func reprocess(_ entry: JournalEntry) throws -> RecoveryOutcome {
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
-        if document.reasons.contains(where: { [.returnedByUndo, .foundAtOldPlace].contains($0) }) {
+        if document.reasons.contains(where: { [.returnedByUndo, .foundAtOldPlace, .fileReplaced].contains($0) }) {
             // Processing it again could file it automatically. That is up to the user.
             document.state = .review
             try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
@@ -236,6 +246,8 @@ public struct Recovery: Sendable {
 
     private enum Finding {
         case source, target(FileEntry), both, neither
+        /// Nothing at the source and another file at the target. The original exists nowhere.
+        case replaced(FileEntry)
         /// Only there, but nobody can say if it is the original.
         case somethingAtSource
     }
@@ -278,7 +290,16 @@ public struct Recovery: Sendable {
         if let source, let atSource, try await hasContent(atSource, of: entry, folders) {
             return try compare(atSource, at: source, atTarget, at: target)
         }
-        if let atTarget { return try await hasContent(atTarget, of: entry, folders) ? .target(atTarget) : .neither }
+        if let atTarget {
+            do {
+                if try await hasContent(atTarget, of: entry, folders) { return .target(atTarget) }
+            } catch let error as FileStoreError where atSource == nil && error != .notFound && error != .notLocal {
+                // It cannot be compared, so it does not count as the original.
+            }
+            let isStranger = try atSource != nil || atTarget.kind == nil
+                || finder.belongsToAnother(atTarget, than: entry.documentID, folders)
+            return isStranger ? .neither : .replaced(atTarget)
+        }
         // Outside the inbox, an app may have replaced the file when it saved an edited document.
         if let atSource, atSource.kind != nil, !entry.source.isInInbox,
            try !finder.belongsToAnother(atSource, than: entry.documentID, folders) { return .source }

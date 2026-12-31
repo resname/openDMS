@@ -6,4 +6,7 @@ public enum ReviewReason: Codable, Hashable, Sendable {
     case damaged, passwordProtected, modelRefused, returnedByUndo, bothCopiesFound, exclusiveMoveUnsupported, moveFailed
     /// After a restart of the Mac, the file was where it had been before its last move or moves.
     case foundAtOldPlace
+    /// After a crash, another file was where the document should be, and the original is gone. The
+    /// document still has the file ID, size and checksum of the original.
+    case fileReplaced
 }
