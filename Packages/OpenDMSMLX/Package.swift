@@ -20,8 +20,11 @@ let package = Package(
             name: "OpenDMSMLX",
             dependencies: [
                 .product(name: "OpenDMSCore", package: "OpenDMS"),
+                .product(name: "OpenDMSPlatform", package: "OpenDMS"),
+                .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
                 .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
                 .product(name: "MLXLLM", package: "mlx-swift-lm"),
+                .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
                 .product(name: "MLXHuggingFace", package: "mlx-swift-lm"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
             ]

@@ -27,6 +27,7 @@ let package = Package(
             resources: [.process("Resources/samples.json")]
         ),
         .testTarget(name: "OpenDMSCoreTests", dependencies: ["OpenDMSCore", "OpenDMSSamples"]),
+        .testTarget(name: "OpenDMSPlatformTests", dependencies: ["OpenDMSCore", "OpenDMSPlatform"]),
     ],
     swiftLanguageModes: [.v6]
 )

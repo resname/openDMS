@@ -32,6 +32,24 @@ together when copying the tool.
 Dependencies are pinned with `exact:`, and both `Package.resolved` files are
 committed. Licenses must be MIT, BSD or Apache 2.0.
 
+## Evaluation tool
+
+```bash
+.build/xcode/Build/Products/Release/opendms-eval samples --model 4b --repeat 3
+```
+
+This classifies the 20 invented documents with Qwen3.5 (`2b`, `4b` or `9b`) and prints
+counts, times and memory. It asks before it downloads a model. Models are stored in
+`~/Library/Application Support/openDMS/Models`, or in the folder given with `--models`.
+Delete that folder to get the space back.
+
+```bash
+Scripts/build-eval.sh
+```
+
+This builds, signs and packs the tool as `dist/opendms-eval.zip` for another Mac. With
+`EVAL_SIGNING_IDENTITY=-` it signs ad hoc and gives the zip another name.
+
 ## Signing identity
 
 ```bash
