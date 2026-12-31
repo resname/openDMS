@@ -8,9 +8,9 @@ The experiments are described in section 13 of the
 
 | # | Question | Guide | Status | Date | Result |
 |---|---|---|---|---|---|
-| E1 | Are all scans in iCloud Drive found in time and read completely? | [E1](E1-icloud-inbox.md) | open | – | – |
+| E1 | Are all scans in iCloud Drive found in time and read completely? | [E1](E1-icloud-inbox.md) | simulated in the VM without iCloud, open with real iCloud | 2026-12-31 | see below |
 | E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,668 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
-| E5 | Does the app keep its folder access after an update? | [E5](E5-folder-access.md) | open | – | – |
+| E5 | Does the app keep its folder access after an update? | [E5](E5-folder-access.md) | simulated in the VM, open on the owner's Mac | 2026-12-31 | see below |
 | E7 | Does Qwen run reliably inside the app? | [E7](E7-qwen-in-app.md) | passed in the VM, open on the owner's Mac | 2026-12-31 | see below |
 
 **E1 is passed** when 20 of 20 files are found and ready within 2 minutes of arriving
@@ -99,6 +99,33 @@ settings of the MLX adapter were the cause, not the model or MLX. Both are now s
 **E7 is passed** when, on both machines, all 20 folders are right in all three runs with
 4B, no answer is invalid, and memory after unloading is within 500 MB of the value
 before loading.
+
+### E1 and E5 simulated in the development VM
+
+The signed probe watched an ordinary local folder. A script delivered 21 invented files.
+Version 2 replaced version 1 before the last file.
+
+| Delivery | Files | First seen by |
+|---|---|---|
+| One at a time | 5 | event |
+| At once | 5 | event |
+| While the probe was frozen for 40 seconds | 3 | event, after it continued |
+| 60 MB, written in 24 parts over 25 seconds | 1 | event |
+| While the probe was closed | 3 | launch |
+| Three at once after the launch | 3 | event |
+| After the update to version 2 | 1 | event |
+
+- **Files:** 21 seen, 21 ready within 2 minutes, 0 incomplete reads, all 42 repeated
+  checks after 1 and 10 minutes gave the same checksum, 0 problems.
+- **Waiting times:** at most 41 seconds until a file was seen, because of the freeze, and
+  1 second after the launch. The large file was not read before it was complete.
+- **Folder access:** version 2 showed "Access restored" without choosing the folder again.
+
+**This does not pass E1 or E5.** The simulation had no iCloud, no files without content,
+no real sleep, no restart and no macOS check of a downloaded app. In an earlier try, the VM
+also kept the access after a change of the signature, so it cannot show that the signature
+matters. What is known about iCloud Drive from other sources is in
+[How iCloud Drive behaves](icloud-drive.md).
 
 ## Limits to keep in mind
 
