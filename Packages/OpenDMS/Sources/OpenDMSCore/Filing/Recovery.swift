@@ -16,6 +16,10 @@ public enum RecoveryOutcome: Equatable, Sendable {
     /// The document or folder is at neither place, or cannot be seen there. The paths are for a
     /// warning.
     case neitherFound(JournalID, source: String, target: String)
+    /// After a restart of the Mac, the document or folder is where it was before this move,
+    /// although the move was `done`. This one and all newer ones are `notMoved` now, the index is
+    /// right again, and the document is in review.
+    case foundAtOldPlace(JournalID)
 }
 
 /// The store failed for at least one entry, which is still planned.
@@ -24,6 +28,27 @@ public struct RecoveryInterrupted: Error {
     public let outcomes: [RecoveryOutcome]
     /// The first error of the store.
     public let underlyingError: any Error
+}
+
+/// What one run of recovery has found out so far.
+struct RecoveryReport {
+    private(set) var outcomes: [RecoveryOutcome] = []
+    /// The first one.
+    private(set) var storeError: (any Error)?
+
+    /// One problem must not stop the others, and the store keeps note of what is not done.
+    ///
+    /// - Returns: `nil` after a problem.
+    mutating func attempt<Value>(_ work: (inout [RecoveryOutcome]) async throws -> Value) async -> Value? {
+        do {
+            return try await work(&outcomes)
+        } catch is FileStoreError, is FilingError {
+            return nil
+        } catch {
+            storeError = storeError ?? error
+            return nil
+        }
+    }
 }
 
 /// Closes the journal entries that a crash left behind. Runs at launch, before anything else.
@@ -44,33 +69,56 @@ public struct Recovery: Sendable {
         finder = FileFinder(files: files, store: store, roots: roots)
     }
 
+    /// Also checks every finished move once after a restart of the Mac, see `FinishedMoveCheck`.
+    ///
     /// An entry stays planned and has no outcome if its file or a folder has to be downloaded
     /// first, if a file changes at this moment, or if library or inbox disappear meanwhile. Run
     /// this again later. Anything else closes it, because an open entry blocks its document and
-    /// every folder rename.
+    /// every folder rename. A finished move that cannot be checked now waits for the next run and
+    /// blocks nothing.
     ///
     /// - Throws: `RecoveryInterrupted` if the store fails for an entry, but only after all others
-    ///   and with their outcomes. Before the first entry, `FilingError.store` if library or inbox
-    ///   is not there or cannot be read, or the error of the store itself.
+    ///   and with their outcomes. Before the first entry, the error of the store itself, or
+    ///   `FilingError.store` if an entry is planned, but library or inbox is not there or cannot
+    ///   be read.
     public func run() async throws -> [RecoveryOutcome] {
         try await filer.exclusively {
-            let entries = try store.plannedEntries()
-            if entries.isEmpty { return [] }
-            try finder.checkRoots()
-            var outcomes: [RecoveryOutcome] = []
-            var storeError: (any Error)?
-            for entry in entries {
-                // One problem must not stop the others, and `planned` keeps note of it.
-                do {
-                    outcomes.append(try await settle(entry))
-                } catch is FileStoreError, is FilingError {
-                    continue
-                } catch {
-                    storeError = storeError ?? error
-                }
+            let planned = try store.plannedEntries(), finished = try store.entriesToCheck()
+            if planned.isEmpty && finished.isEmpty { return [] }
+            do { try finder.checkRoots() } catch is FileStoreError where planned.isEmpty { return [] }
+
+            var report = RecoveryReport()
+            func settleAll(_ entries: [JournalEntry]) async {
+                for entry in entries { _ = await report.attempt { $0.append(try await settle(entry)) } }
             }
-            if let storeError { throw RecoveryInterrupted(outcomes: outcomes, underlyingError: storeError) }
+            // An interrupted move is settled before the finished ones of the same item, because
+            // it says where the item is. Folders come before the documents in them.
+            let check = FinishedMoveCheck(store: store, roots: roots, filer: filer, finder: finder)
+            let interrupted = Set(planned.map(\.documentID))
+            let moves = finished.filter { $0.documentID != nil }
+            await settleAll(planned.filter { $0.documentID == nil })
+            let foldersAreKnown = await check.checkFolders(finished.filter { $0.documentID == nil }, &report)
+            await check.checkDocuments(
+                moves.filter { !interrupted.contains($0.documentID) }, foldersAreKnown: foldersAreKnown, &report)
+            await settleAll(planned.filter { $0.documentID != nil })
+            await check.checkDocuments(
+                moves.filter { interrupted.contains($0.documentID) }, foldersAreKnown: foldersAreKnown, &report)
+
+            let outcomes = withoutNeedlessWarnings(report.outcomes, planned, finished)
+            if let error = report.storeError { throw RecoveryInterrupted(outcomes: outcomes, underlyingError: error) }
             return outcomes
+        }
+    }
+
+    /// If a finished move was lost, an interrupted one on top of it finds nothing at both of its
+    /// places. The item is not gone, it was found at an older place.
+    private func withoutNeedlessWarnings(
+        _ outcomes: [RecoveryOutcome], _ planned: [JournalEntry], _ finished: [JournalEntry]
+    ) -> [RecoveryOutcome] {
+        let found = Set(finished.filter { outcomes.contains(.foundAtOldPlace($0.id)) }.map(\.itemID))
+        return outcomes.filter { outcome in
+            guard case .neitherFound(let id, _, _) = outcome else { return true }
+            return !planned.contains { $0.id == id && found.contains($0.itemID) }
         }
     }
 
@@ -87,7 +135,7 @@ public struct Recovery: Sendable {
             if entry.documentID == nil {
                 _ = try await filer.completeRename(entry, as: item)
             } else {
-                _ = try await filer.completeMove(entry, as: item, sha256: try await currentChecksum(of: item, entry))
+                _ = try await filer.completeMove(entry, as: item, sha256: try await finder.currentChecksum(of: item, entry))
             }
             return .completed(entry.id)
         case .source:
@@ -172,7 +220,7 @@ public struct Recovery: Sendable {
 
     private func reprocess(_ entry: JournalEntry) throws -> RecoveryOutcome {
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
-        if document.reasons.contains(.returnedByUndo) {
+        if document.reasons.contains(where: { [.returnedByUndo, .foundAtOldPlace].contains($0) }) {
             // Processing it again could file it automatically. That is up to the user.
             document.state = .review
             try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
@@ -250,33 +298,13 @@ public struct Recovery: Sendable {
         // directory knows its real name. Two names are a hard link.
         let folders = try [source, target].map { try files.entry(at: $0.deletingLastPathComponent())?.fileID }
         guard folders[0] == folders[1] else { return .both }
-        let names = try files.list(target.deletingLastPathComponent())
-            .filter { $0.fileID == item.fileID }.map { composedName($0.url) }
+        let names = try finder.names(of: item, beside: target)
         if names.count > 1 { return .both }
-        return names.first?.unicodeScalars.elementsEqual(composedName(target).unicodeScalars) == true ? .target(item) : .source
+        return names == [finder.composedName(target)] ? .target(item) : .source
     }
-
-    private func composedName(_ url: URL) -> String { url.lastPathComponent.precomposedStringWithCanonicalMapping }
 
     private func hasID(_ item: FileEntry, of entry: JournalEntry) -> Bool {
         item.fileID == entry.fileID && item.isDirectory == (entry.documentID == nil)
-    }
-
-    /// The document may have been edited since the entry was written. If its content is only in
-    /// iCloud or cannot be read, it counts as unchanged with the same size. Otherwise this is
-    /// `nil`, and the next move computes it.
-    private func currentChecksum(of item: FileEntry, _ entry: JournalEntry) async throws -> String? {
-        let known = item.size == entry.size ? entry.sha256 : nil
-        if !item.isLocal { return known }
-        let sha256: String
-        do {
-            sha256 = try await files.sha256(of: item.url)
-        } catch let error as FileStoreError where error != .notFound && error != .notLocal {
-            return known
-        }
-        // Size and checksum have to belong together. The next run tries again.
-        guard try files.entry(at: item.url) == item else { throw FilingError.contentChanged }
-        return sha256
     }
 
     /// - Parameter item: Has another file ID, so it can also be the file of another document.

@@ -107,6 +107,87 @@ private func entry(
     #expect(try store.journal(for: file.id) == [done])
 }
 
+/// A move is checked once after the Mac was started again, however long ago it was.
+@Test func notesFinishedMovesUntilTheyWereChecked() throws {
+    let library = try TestLibrary(), store = library.store
+    var file = document(.inbox(name: "a.pdf"))
+    try store.save(file)
+    let entries = try (1...3).map { try store.append(entry(file, to: .folder(library.a.id, path: "\($0).pdf"))) }
+    for (entry, state) in zip(entries, [JournalEntry.State.done, .failed, .done]) {
+        try store.finish(entry.id, state: state, document: nil, folder: nil)
+    }
+    #expect(try store.entriesToCheck().isEmpty)
+    #expect(try library.reopenedStore().entriesToCheck().isEmpty)
+    let later = try library.restartedStore()
+    #expect(try later.entriesToCheck().map(\.id) == [entries[2].id, entries[0].id])
+
+    let journal = try store.journal(for: file.id)
+    file.state = .missing
+    // The second one has no note, so nothing changes at all.
+    #expect(throws: SQLiteStore.Failure.notToCheck) {
+        try later.finishCheck(
+            of: [entries[2].id], notMoved: [entries[2].id, entries[1].id], document: file, folder: nil)
+    }
+    #expect(throws: SQLiteStore.Failure.notToCheck) {
+        try later.finishCheck(of: [entries[2].id, entries[1].id], notMoved: [entries[2].id], document: file, folder: nil)
+    }
+    #expect(try store.journal(for: file.id) == journal && store.document(file.id)?.state == .filed)
+    #expect(try later.entriesToCheck().count == 2)
+
+    try later.finishCheck(of: entries.map(\.id).filter { $0 != entries[1].id }, notMoved: [entries[2].id], document: file, folder: nil)
+    #expect(try later.entriesToCheck().isEmpty)
+    #expect(try store.document(file.id) == file)
+    var expected = journal
+    expected[0].state = .notMoved
+    #expect(try store.journal(for: file.id) == expected)
+    // Without its note, an entry is closed for good.
+    #expect(throws: SQLiteStore.Failure.notToCheck) {
+        try later.finishCheck(of: [], notMoved: [entries[0].id], document: nil, folder: nil)
+    }
+}
+
+/// If nobody knows when a move was finished, or if the Mac was restarted, it has to be checked.
+@Test func checksEverythingIfTheBootSessionIsUnknown() throws {
+    let library = try TestLibrary(), url = library.root.appending(path: "database/openDMS.sqlite")
+    let file = document(.inbox(name: "a.pdf"))
+    try library.store.save(file)
+    let unknown = try SQLiteStore(url: url, bootSession: nil)
+    defer { try? unknown.database.close() }
+    for store in [library.store, unknown] {
+        let planned = try store.append(entry(file, to: .folder(library.a.id, path: "x.pdf")))
+        try store.finish(planned.id, state: .done, document: nil, folder: nil)
+    }
+    #expect(try unknown.entriesToCheck().count == 2)
+    #expect(try library.store.entriesToCheck().count == 1)
+    #expect(try library.restartedStore().entriesToCheck().count == 2)
+}
+
+@Test func knowsTheBootSession() throws {
+    let session = try #require(BootSession.current())
+    #expect(UUID(uuidString: session) != nil && BootSession.current() == session)
+}
+
+/// Moves from before version 2 have no note, and everything else stays.
+@Test func opensADatabaseOfVersion1() throws {
+    let url = URL.temporaryDirectory.appending(path: "SQLiteStoreTests-\(UUID().uuidString).sqlite")
+    defer { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path() + end) } }
+    let old = try DatabasePool(path: url.path())
+    try Schema.migrator.migrate(old, upTo: "v1")
+    try old.write { db in
+        try db.execute(sql: """
+            INSERT INTO folder VALUES (1, '\(UUID())', 'A', NULL, '', 0, 1);
+            INSERT INTO journal SELECT 1, '\(UUID())', 'folderRename', 'user', NULL, id, 'library', NULL, 'B', 'library', NULL,
+                'A', 5, 0, NULL, NULL, 'done', 0, 0 FROM folder;
+            """)
+    }
+    try old.close()
+    let store = try SQLiteStore(url: url, bootSession: nil)
+    defer { try? store.database.close() }
+    #expect(try store.folders().map(\.path) == ["A"])
+    #expect(try store.journal(before: nil, limit: 9).map(\.state) == [.done])
+    #expect(try store.entriesToCheck().isEmpty)
+}
+
 @Test func neverDeletesFromTheJournal() throws {
     let library = try TestLibrary()
     _ = try library.store.append(entry(nil, to: .library(path: "C"), folderID: library.a.id, kind: .folderRename))

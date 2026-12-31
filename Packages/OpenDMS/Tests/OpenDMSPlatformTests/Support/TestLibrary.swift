@@ -44,6 +44,13 @@ final class TestLibrary: Sendable {
         return store
     }
 
+    /// The Mac was started again, so the moves that are `done` have to be checked.
+    func restartedStore() throws -> SQLiteStore {
+        let store = try SQLiteStore(url: databaseURL, bootSession: UUID().uuidString)
+        opened.withLock { $0.append(store) }
+        return store
+    }
+
     /// Every call is one second later.
     @Sendable func tick() -> Date {
         Date(timeIntervalSinceReferenceDate: seconds.withLock { $0 += 1; return Double($0) })
@@ -294,6 +301,12 @@ struct PoweredStore: Store {
         try power.use("finish \(state)")
         if state == refusedState { throw Power.Cut() }
         try base.finish(id, state: state, document: document, folder: folder)
+    }
+    func entriesToCheck() throws -> [JournalEntry] { try power.use(); return try base.entriesToCheck() }
+    func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folder: Folder?) throws {
+        try power.use()
+        if notMoved.isEmpty == false, refusedState == .notMoved { throw Power.Cut() }
+        try base.finishCheck(of: entries, notMoved: notMoved, document: document, folder: folder)
     }
     func plannedEntries() throws -> [JournalEntry] { try power.use(); return try base.plannedEntries() }
     func journal(for document: DocumentID) throws -> [JournalEntry] { try power.use(); return try base.journal(for: document) }

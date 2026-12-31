@@ -5,6 +5,7 @@ enum Schema {
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { try $0.execute(sql: v1) }
+        migrator.registerMigration("v2") { try $0.execute(sql: v2) }
         return migrator
     }
 
@@ -114,5 +115,13 @@ enum Schema {
         BEGIN
             SELECT RAISE(ABORT, 'Journal entries are never deleted');
         END;
+        """
+
+    /// A row disappears when its move was checked.
+    private static let v2 = """
+        CREATE TABLE finished_move (
+            entry_id TEXT PRIMARY KEY REFERENCES journal (id),
+            boot_session TEXT               -- in which it was finished, nothing if unknown
+        );
         """
 }

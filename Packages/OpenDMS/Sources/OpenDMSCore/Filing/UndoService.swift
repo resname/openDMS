@@ -61,13 +61,8 @@ public struct UndoService: Sendable {
 
     /// Where the source of the entry is now. The journal keeps the old location.
     private func target(of entry: JournalEntry) throws -> Location {
-        var newer: [JournalEntry] = []
-        _ = try store.firstEntry {
-            if $0.sequence > entry.sequence { newer.append($0) }
-            return $0.sequence <= entry.sequence
-        }
         let folders = try store.folders()
-        let location = FolderRenames(newer).currentLocation(of: entry.source, folders)
+        let location = FolderRenames(try store.entries(after: entry.sequence)).currentLocation(of: entry.source, folders)
         guard let url = roots.url(for: location, folders: folders),
               let place = RelativePath(of: location, folders: folders)
         else { return location }

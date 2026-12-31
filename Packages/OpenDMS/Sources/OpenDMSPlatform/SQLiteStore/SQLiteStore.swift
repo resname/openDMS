@@ -8,10 +8,13 @@ public final class SQLiteStore: Store {
         /// The journal entry does not exist or is closed already.
         case notPlanned
         case unreadable(column: String)
+        /// The journal entry has no note for a check.
+        case notToCheck
     }
 
     let database: DatabasePool
     private let clock: @Sendable () -> Date
+    private let bootSession: String?
 
     /// Opens or creates the database.
     ///
@@ -19,7 +22,11 @@ public final class SQLiteStore: Store {
     ///   - url: In a folder that exists. Never in the library, because iCloud can damage a
     ///     database that is in use.
     ///   - clock: For the time at which a journal entry is closed.
-    public init(url: URL, clock: @escaping @Sendable () -> Date = { Date() }) throws {
+    ///   - bootSession: Tells `entriesToCheck` which moves were finished before the Mac was
+    ///     restarted. If it is unknown, all of them could be.
+    public init(
+        url: URL, clock: @escaping @Sendable () -> Date = { Date() }, bootSession: String? = BootSession.current()
+    ) throws {
         var configuration = Configuration()
         configuration.busyMode = .timeout(10)
         configuration.prepareDatabase { db in
@@ -29,6 +36,7 @@ public final class SQLiteStore: Store {
         }
         database = try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration)
         self.clock = clock
+        self.bootSession = bootSession
         // GRDB chooses NORMAL for WAL when it opens the pool. Then a power failure could undo
         // the entry of a move that happened. Only the one writing connection matters.
         try database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
@@ -143,12 +151,48 @@ public final class SQLiteStore: Store {
         try database.write { db in
             try Self.change(
                 id, ["state": state.rawValue, "finished_at": clock().timeIntervalSinceReferenceDate], db)
-            if let document { try Self.save(document, db) }
-            if let folder {
-                let change = FolderPathChange(of: folder, in: try Self.folders(db))
-                try Self.save(folder, db)
-                if let change { try Self.apply(change, db) }
+            if state == .done {
+                try Self.insert(
+                    into: "finished_move", ["entry_id": id.rawValue.uuidString, "boot_session": bootSession], db)
             }
+            try Self.save(document, folder, db)
+        }
+    }
+
+    public func entriesToCheck() throws -> [JournalEntry] {
+        try entries(
+            """
+            WHERE id IN (SELECT entry_id FROM finished_move WHERE :current IS NULL OR boot_session IS NOT :current)
+            ORDER BY sequence DESC
+            """, ["current": bootSession])
+    }
+
+    public func finishCheck(
+        of entries: [JournalID], notMoved: [JournalID], document: Document?, folder: Folder?
+    ) throws {
+        try database.write { db in
+            for id in notMoved {
+                try db.execute(
+                    sql: """
+                        UPDATE journal SET state = 'notMoved'
+                        WHERE id = ? AND state = 'done' AND id IN (SELECT entry_id FROM finished_move)
+                        """, arguments: [id.rawValue.uuidString])
+                guard db.changesCount == 1 else { throw Failure.notToCheck }
+            }
+            for id in entries {
+                try db.execute(sql: "DELETE FROM finished_move WHERE entry_id = ?", arguments: [id.rawValue.uuidString])
+                guard db.changesCount == 1 else { throw Failure.notToCheck }
+            }
+            try Self.save(document, folder, db)
+        }
+    }
+
+    private static func save(_ document: Document?, _ folder: Folder?, _ db: Database) throws {
+        if let document { try save(document, db) }
+        if let folder {
+            let change = FolderPathChange(of: folder, in: try folders(db))
+            try save(folder, db)
+            if let change { try apply(change, db) }
         }
     }
 

@@ -21,8 +21,17 @@ public protocol Store: Sendable {
     /// Closes a planned entry and saves what changed with it, all or nothing. Throws if the
     /// entry is not `planned` anymore.
     ///
-    /// If `folder` has a new path, everything inside moves along: see `FolderPathChange`.
+    /// If `folder` has a new path, everything inside moves along: see `FolderPathChange`. An
+    /// entry that becomes `done` is noted for `entriesToCheck`.
     func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws
+    /// Newest first: the moves that were `done` before the Mac was restarted. A power failure
+    /// can have undone them on the disk. Each one is returned until `finishCheck` ends its check.
+    func entriesToCheck() throws -> [JournalEntry]
+    /// Ends the check of finished moves and saves what changed with them, all or nothing.
+    ///
+    /// - Parameter notMoved: Those of the entries that did not reach the disk. This is the only
+    ///   way to change a closed entry. Throws if one is not noted for a check anymore.
+    func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folder: Folder?) throws
     /// Oldest first.
     func plannedEntries() throws -> [JournalEntry]
     /// Newest first.
@@ -41,5 +50,15 @@ extension Store {
             guard let last = entries.last else { return nil }
             sequence = last.sequence
         }
+    }
+
+    /// Newest first.
+    func entries(after sequence: Int64) throws -> [JournalEntry] {
+        var newer: [JournalEntry] = []
+        _ = try firstEntry {
+            if $0.sequence > sequence { newer.append($0) }
+            return $0.sequence <= sequence
+        }
+        return newer
     }
 }

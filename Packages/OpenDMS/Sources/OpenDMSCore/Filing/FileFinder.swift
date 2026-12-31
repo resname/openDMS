@@ -48,6 +48,33 @@ struct FileFinder: Sendable {
         for root in [roots.library, roots.inbox] { _ = try list(root) }
     }
 
+    /// The names of an item in the folder of a place, composed. More than one means hard links.
+    ///
+    /// On most volumes, upper and lower case do not count, and a place finds an item that is
+    /// called a little differently. The directory knows its real name.
+    func names(of item: FileEntry, beside place: URL) throws -> [String] {
+        try files.list(place.deletingLastPathComponent()).filter { $0.fileID == item.fileID }.map { composedName($0.url) }
+    }
+
+    func composedName(_ url: URL) -> String { url.lastPathComponent.precomposedStringWithCanonicalMapping }
+
+    /// The document may have been edited since the entry was written. If its content is only in
+    /// iCloud or cannot be read, it counts as unchanged with the same size. Otherwise this is
+    /// `nil`, and the next move computes it.
+    func currentChecksum(of item: FileEntry, _ entry: JournalEntry) async throws -> String? {
+        let known = item.size == entry.size ? entry.sha256 : nil
+        if !item.isLocal { return known }
+        let sha256: String
+        do {
+            sha256 = try await files.sha256(of: item.url)
+        } catch let error as FileStoreError where error != .notFound && error != .notLocal {
+            return known
+        }
+        // Size and checksum have to belong together. The next run tries again.
+        guard try files.entry(at: item.url) == item else { throw FilingError.contentChanged }
+        return sha256
+    }
+
     // MARK: Searching
 
     /// The file of a document: the one with its file ID, wherever it is. If that exists nowhere,

@@ -85,12 +85,12 @@ func leavesCorrectionsAndUndosInPlace(kind: JournalEntry.Kind) async throws {
 }
 
 /// Such a document is never filed automatically, so it must not become `pending`.
-@Test(arguments: [JournalEntry.Trigger.user, .automatic])
-func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger) async throws {
+@Test(arguments: [JournalEntry.Trigger.user, .automatic], [ReviewReason.returnedByUndo, .foundAtOldPlace])
+func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger, reason: ReviewReason) async throws {
     let library = try TestLibrary()
     let id = try await library.addDocument()
     var document = try #require(try library.store.document(id))
-    document.reasons = [.returnedByUndo]
+    document.reasons = [reason]
     try library.store.save(document)
     let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"), trigger: trigger)
     try Data("changed".utf8).write(to: library.inbox.appending(path: "Scan 1.pdf"))

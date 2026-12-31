@@ -128,19 +128,16 @@ public actor Filer {
     func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) async throws -> Document {
         try await flush(entry)
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
-        document.location = entry.target
+        document.place(at: entry.target)
         document.fileID = file.fileID
         document.size = file.size
         document.sha256 = sha256
-        document.folderID = nil
-        if case .inbox = entry.target {
+        if entry.target.isInInbox {
             document.state = .review
             document.reasons = [.returnedByUndo]
-            document.filedAt = nil
         } else {
             document.state = .filed
             document.reasons = []
-            if case .folder(let folder, _) = entry.target { document.folderID = folder }
             if entry.kind == .filing || document.filedAt == nil { document.filedAt = clock() }
         }
         try store.finish(entry.id, state: .done, document: document, folder: nil)
@@ -375,6 +372,15 @@ public actor Filer {
         document.state = .review
         if !document.reasons.contains(reason) { document.reasons.append(reason) }
         return document
+    }
+}
+
+extension Document {
+    /// Sets the location and what follows from it.
+    mutating func place(at location: Location) {
+        self.location = location
+        folderID = if case .folder(let folder, _) = location { folder } else { nil }
+        if location.isInInbox { filedAt = nil }
     }
 }
 
