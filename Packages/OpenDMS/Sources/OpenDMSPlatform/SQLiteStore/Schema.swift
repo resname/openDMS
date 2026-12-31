@@ -6,6 +6,7 @@ enum Schema {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { try $0.execute(sql: v1) }
         migrator.registerMigration("v2") { try $0.execute(sql: v2) }
+        migrator.registerMigration("v3") { try $0.execute(sql: v3) }
         return migrator
     }
 
@@ -124,4 +125,44 @@ enum Schema {
             boot_session TEXT               -- in which it was finished, nothing if unknown
         );
         """
+
+    /// Fills the search index, which nothing used before. Prefixes get an index of their own,
+    /// because every search looks for them.
+    ///
+    /// `document_content` is what belongs into the index, so that there is only one rule for it.
+    private static let v3 = """
+        DROP TABLE document_search;
+        CREATE VIRTUAL TABLE document_search USING fts5 (
+            text, title, sender, type, tags, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3'
+        );
+        -- In how many documents a word occurs.
+        CREATE VIRTUAL TABLE document_word USING fts5vocab (document_search, row);
+
+        CREATE VIEW document_content AS
+        SELECT
+            number, id,
+            \(searchable("""
+                (SELECT group_concat(text, char(10) ORDER BY page) FROM document_text WHERE document_id = document.id)
+                """)) AS text,
+            \(searchable("title")) AS title,
+            \(searchable("sender")) AS sender,
+            \(searchable("type")) AS type,
+            \(searchable("(SELECT group_concat(value, ', ') FROM json_each(iif(json_valid(tags), tags, '[]')))")) AS tags
+        FROM document;
+
+        INSERT INTO document_search (rowid, text, title, sender, type, tags)
+        SELECT number, text, title, sender, type, tags FROM document_content;
+        """
+
+    /// Without soft hyphens, which would divide a word, and with `ss` for `ß`, because FTS5 has no
+    /// rule for it. The combining mark after `ss` makes no difference for FTS5. It shows where an
+    /// excerpt has to get its `ß` back. Part of version 3, so it never changes.
+    private static func searchable(_ text: String) -> String {
+        "replace(replace(replace(coalesce(\(text), ''), char(173), ''), 'ß', 'ss' || char(817)), 'ẞ', 'SS' || char(817))"
+    }
+
+    /// Takes back what the index did to the text.
+    static func original(_ searchable: String) -> String {
+        searchable.replacing("ss\u{331}", with: "ß").replacing("SS\u{331}", with: "ẞ")
+    }
 }

@@ -17,10 +17,12 @@ public struct CalendarDate: Hashable, Comparable, Codable, Sendable {
 
     /// Reads exactly `YYYY-MM-DD`.
     public init?(iso: String) {
-        guard let match = iso.wholeMatch(of: /([0-9]{4})-([0-9]{2})-([0-9]{2})/),
-              let year = Int(match.1), let month = Int(match.2), let day = Int(match.3)
-        else { return nil }
-        self.init(year: year, month: month, day: day)
+        // Without a regular expression, because the index reads thousands of dates at once.
+        let parts = iso.utf8.split(separator: UInt8(ascii: "-"), omittingEmptySubsequences: false)
+        let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+        guard parts.map(\.count) == [4, 2, 2], parts.joined().allSatisfy(digits.contains) else { return nil }
+        let numbers = parts.map { $0.reduce(0) { $0 * 10 + Int($1 - digits.lowerBound) } }
+        self.init(year: numbers[0], month: numbers[1], day: numbers[2])
     }
 
     /// The day of a moment, as a clock in the time zone shows it.

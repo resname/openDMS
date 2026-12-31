@@ -119,7 +119,211 @@ public final class SQLiteStore: Store {
             "filed_at": document.filedAt?.timeIntervalSinceReferenceDate,
         ]
         values.merge(columns(for: document.location, "location")) { $1 }
+        // Indexing a long text again takes time, and most changes are about the place.
+        let indexed = values.filter { ["id", "type", "sender", "title", "tags"].contains($0.key) }
+        let isUnchanged = try Row.fetchOne(
+            db, sql: "SELECT 1 FROM document WHERE \(indexed.keys.map { "\($0) IS :\($0)" }.joined(separator: " AND "))",
+            arguments: StatementArguments(indexed)) != nil
         try upsert(into: "document", values, db)
+        if !isUnchanged { try index(document.id, db) }
+    }
+
+    // MARK: Text and search
+
+    public func saveText(_ pages: [PageText], for id: DocumentID) throws {
+        try database.write { db in
+            try db.execute(sql: "DELETE FROM document_text WHERE document_id = ?", arguments: [id.rawValue.uuidString])
+            for page in pages {
+                try Self.insert(into: "document_text", [
+                    "document_id": id.rawValue.uuidString, "page": page.page, "text": page.text,
+                    "source": page.source.rawValue,
+                ], db)
+            }
+            try Self.index(id, db)
+        }
+    }
+
+    public func text(of id: DocumentID) throws -> [PageText] {
+        try database.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT * FROM document_text WHERE document_id = ? ORDER BY page",
+                arguments: [id.rawValue.uuidString]
+            ).map { PageText(page: try $0.value("page"), text: try $0.value("text"), source: try $0.value("source")) }
+        }
+    }
+
+    public func search(_ query: String, limit: Int) throws -> [SearchHit] {
+        try database.read { db in
+            // Each part becomes words exactly as in the index, so nothing in it can be an operator.
+            // `T-Mobile` stays together, and only its last word can be longer.
+            let parts = try query.split(whereSeparator: \.isWhitespace)
+                .map { try Self.words(in: String($0), db).joined(separator: " ") }.filter { !$0.isEmpty }
+            guard !parts.isEmpty else { return [] }
+            return try Row.fetchAll(
+                db, sql: """
+                    SELECT document.id, found.excerpt FROM (
+                        SELECT rowid AS number, rank AS place,
+                            snippet(document_search, -1, :start, :end, '…', 16) AS excerpt
+                        FROM document_search
+                        WHERE document_search MATCH :query AND rank MATCH 'bm25(1.0, 5.0, 5.0, 2.0, 3.0)'
+                        ORDER BY rank LIMIT :limit
+                    ) AS found JOIN document ON document.number = found.number ORDER BY found.place, found.number
+                    """,
+                arguments: [
+                    "start": String(Mark.start), "end": String(Mark.end),
+                    "query": parts.map { "\"\($0)\"*" }.joined(separator: " AND "), "limit": max(limit, 0),
+                ]
+            ).map { row in
+                SearchHit(documentID: DocumentID(rawValue: try row.value("id")), excerpt: Self.excerpt(try row.value("excerpt")))
+            }
+        }
+    }
+
+    /// Characters that no text can contain, because Unicode reserves them for uses like this.
+    private enum Mark {
+        static let start = Unicode.Scalar(0xFDD0 as UInt32)!, end = Unicode.Scalar(0xFDD1 as UInt32)!
+    }
+
+    private static func excerpt(_ marked: String) -> AttributedString {
+        let scalars = Schema.original(marked.split(whereSeparator: \.isWhitespace).joined(separator: " ")).unicodeScalars
+        var excerpt = AttributedString(), isFound = false
+        for part in scalars.split(
+            omittingEmptySubsequences: false, whereSeparator: { $0 == Mark.start || $0 == Mark.end }
+        ) {
+            var run = AttributedString(String(part))
+            if isFound { run.inlinePresentationIntent = .stronglyEmphasized }
+            excerpt += run
+            isFound.toggle()
+        }
+        return excerpt
+    }
+
+    private static func index(_ id: DocumentID, _ db: Database) throws {
+        try db.execute(
+            sql: """
+                DELETE FROM document_search WHERE rowid = (SELECT number FROM document WHERE id = :id);
+                INSERT INTO document_search (rowid, text, title, sender, type, tags)
+                SELECT number, text, title, sender, type, tags FROM document_content WHERE id = :id;
+                """, arguments: ["id": id.rawValue.uuidString])
+    }
+
+    /// As in the index: in lower case, without diacritics, and with `ss` for `ß`.
+    private static func words(in text: String, _ db: Database) throws -> [String] {
+        try db.makeTokenizer(.unicode61(diacritics: .remove))
+            .tokenize(document: text.replacing("ß", with: "ss").replacing("ẞ", with: "ss")).map(\.token)
+    }
+
+    // MARK: Learning
+
+    public func save(_ suggestion: StoredSuggestion) throws {
+        try database.write { db in
+            try Self.insert(into: "suggestion", [
+                "document_id": suggestion.documentID.rawValue.uuidString, "answer": try suggestion.suggestion.map(JSON.text),
+                "model_id": suggestion.modelID, "prompt_version": suggestion.promptVersion, "seconds": suggestion.seconds,
+                "created_at": suggestion.createdAt.timeIntervalSinceReferenceDate,
+            ], db)
+        }
+    }
+
+    public func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion? {
+        try database.read { db in
+            try Row.fetchOne(
+                db, sql: "SELECT * FROM suggestion WHERE document_id = ? ORDER BY number DESC LIMIT 1",
+                arguments: [id.rawValue.uuidString]
+            ).map { row in
+                StoredSuggestion(
+                    documentID: id, suggestion: try (row.optional("answer") as String?).map { _ in try row.json("answer") },
+                    modelID: try row.value("model_id"), promptVersion: try row.value("prompt_version"),
+                    seconds: try row.value("seconds"),
+                    createdAt: Date(timeIntervalSinceReferenceDate: try row.value("created_at")))
+            }
+        }
+    }
+
+    public func save(_ decision: Decision) throws {
+        try database.write { db in
+            try Self.insert(into: "decision", [
+                "document_id": decision.documentID.rawValue.uuidString, "folder_id": decision.folderID.rawValue.uuidString,
+                "metadata": try JSON.text(decision.metadata), "folder_correct": decision.folderCorrect,
+                "date_correct": decision.dateCorrect, "sender_correct": decision.senderCorrect,
+                "decided_at": decision.decidedAt.timeIntervalSinceReferenceDate, "is_active": decision.isActive,
+            ], db)
+        }
+    }
+
+    /// The numbers of the decisions that count, see `Decision.isActive`. Found out when reading,
+    /// so that nothing that moves a document has to think of it: undo, recovery after a crash, or the
+    /// check after a restart.
+    private static let counting = """
+        SELECT max(decision.number) FROM decision JOIN document ON document.id = decision.document_id
+        WHERE decision.is_active AND document.state IN ('filed', 'missing')
+            AND document.location_kind = 'folder' AND document.location_folder_id = decision.folder_id
+            AND NOT EXISTS (
+                SELECT 1 FROM journal WHERE journal.document_id = document.id AND journal.cause = 'automatic'
+                    AND journal.state = 'done' AND journal.created_at > decision.decided_at)
+        GROUP BY decision.document_id
+        """
+
+    public func decisions() throws -> [Decision] {
+        try database.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT *, number IN (\(Self.counting)) AS counts FROM decision ORDER BY number"
+            ).map { row in
+                Decision(
+                    documentID: DocumentID(rawValue: try row.value("document_id")),
+                    folderID: FolderID(rawValue: try row.value("folder_id")), metadata: try row.json("metadata"),
+                    folderCorrect: try row.value("folder_correct"), dateCorrect: try row.value("date_correct"),
+                    senderCorrect: try row.value("sender_correct"),
+                    decidedAt: Date(timeIntervalSinceReferenceDate: try row.value("decided_at")),
+                    isActive: try row.value("counts"))
+            }
+        }
+    }
+
+    public func confirmedFilings() throws -> [ConfirmedFiling] {
+        try database.read { db in
+            try Row.fetchAll(
+                db, sql: """
+                    SELECT document_id, folder_id, metadata ->> '$.sender' AS sender,
+                        metadata ->> '$.documentType' AS type, metadata ->> '$.title' AS title
+                    FROM decision JOIN folder ON folder.id = decision.folder_id AND folder.is_active
+                    WHERE decision.number IN (\(Self.counting)) ORDER BY decision.number DESC
+                    """
+            ).map { row in
+                ConfirmedFiling(
+                    documentID: DocumentID(rawValue: try row.value("document_id")),
+                    folderID: FolderID(rawValue: try row.value("folder_id")), sender: try row.optional("sender"),
+                    documentType: try row.value("type"), title: try row.value("title"))
+            }
+        }
+    }
+
+    public func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
+        try database.read { db in
+            // The beginning says what a document is about, and a long one must not take longer.
+            var words = Set<String>()
+            for word in try Self.words(in: String(text.prefix(10_000)), db)
+            where word.count > 2 && words.count < 400 { words.insert(word) }
+            // A word from every tenth document says little and takes most of the time.
+            let unusual = try String.fetchAll(
+                db, sql: """
+                    SELECT term FROM document_word WHERE term IN (SELECT value FROM json_each(:words))
+                        AND doc <= max(20, (SELECT count(*) FROM document) / 10)
+                    """, arguments: ["words": JSON.text(words.sorted())])
+            guard !unusual.isEmpty else { return [] }
+            return try Row.fetchAll(
+                db, sql: """
+                    SELECT document.id FROM document_search JOIN document ON document.number = document_search.rowid
+                    WHERE document_search MATCH :query AND document.id IN (
+                        SELECT document_id FROM decision JOIN folder ON folder.id = decision.folder_id AND folder.is_active
+                        WHERE decision.number IN (\(Self.counting)))
+                    ORDER BY bm25(document_search), document.number DESC LIMIT :limit
+                    """,
+                arguments: [
+                    "query": "text : (\(unusual.map { "\"\($0)\"" }.joined(separator: " OR ")))", "limit": max(limit, 0),
+                ]
+            ).map { DocumentID(rawValue: try $0.value("id")) }
+        }
     }
 
     // MARK: Journal
@@ -306,7 +510,10 @@ private extension Row {
     }
 
     func json<Value: Decodable>(_ column: String) throws -> Value {
-        try JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        // The error of the decoder can contain parts of the text.
+        guard let value = try? JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        else { throw SQLiteStore.Failure.unreadable(column: column) }
+        return value
     }
 
     func fileID() throws -> UInt64? { (try optional("file_id") as Int64?).map(UInt64.init(bitPattern:)) }

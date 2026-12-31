@@ -41,6 +41,110 @@ public protocol Store: Sendable {
     func journal(for document: DocumentID) throws -> [JournalEntry]
     /// Newest first, only entries older than `sequence`.
     func journal(before sequence: Int64?, limit: Int) throws -> [JournalEntry]
+
+    /// Replaces the text of a document that is saved already, also in the search index. Its metadata
+    /// gets into the index with `save`.
+    func saveText(_ pages: [PageText], for id: DocumentID) throws
+    /// In the order of the pages. Empty if no text was saved.
+    func text(of id: DocumentID) throws -> [PageText]
+    /// Documents in any state that contain every word of the query, or a longer one that starts
+    /// with it, in text, title, sender, type or tags. Best first. Case, diacritics and all other
+    /// characters of the query make no difference.
+    func search(_ query: String, limit: Int) throws -> [SearchHit]
+
+    /// Keeps earlier suggestions for the same document.
+    func save(_ suggestion: StoredSuggestion) throws
+    func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion?
+
+    /// Keeps earlier decisions about the same document, because an undo can bring one back. Can be
+    /// called before the move: a decision counts only while the document is where it says.
+    func save(_ decision: Decision) throws
+    /// Oldest first, also those that do not count.
+    func decisions() throws -> [Decision]
+    /// What the app learns from, newest first: the decisions that count, without folders that the
+    /// user took out of the list.
+    func confirmedFilings() throws -> [ConfirmedFiling]
+    /// The documents of `confirmedFilings` that have the most unusual words in common with the
+    /// text. Best first.
+    func similarFiled(to text: String, limit: Int) throws -> [DocumentID]
+}
+
+public struct SearchHit: Equatable, Sendable {
+    public let documentID: DocumentID
+    /// What was found is `.stronglyEmphasized`.
+    public let excerpt: AttributedString
+
+    public init(documentID: DocumentID, excerpt: AttributedString) {
+        self.documentID = documentID
+        self.excerpt = excerpt
+    }
+}
+
+/// What a model answered.
+public struct StoredSuggestion: Codable, Equatable, Sendable {
+    public let documentID: DocumentID
+    /// `nil` if there was no usable answer.
+    public let suggestion: Suggestion?
+    public let modelID, promptVersion: String
+    public let seconds: Double
+    public let createdAt: Date
+
+    public init(
+        documentID: DocumentID, suggestion: Suggestion?, modelID: String, promptVersion: String, seconds: Double,
+        createdAt: Date
+    ) {
+        self.documentID = documentID
+        self.suggestion = suggestion
+        self.modelID = modelID
+        self.promptVersion = promptVersion
+        self.seconds = seconds
+        self.createdAt = createdAt
+    }
+}
+
+/// What the user confirmed or corrected. Never save one for a document that was filed automatically:
+/// the app would learn from its own mistakes.
+public struct Decision: Codable, Equatable, Sendable {
+    public let documentID: DocumentID
+    public let folderID: FolderID
+    public let metadata: DocumentMetadata
+    /// Whether the suggestion was right without a correction.
+    public let folderCorrect, dateCorrect, senderCorrect: Bool
+    public let decidedAt: Date
+    /// Whether it counts. When reading, the store finds out: it is the newest decision for the
+    /// folder in which the document is filed now, and the document was not filed automatically since.
+    /// So an undone filing does not count, and after an undone correction the decision before it does.
+    public var isActive: Bool
+
+    public init(
+        documentID: DocumentID, folderID: FolderID, metadata: DocumentMetadata, folderCorrect: Bool, dateCorrect: Bool,
+        senderCorrect: Bool, decidedAt: Date, isActive: Bool = true
+    ) {
+        self.documentID = documentID
+        self.folderID = folderID
+        self.metadata = metadata
+        self.folderCorrect = folderCorrect
+        self.dateCorrect = dateCorrect
+        self.senderCorrect = senderCorrect
+        self.decidedAt = decidedAt
+        self.isActive = isActive
+    }
+}
+
+/// Where the user wanted a document. One per document.
+public struct ConfirmedFiling: Equatable, Sendable {
+    public let documentID: DocumentID
+    public let folderID: FolderID
+    public let sender: String?
+    public let documentType, title: String
+
+    public init(documentID: DocumentID, folderID: FolderID, sender: String?, documentType: String, title: String) {
+        self.documentID = documentID
+        self.folderID = folderID
+        self.sender = sender
+        self.documentType = documentType
+        self.title = title
+    }
 }
 
 extension Store {

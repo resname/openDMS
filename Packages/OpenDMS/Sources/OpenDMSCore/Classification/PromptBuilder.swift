@@ -3,7 +3,7 @@ public enum PromptBuilder {
     public static let version = "en-1"
     public static let noFolder = "NONE"
 
-    private static let maxExamples = 3
+    static let maxExamples = 3
 
     public static func instructions(folders: [FolderChoice], examples: [FilingExample]) -> String {
         let folderLines = folders

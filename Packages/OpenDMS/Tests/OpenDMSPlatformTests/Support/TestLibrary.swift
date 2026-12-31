@@ -332,4 +332,19 @@ struct PoweredStore: Store {
         try power.use()
         return try base.journal(before: sequence, limit: limit)
     }
+    func saveText(_ pages: [PageText], for id: DocumentID) throws { try power.use(); try base.saveText(pages, for: id) }
+    func text(of id: DocumentID) throws -> [PageText] { try power.use(); return try base.text(of: id) }
+    func search(_ query: String, limit: Int) throws -> [SearchHit] { try power.use(); return try base.search(query, limit: limit) }
+    func save(_ suggestion: StoredSuggestion) throws { try power.use(); try base.save(suggestion) }
+    func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion? {
+        try power.use()
+        return try base.latestSuggestion(for: id)
+    }
+    func save(_ decision: Decision) throws { try power.use(); try base.save(decision) }
+    func decisions() throws -> [Decision] { try power.use(); return try base.decisions() }
+    func confirmedFilings() throws -> [ConfirmedFiling] { try power.use(); return try base.confirmedFilings() }
+    func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
+        try power.use()
+        return try base.similarFiled(to: text, limit: limit)
+    }
 }
