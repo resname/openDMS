@@ -1,0 +1,345 @@
+import Foundation
+
+public enum FilingError: Error, Equatable {
+    /// The file is not the one that was read. Process it again.
+    case contentChanged
+    case sourceMissing, folderMissing(FolderID), nameTaken, notUndoable, fileNotFound, store(FileStoreError)
+    /// An earlier move was interrupted, and `Recovery` has to close its journal entry first.
+    /// Another move on top could make it impossible to tell what happened.
+    case unfinished(JournalID)
+}
+
+/// Moments at which a crash test ends the process.
+public enum FaultPoint: CaseIterable, Sendable { case afterPlanned, afterRetarget, afterMove, beforeDone }
+
+/// Moves documents and renames folders. Every move is in the journal before it happens.
+///
+/// If something throws, the file is where it was, or its entry is still `planned` and
+/// `Recovery` finds out. There must be only one `Filer` for a library, because it does one
+/// operation at a time, and that is what keeps a folder rename from slipping under a move.
+public actor Filer {
+    private let files: any FileStore
+    private let store: any Store
+    private let roots: Roots
+    private let clock: @Sendable () -> Date
+    private let fault: @Sendable (FaultPoint) -> Void
+
+    private var isBusy = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    /// - Parameter fault: Called at every `FaultPoint`. Only for tests.
+    public init(
+        files: any FileStore, store: any Store, roots: Roots, clock: @escaping @Sendable () -> Date,
+        fault: @escaping @Sendable (FaultPoint) -> Void = { _ in }
+    ) {
+        self.files = files
+        self.store = store
+        self.roots = roots
+        self.clock = clock
+        self.fault = fault
+    }
+
+    /// Files or corrects a document.
+    ///
+    /// - Parameters:
+    ///   - subfolder: One name. Created if it is missing.
+    ///   - name: One name. Gets a suffix if it is taken.
+    ///   - kind: `filing` or `correction`.
+    /// - Throws: `FilingError`, or an error of the store.
+    public func move(
+        _ id: DocumentID, to folder: FolderID, subfolder: String?, name: String,
+        kind: JournalEntry.Kind, trigger: JournalEntry.Trigger
+    ) async throws -> Document {
+        let names = [subfolder, name].compactMap { $0 }
+        guard kind == .filing || kind == .correction, names.allSatisfy({ RelativePath($0)?.names.count == 1 })
+        else { throw FilingError.store(.other(EINVAL)) }
+        let target = Location.folder(folder, path: names.joined(separator: "/").precomposedStringWithCanonicalMapping)
+        return try await exclusively {
+            guard try self.store.folders().contains(where: { $0.id == folder && $0.isActive })
+            else { throw FilingError.folderMissing(folder) }
+            return try await self.perform(id, to: target, kind: kind, trigger: trigger, undoes: nil)
+        }
+    }
+
+    /// Renames the real folder. Documents in it and configured folders below it stay valid.
+    ///
+    /// - Parameter name: One name that `FileNamer.sanitize` would not change.
+    /// - Throws: `FilingError`, or an error of the store.
+    public func renameFolder(_ id: FolderID, to name: String) async throws -> Folder {
+        guard !name.isEmpty, FileNamer.sanitize(name) == name else { throw FilingError.store(.other(EINVAL)) }
+        return try await exclusively { try await self.renameFolder(id, to: name, kind: .folderRename, undoes: nil) }
+    }
+
+    // MARK: One after the other
+
+    /// Runs one operation after all that were asked for before. An actor alone would start
+    /// the next one at every `await`. Must not be called inside itself.
+    func exclusively<Value: Sendable>(_ operation: @Sendable () async throws -> Value) async throws -> Value {
+        if isBusy {
+            // Whoever finishes passes the turn on, so `isBusy` stays true in between.
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        isBusy = true
+        defer {
+            if waiting.isEmpty { isBusy = false } else { waiting.removeFirst().resume() }
+        }
+        do {
+            return try await operation()
+        } catch let error as FileStoreError {
+            throw FilingError.store(error)
+        }
+    }
+
+    // MARK: Documents
+
+    /// Used by UndoService and Recovery. Same steps as `move`, to any location. Only inside
+    /// `exclusively`.
+    ///
+    /// - Parameter repeated: A planned entry of the same document that did not happen.
+    func perform(
+        _ id: DocumentID, to target: Location, kind: JournalEntry.Kind, trigger: JournalEntry.Trigger,
+        undoes: JournalID?, repeating repeated: JournalID? = nil
+    ) async throws -> Document {
+        precondition(isBusy)
+        try roots.check(in: files)
+        try requireNothingUnfinished(for: id, except: repeated)
+        let folders = try store.folders()
+        guard let document = try store.document(id), let source = roots.url(for: document.location, folders: folders)
+        else { throw FilingError.sourceMissing }
+        let (file, sha256) = try await unchangedFile(of: document, at: source)
+        try requireFolder(of: target, folders)
+
+        let planned = try store.append(JournalEntry(
+            id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
+            source: document.location, target: target, fileID: file.fileID, size: file.size, sha256: sha256,
+            undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+        fault(.afterPlanned)
+        let (entry, moved) = try await carryOut(planned, from: source, folders)
+        return try completeMove(entry, as: moved)
+    }
+
+    /// Closes the entry of a move that happened, and updates the document.
+    func completeMove(_ entry: JournalEntry, as file: FileEntry) throws -> Document {
+        guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
+        document.location = entry.target
+        document.fileID = file.fileID
+        document.size = file.size
+        document.sha256 = entry.sha256
+        document.folderID = nil
+        if case .inbox = entry.target {
+            document.state = .review
+            document.reasons = [.returnedByUndo]
+            document.filedAt = nil
+        } else {
+            document.state = .filed
+            document.reasons = []
+            if case .folder(let folder, _) = entry.target { document.folderID = folder }
+            if entry.kind == .filing || document.filedAt == nil { document.filedAt = clock() }
+        }
+        try store.finish(entry.id, state: .done, document: document, folder: nil)
+        return document
+    }
+
+    /// Throws if a move of this document or a folder rename was interrupted.
+    func requireNothingUnfinished(for document: DocumentID, except repeated: JournalID? = nil) throws {
+        let open = try store.plannedEntries().first {
+            $0.id != repeated && ($0.documentID == document || $0.documentID == nil)
+        }
+        if let open { throw FilingError.unfinished(open.id) }
+    }
+
+    /// Asks for the download of a file that is not on the Mac, and throws.
+    func requireLocal(_ file: FileEntry) throws {
+        guard !file.isLocal else { return }
+        // If iCloud refuses, the next attempt asks again.
+        try? files.requestDownload(file.url)
+        throw FileStoreError.notLocal
+    }
+
+    private func unchangedFile(of document: Document, at url: URL) async throws -> (FileEntry, sha256: String) {
+        guard let file = try files.entry(at: url), !file.isDirectory else { throw FilingError.sourceMissing }
+        try requireLocal(file)
+        let sha256: String
+        do { sha256 = try await files.sha256(of: url) } catch FileStoreError.notFound { throw FilingError.sourceMissing }
+        // Unchanged while it was read, and since the document was processed.
+        guard try files.entry(at: url) == file, document.sha256 == nil || document.sha256 == sha256
+        else { throw FilingError.contentChanged }
+        return (file, sha256)
+    }
+
+    // MARK: Folders
+
+    /// Only inside `exclusively`.
+    ///
+    /// - Parameters:
+    ///   - kind: `folderRename`, or `undo`.
+    ///   - repeated: A planned entry of the same folder that did not happen.
+    func renameFolder(
+        _ id: FolderID, to name: String, kind: JournalEntry.Kind, undoes: JournalID?, repeating repeated: JournalID? = nil
+    ) async throws -> Folder {
+        precondition(isBusy)
+        try roots.check(in: files)
+        // Any open move could be one into this folder.
+        if let open = try store.plannedEntries().first(where: { $0.id != repeated }) { throw FilingError.unfinished(open.id) }
+        let folders = try store.folders()
+        guard let folder = folders.first(where: { $0.id == id }), let old = RelativePath(folder.path)
+        else { throw FilingError.folderMissing(id) }
+        guard RelativePath(name)?.names.count == 1, !roots.inboxIsInside(old) else { throw FilingError.store(.other(EINVAL)) }
+        guard let item = try self.folder(at: old) else { throw FilingError.folderMissing(id) }
+        let new = old.parent.appending(name: name)
+        if new == old { return folder }
+        // Also one that is missing on the disk: its documents would seem to be in this folder.
+        let isTaken = folders.contains {
+            $0.id != id && RelativePath($0.path) != old && $0.path.lowercased() == new.text.lowercased()
+        }
+        if isTaken { throw FilingError.nameTaken }
+
+        let planned = try store.append(JournalEntry(
+            id: JournalID(), sequence: 0, kind: kind, trigger: .user, documentID: nil, folderID: id,
+            source: .library(path: old.text), target: .library(path: new.text), fileID: item.fileID, size: item.size,
+            sha256: nil, undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+        fault(.afterPlanned)
+        let (entry, renamed) = try await carryOut(planned, from: item.url, folders)
+        return try completeRename(entry, as: renamed)
+    }
+
+    /// Closes the entry of a rename that happened, and updates the folder.
+    func completeRename(_ entry: JournalEntry, as item: FileEntry) throws -> Folder {
+        guard case .library(let path) = entry.target, let id = entry.folderID,
+              var folder = try store.folders().first(where: { $0.id == id })
+        else { throw FilingError.fileNotFound }
+        folder.path = path
+        folder.fileID = item.fileID
+        try store.finish(entry.id, state: .done, document: nil, folder: folder)
+        return folder
+    }
+
+    /// `nil` if there is no folder. Follows no link on the way, because it could lead out of
+    /// the library.
+    private func folder(at path: RelativePath) throws -> FileEntry? {
+        var item: FileEntry?
+        for count in 1...max(path.names.count, 1) {
+            item = try files.entry(at: path.prefix(count).url(in: roots.library))
+            guard item?.isDirectory == true else { return nil }
+        }
+        return item
+    }
+
+    private func requireFolder(of target: Location, _ folders: [Folder]) throws {
+        switch target {
+        case .inbox: break
+        case .folder(let id, _):
+            guard let path = folders.first(where: { $0.id == id }).flatMap({ RelativePath($0.path) }),
+                  try folder(at: path) != nil
+            else { throw FilingError.folderMissing(id) }
+        case .library(let path):
+            guard let parent = RelativePath(path)?.parent, try parent.names.isEmpty || folder(at: parent) != nil
+            else { throw FileStoreError.notFound }
+        }
+        guard roots.url(for: target, folders: folders) != nil else { throw FileStoreError.other(EINVAL) }
+    }
+
+    /// Creates the folders between a configured folder and the file, normally one for the year.
+    private func createSubfolders(for target: Location, _ folders: [Folder]) throws {
+        guard case .folder(let id, let path) = target, let names = RelativePath(path)?.parent.names,
+              let folder = folders.first(where: { $0.id == id }), var url = RelativePath(folder.path)?.url(in: roots.library)
+        else { return }
+        for name in names {
+            url.append(path: name, directoryHint: .notDirectory)
+            if try files.entry(at: url)?.isDirectory == true { continue }
+            do {
+                try files.createDirectory(url)
+            } catch FileStoreError.nameTaken {
+                // Fine if somebody else was faster, for example iCloud.
+                guard try files.entry(at: url)?.isDirectory == true else { throw FileStoreError.nameTaken }
+            }
+        }
+    }
+
+    // MARK: Moving
+
+    /// Moves the item of a planned entry and proves that it arrived. A document gets the
+    /// next free name. If it did not move, the entry is closed when this throws.
+    private func carryOut(
+        _ planned: JournalEntry, from source: URL, _ folders: [Folder]
+    ) async throws -> (JournalEntry, FileEntry) {
+        var entry = planned
+        do {
+            try createSubfolders(for: entry.target, folders)
+            var number = 1
+            while true {
+                do {
+                    try await files.moveExclusively(from: source, to: try url(for: entry, folders))
+                    break
+                } catch FileStoreError.nameTaken where entry.documentID != nil && number < 999 {
+                    number += 1
+                    entry.target = planned.target.withSuffix(number)
+                    try store.retarget(entry.id, to: entry.target)
+                    fault(.afterRetarget)
+                }
+            }
+        } catch let error as FileStoreError {
+            try handle(error, of: entry, from: source, folders)
+        }
+        fault(.afterMove)
+        // The coordinator may have moved it to another place than the one it was asked for.
+        guard let item = try files.entry(at: try url(for: entry, folders)), item.fileID == entry.fileID,
+              entry.documentID == nil || item.size == entry.size
+        else { throw FilingError.fileNotFound }
+        fault(.beforeDone)
+        return (entry, item)
+    }
+
+    private func url(for entry: JournalEntry, _ folders: [Folder]) throws -> URL {
+        guard let url = roots.url(for: entry.target, folders: folders) else { throw FileStoreError.other(EINVAL) }
+        return url
+    }
+
+    /// Closes the entry after a failed move and throws. Returns only if the item moved in
+    /// spite of the error, which can happen on network volumes.
+    private func handle(_ error: FileStoreError, of entry: JournalEntry, from source: URL, _ folders: [Folder]) throws {
+        let target = try url(for: entry, folders), original = try files.entry(at: source)
+        guard let original, original.fileID == entry.fileID else {
+            if try files.entry(at: target)?.fileID == entry.fileID { return }
+            // Unclear, so the entry stays planned.
+            guard error == .notFound else { throw error }
+            // It was gone before the move. The index finds out later where it is.
+            try store.finish(entry.id, state: .failed, document: nil, folder: nil)
+            throw entry.folderID.map(FilingError.folderMissing) ?? .sourceMissing
+        }
+        if error == .notLocal {
+            // iCloud took the file from the Mac just now, or the folder is not there yet.
+            try store.finish(entry.id, state: .notMoved, document: nil, folder: nil)
+            try requireLocal(original)
+            try? files.requestDownload(target.deletingLastPathComponent())
+            throw error
+        }
+        let reason = error == .exclusiveRenameUnsupported ? ReviewReason.exclusiveMoveUnsupported : .moveFailed
+        try store.finish(entry.id, state: .failed, document: try documentForReview(of: entry, reason), folder: nil)
+        if error == .nameTaken { throw FilingError.nameTaken }
+        if error == .notFound { try requireFolder(of: entry.target, folders) }
+        throw error
+    }
+
+    /// The document of the entry, waiting for the user. `nil` for a folder rename.
+    func documentForReview(of entry: JournalEntry, _ reason: ReviewReason) throws -> Document? {
+        guard let id = entry.documentID, var document = try store.document(id) else { return nil }
+        document.state = .review
+        if !document.reasons.contains(reason) { document.reasons.append(reason) }
+        return document
+    }
+}
+
+extension Location {
+    fileprivate func withSuffix(_ number: Int) -> Location {
+        func numbered(_ text: String) -> String {
+            guard let path = RelativePath(text), let name = path.names.last else { return text }
+            return path.parent.appending(name: FileNamer.withSuffix(name, number)).text
+        }
+        return switch self {
+        case .inbox(let name): .inbox(name: numbered(name))
+        case .folder(let id, let path): .folder(id, path: numbered(path))
+        case .library(let path): .library(path: numbered(path))
+        }
+    }
+}
