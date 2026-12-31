@@ -336,6 +336,38 @@ func leavesTheFileAfterAFailedMove(error: FileStoreError, reason: ReviewReason) 
     #expect(library.checksums() == before)
 }
 
+/// Outside the inbox, files belong to the user, who may edit them.
+@Test(arguments: [false, true]) func correctsAnEditedDocument(atomically: Bool) async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(), filer = library.services().filer
+    let filed = try await filer.move(id, to: library.a.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    try library.edit("A/Name.pdf", atomically: atomically)
+    let before = library.checksums()
+    let corrected = try await filer.move(id, to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .correction, trigger: .user)
+    #expect(corrected.sha256 != filed.sha256 && corrected.size != filed.size)
+    let entry = try #require(try library.store.journal(for: id).first)
+    #expect(entry.sha256 == corrected.sha256 && entry.size == corrected.size && entry.fileID == corrected.fileID)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// The file at the indexed place is not always the document's own.
+@Test func neverMovesTheFileOfAnotherDocument() async throws {
+    let library = try TestLibrary()
+    for location in [Location.inbox(name: "x.pdf"), .folder(library.a.id, path: "x.pdf")] {
+        let first = try await library.addDocument(at: location, content: "same")
+        let file = try #require(library.roots.url(for: location, folders: [library.a]))
+        try FileManager.default.removeItem(at: file)
+        let second = try await library.addDocument(at: location, content: "same")
+        try await expectRefusal(.sourceMissing, library, first, folder: library.b.id)
+        let before = library.checksums()
+        _ = try await library.services().filer
+            .move(second, to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+        try library.expectConsistentIndex(library.store, [second])
+        #expect(library.checksums() == before)
+    }
+}
+
 // MARK: Folders
 
 @Test func renamesAFolderAndKeepsItsDocuments() async throws {

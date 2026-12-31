@@ -110,8 +110,12 @@ private func entry(
 @Test func neverDeletesFromTheJournal() throws {
     let library = try TestLibrary()
     _ = try library.store.append(entry(nil, to: .library(path: "C"), folderID: library.a.id, kind: .folderRename))
-    #expect(throws: DatabaseError.self) { try library.store.database.write { try $0.execute(sql: "DELETE FROM journal") } }
-    #expect(try library.store.plannedEntries().count == 1)
+    let entries = try library.store.plannedEntries()
+    #expect(entries.count == 1)
+    for sql in ["DELETE FROM journal", "INSERT OR REPLACE INTO journal SELECT * FROM journal"] {
+        #expect(throws: DatabaseError.self, "\(sql)") { try library.store.database.write { try $0.execute(sql: sql) } }
+    }
+    #expect(try library.store.plannedEntries() == entries)
 }
 
 /// Everything inside a renamed folder keeps a valid location, however it was described.

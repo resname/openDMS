@@ -154,6 +154,57 @@ private func replaceByCopy(_ library: TestLibrary, _ path: String, at target: St
     #expect(library.checksums() == before)
 }
 
+@Test(arguments: [false, true], [false, true])
+func undoesAfterAnEdit(atomically: Bool, isCorrected: Bool) async throws {
+    let filed = try await Filed(isCorrected: isCorrected), library = filed.library
+    let path = isCorrected ? "B/Better.pdf" : "A/Name.pdf"
+    // A copy of the old content must not be mistaken for the document.
+    let old = try Data(contentsOf: library.url.appending(path: path))
+    try library.addFile("A/backup.pdf", String(decoding: old, as: UTF8.self))
+    try library.edit(path, atomically: atomically)
+    let before = library.checksums()
+    if isCorrected { #expect(try await filed.undoNewest().location == .folder(library.a.id, path: "Name.pdf")) }
+    let back = try await filed.undoNewest()
+    #expect(back.location == .inbox(name: "Scan 1.pdf") && back.reasons == [.returnedByUndo])
+    #expect(library.paths() == ["_Inbox/Scan 1.pdf", "A/backup.pdf"])
+    let entry = try #require(try library.store.journal(for: filed.id).first)
+    #expect(entry.sha256 == back.sha256 && entry.size == back.size && entry.fileID == back.fileID)
+    try library.expectConsistentIndex(library.store, [filed.id])
+    // Read again after the undo, so it can be filed again.
+    _ = try await filed.services.filer
+        .move(filed.id, to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    #expect(library.checksums() == before)
+}
+
+@Test func findsAnEditedFileMovedByHand() async throws {
+    let filed = try await Filed(), library = filed.library
+    try library.edit("A/Name.pdf", atomically: false)
+    try library.moveByHand("A/Name.pdf", to: "B/elsewhere.pdf")
+    try library.addFile("A/Name.pdf")
+    let before = library.checksums()
+    #expect(try await filed.undoNewest().location == .inbox(name: "Scan 1.pdf"))
+    #expect(library.paths() == ["_Inbox/Scan 1.pdf", "A/Name.pdf"])
+    try library.expectConsistentIndex(library.store, [filed.id])
+    #expect(library.checksums() == before)
+}
+
+/// Another document has the place now, and its file has other content.
+@Test func leavesTheFileOfAnotherDocumentAtTheOldPlace() async throws {
+    let filed = try await Filed(), library = filed.library
+    let entry = try #require(try filed.undo.undoableEntry(for: filed.id))
+    try FileManager.default.removeItem(at: library.url.appending(path: "A/Name.pdf"))
+    let other = try await library.addDocument(at: .folder(library.a.id, path: "Name.pdf"), state: .filed)
+    for isEdited in [false, true] {
+        // With a new file ID, only the place says whose it is.
+        if isEdited { try library.edit("A/Name.pdf", atomically: true) }
+        let before = library.checksums()
+        await #expect(throws: FilingError.fileNotFound) { try await filed.undo.undo(entry.id) }
+        #expect(try library.store.document(other)?.location == .folder(library.a.id, path: "Name.pdf"))
+        #expect(library.paths() == ["A/Name.pdf"])
+        #expect(library.checksums() == before)
+    }
+}
+
 /// Two documents with the same content, and the file of one is gone.
 @Test func neverTakesTheFileOfAnotherDocument() async throws {
     let library = try TestLibrary(), services = library.services()
@@ -170,6 +221,20 @@ private func replaceByCopy(_ library: TestLibrary, _ path: String, at target: St
     await #expect(throws: FilingError.fileNotFound) { try await services.undo.undo(entry.id) }
     #expect(try library.store.document(other)?.location == .folder(library.b.id, path: "other.pdf"))
     #expect(library.paths() == ["B/other.pdf"])
+    #expect(library.checksums() == before)
+}
+
+/// The other document was moved by hand, so only its file ID says whose file it is.
+@Test func recognizesTheMovedFileOfAnotherDocument() async throws {
+    let library = try TestLibrary(), services = library.services()
+    let id = try await library.addDocument(content: "same")
+    _ = try await services.filer.move(id, to: library.a.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    _ = try await library.addDocument(at: .folder(library.b.id, path: "other.pdf"), content: "same", state: .filed)
+    try FileManager.default.removeItem(at: library.url.appending(path: "A/Name.pdf"))
+    try library.moveByHand("B/other.pdf", to: "B/moved.pdf")
+    let before = library.checksums(), entry = try #require(try services.undo.undoableEntry(for: id))
+    await #expect(throws: FilingError.fileNotFound) { try await services.undo.undo(entry.id) }
+    #expect(library.paths() == ["B/moved.pdf"])
     #expect(library.checksums() == before)
 }
 
@@ -213,6 +278,88 @@ private func replaceByCopy(_ library: TestLibrary, _ path: String, at target: St
     await #expect(throws: Power.Cut.self) { try await library.services(store: store).undo.undo(entry.id) }
     let planned = try #require(try library.store.plannedEntries().first)
     try await filed.expectRefusal(entry.id, .unfinished(planned.id))
+}
+
+// MARK: Places that changed
+
+private func folder(_ path: String) -> Folder {
+    Folder(id: FolderID(), path: path, fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+}
+
+/// The document lay in a folder that was configured only later, and then renamed.
+@Test(arguments: [["X"], ["X", "Y"], ["X", "Other"], ["Other 2", "Other", "Z"]])
+func returnsIntoARenamedFolder(names: [String]) async throws {
+    let library = try TestLibrary(), services = library.services()
+    try library.addFolder("Other")
+    try library.addFolder("Other/deeper")
+    let id = try await library.addDocument(at: .library(path: "Other/deeper/Name.pdf"), state: .filed)
+    let before = library.checksums()
+    _ = try await services.filer.move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .correction, trigger: .user)
+    let entry = try #require(try services.undo.undoableEntry(for: id)), other = folder("Other")
+    try library.store.save(other)
+    for name in names { _ = try await services.filer.renameFolder(other.id, to: name) }
+    #expect(try await services.undo.undo(entry.id).location == .folder(other.id, path: "deeper/Name.pdf"))
+    #expect(library.paths() == ["\(names.last!)/deeper/Name.pdf"])
+    #expect(try library.store.journal(for: id).last == entry)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// `N` was a plain subfolder of `A` when the document was filed. Both are renamed in turns,
+/// and some renames are taken back.
+@Test func returnsIntoARenamedSubfolder() async throws {
+    let filed = try await Filed(isCorrected: true, subfolder: "N"), library = filed.library, filer = filed.services.filer
+    let nested = folder("A/N")
+    try library.store.save(nested)
+    func undoRename() async throws {
+        let entry = try #require(try library.store.journal(before: nil, limit: 1).first)
+        _ = try await filed.undo.undoFolderRename(entry.id)
+    }
+    _ = try await filer.renameFolder(nested.id, to: "M")
+    _ = try await filer.renameFolder(library.a.id, to: "C")
+    _ = try await filer.renameFolder(nested.id, to: "O")
+    _ = try await filer.renameFolder(nested.id, to: "P")
+    try await undoRename()
+    // The old name of the outer folder goes to another one, which must not matter.
+    _ = try await filer.renameFolder(library.b.id, to: "A")
+    #expect(try await filed.undoNewest().location == .folder(nested.id, path: "Name.pdf"))
+    #expect(library.paths() == ["C/O/Name.pdf"])
+    #expect(try await filed.undoNewest().location == .inbox(name: "Scan 1.pdf"))
+    try library.expectConsistentIndex(library.store, [filed.id])
+    #expect(library.checksums() == filed.before)
+}
+
+/// A rename that did not happen must not count.
+@Test func ignoresAFailedFolderRename() async throws {
+    let filed = try await Filed(isCorrected: true, subfolder: "N"), library = filed.library
+    let nested = folder("A/N")
+    try library.store.save(nested)
+    library.files.failNextMoves(.noSpace)
+    _ = try? await filed.services.filer.renameFolder(nested.id, to: "M")
+    #expect(try await filed.undoNewest().location == .folder(nested.id, path: "Name.pdf"))
+    #expect(library.paths() == ["A/N/Name.pdf"])
+    #expect(library.checksums() == filed.before)
+}
+
+@Test func createsAnUnconfiguredFolderAgain() async throws {
+    let library = try TestLibrary(), services = library.services()
+    try library.addFolder("Other")
+    try library.addFolder("Other/deeper")
+    let id = try await library.addDocument(at: .library(path: "Other/deeper/Name.pdf"), state: .filed)
+    let before = library.checksums()
+    _ = try await services.filer.move(id, to: library.a.id, subfolder: nil, name: "x.pdf", kind: .correction, trigger: .user)
+    let entry = try #require(try services.undo.undoableEntry(for: id))
+    try library.moveByHand("Other", to: "Away")
+    // A link could lead out of the library.
+    let link = library.url.appending(path: "Other")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: library.root)
+    await #expect(throws: FilingError.nameTaken) { try await services.undo.undo(entry.id) }
+    #expect(library.paths() == ["A/x.pdf"])
+    #expect(!FileManager.default.fileExists(atPath: library.root.appending(path: "deeper").path()))
+    try FileManager.default.removeItem(at: link)
+    #expect(try await services.undo.undo(entry.id).location == .library(path: "Other/deeper/Name.pdf"))
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
 }
 
 // MARK: Folders

@@ -6,12 +6,14 @@ public struct UndoService: Sendable {
     private let store: any Store
     private let roots: Roots
     private let filer: Filer
+    private let finder: FileFinder
 
     public init(files: any FileStore, store: any Store, roots: Roots, filer: Filer) {
         self.files = files
         self.store = store
         self.roots = roots
         self.filer = filer
+        finder = FileFinder(files: files, store: store, roots: roots)
     }
 
     /// The newest move of the document that was not taken back yet.
@@ -21,7 +23,9 @@ public struct UndoService: Sendable {
     }
 
     /// Returns the file to the folder and name it had directly before that move, with a
-    /// suffix if the name is taken. Finds the file if it was moved by hand.
+    /// suffix if the name is taken. Follows folders that were renamed since. Creates a missing
+    /// folder, unless it is a configured one. Finds the file if it was moved by hand, and
+    /// accepts one that was edited.
     ///
     /// - Throws: `FilingError`, or an error of the store. Then the file is where it was.
     public func undo(_ id: JournalID) async throws -> Document {
@@ -33,7 +37,7 @@ public struct UndoService: Sendable {
             try roots.check(in: files)
             try await filer.requireNothingUnfinished(for: documentID)
             try await followFile(of: document)
-            return try await filer.perform(documentID, to: entry.source, kind: .undo, trigger: .user, undoes: id)
+            return try await filer.perform(documentID, to: try target(of: entry), kind: .undo, trigger: .user, undoes: id)
         }
     }
 
@@ -55,6 +59,19 @@ public struct UndoService: Sendable {
         }
     }
 
+    /// Where the source of the entry is now. The journal keeps the old location.
+    private func target(of entry: JournalEntry) throws -> Location {
+        var newer: [JournalEntry] = []
+        _ = try store.firstEntry {
+            if $0.sequence > entry.sequence { newer.append($0) }
+            return $0.sequence <= entry.sequence
+        }
+        let folders = try store.folders()
+        let location = FolderRenames(newer).currentLocation(of: entry.source, folders)
+        // A folder on the way may be a configured one by now.
+        return roots.url(for: location, folders: folders).flatMap { roots.location(of: $0, folders: folders) } ?? location
+    }
+
     // MARK: Files moved by hand
 
     /// Corrects the index if the file is somewhere else than it says.
@@ -63,50 +80,32 @@ public struct UndoService: Sendable {
         let file = try await file(of: document, folders)
         guard let location = roots.location(of: file.url, folders: folders) else { throw FilingError.fileNotFound }
         try await filer.requireLocal(file)
-        guard location != document.location || file.fileID != document.fileID else { return }
+        guard location != document.location else { return }
         var found = document
         found.location = location
         found.fileID = file.fileID
         try store.save(found)
     }
 
-    /// By file ID, then by size and checksum among downloaded files.
+    /// By file ID, then at the indexed place, then by size and checksum among downloaded files.
     private func file(of document: Document, _ folders: [Folder]) async throws -> FileEntry {
         let expected = try roots.url(for: document.location, folders: folders).flatMap { try files.entry(at: $0) }
         if let expected, expected.fileID == document.fileID { return expected }
-        let all = try allFiles().filter { roots.location(of: $0.url, folders: folders) != nil }
+        let all = try finder.allFiles(folders)
         if let file = all.first(where: { $0.fileID == document.fileID }) { return file }
 
+        // An app that saves an edited document often replaces the file. In the inbox it is
+        // rather a new scan.
+        if !document.location.isInInbox, let expected, expected.kind != nil,
+           try !finder.belongsToAnother(expected, than: document.id, folders) { return expected }
+
         guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
-        // Files of other documents with the same content are not this one.
-        let others = try store.documents(sha256: sha256).filter { $0.id != document.id }
-        let takenPaths = others.compactMap {
-            roots.url(for: $0.location, folders: folders).flatMap(RelativePath.init(absolute:))
-        }
-        func isTaken(_ file: FileEntry) -> Bool {
-            others.contains { $0.fileID == file.fileID } || takenPaths.contains { $0 == RelativePath(absolute: file.url) }
-        }
-        for file in [expected].compactMap({ $0 }) + all
-        where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size && !isTaken(file) {
+        for file in all where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size {
             // A file that cannot be read now is not found.
-            if (try? await files.sha256(of: file.url)) == sha256 { return file }
+            guard (try? await files.sha256(of: file.url)) == sha256 else { continue }
+            if try !finder.belongsToAnother(file, than: document.id, folders) { return file }
         }
         throw FilingError.fileNotFound
-    }
-
-    /// All files in library and inbox. Skips folders that cannot be read, and links.
-    private func allFiles() throws -> [FileEntry] {
-        var found: [FileEntry] = []
-        var folders: [URL] = []
-        for item in try files.list(roots.library) + files.list(roots.inbox) {
-            if item.isDirectory { folders.append(item.url) } else { found.append(item) }
-        }
-        while let folder = folders.popLast() {
-            for item in (try? files.list(folder)) ?? [] {
-                if item.isDirectory { folders.append(item.url) } else { found.append(item) }
-            }
-        }
-        return found
     }
 }
 

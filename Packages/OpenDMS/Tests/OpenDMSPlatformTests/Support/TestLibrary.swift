@@ -116,6 +116,13 @@ final class TestLibrary: Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Like an app that saves: into the same file, or into a new one that takes its place.
+    func edit(_ path: String, atomically: Bool) throws {
+        let file = url.appending(path: path), id = try #require(try files.entry(at: file)).fileID
+        try Data("edited \(UUID())".utf8).write(to: file, options: atomically ? .atomic : [])
+        #expect(try (files.entry(at: file)?.fileID == id) != atomically)
+    }
+
     // MARK: Checks
 
     /// Every document is where the index says, with its content, and nothing is left open.

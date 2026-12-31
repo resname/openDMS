@@ -22,7 +22,11 @@ public final class SQLiteStore: Store {
     public init(url: URL, clock: @escaping @Sendable () -> Date = { Date() }) throws {
         var configuration = Configuration()
         configuration.busyMode = .timeout(10)
-        configuration.prepareDatabase { try $0.execute(sql: "PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON") }
+        configuration.prepareDatabase { db in
+            try db.execute(sql: "PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON")
+            // Without this, INSERT OR REPLACE deletes a row and the trigger of the journal stays silent.
+            try db.execute(sql: "PRAGMA recursive_triggers = ON")
+        }
         database = try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration)
         self.clock = clock
         // GRDB chooses NORMAL for WAL when it opens the pool. Then a power failure could undo

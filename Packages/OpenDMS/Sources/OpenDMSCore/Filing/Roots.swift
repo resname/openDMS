@@ -58,6 +58,12 @@ public struct Roots: Sendable {
     }
 }
 
+extension Location {
+    var isInInbox: Bool {
+        if case .inbox = self { true } else { false }
+    }
+}
+
 /// What else changes in the index when a configured folder gets another path.
 public struct FolderPathChange: Sendable {
     private let folder: Folder
@@ -97,6 +103,54 @@ public struct FolderPathChange: Sendable {
         guard let rest = RelativePath(of: location, folders: folders)?.rest(after: old), !rest.names.isEmpty
         else { return nil }
         return .folder(folder.id, path: rest.text)
+    }
+}
+
+/// The folder renames since some point in time.
+struct FolderRenames: Sendable {
+    /// Oldest first.
+    private let steps: [(old: RelativePath, new: RelativePath)]
+
+    /// - Parameter entries: Newest first. Only renames that happened count, and the undo of
+    ///   one is a rename as well.
+    init(_ entries: [JournalEntry]) {
+        steps = entries.reversed().compactMap { entry in
+            guard entry.documentID == nil, entry.state == .done, case .library(let source) = entry.source,
+                  case .library(let target) = entry.target, let old = RelativePath(source), let new = RelativePath(target)
+            else { return nil }
+            return (old, new)
+        }
+    }
+
+    /// Where something is now that had this location before the renames.
+    func currentLocation(of location: Location, _ folders: [Folder]) -> Location {
+        switch location {
+        case .inbox:
+            return location
+        case .library(let text):
+            guard var path = RelativePath(text) else { return location }
+            for step in steps {
+                if let rest = path.rest(after: step.old) { path = step.new.appending(rest) }
+            }
+            return .library(path: path.text)
+        case .folder(let id, let text):
+            guard var path = RelativePath(text), var outer = folders.first(where: { $0.id == id }).flatMap({ RelativePath($0.path) })
+            else { return location }
+            // The folder itself is known by its ID, so only renames inside it matter. They
+            // contain the path that it had at the time, which follows from the one it has now.
+            var inside: [(old: RelativePath, new: RelativePath)] = []
+            for step in steps.reversed() {
+                if let rest = outer.rest(after: step.new) {
+                    outer = step.old.appending(rest)
+                } else if let old = step.old.rest(after: outer), let new = step.new.rest(after: outer) {
+                    inside.append((old, new))
+                }
+            }
+            for step in inside.reversed() {
+                if let rest = path.rest(after: step.old) { path = step.new.appending(rest) }
+            }
+            return .folder(id, path: path.text)
+        }
     }
 }
 

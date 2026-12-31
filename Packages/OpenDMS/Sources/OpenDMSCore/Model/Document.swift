@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DocumentState: String, Codable, Sendable {
+public enum DocumentState: String, CaseIterable, Codable, Sendable {
     case waitingForICloud, pending, review, filed, leftInInbox, missing, unsupported
 }
 

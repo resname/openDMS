@@ -1,7 +1,8 @@
 import Foundation
 
 public enum FilingError: Error, Equatable {
-    /// The file is not the one that was read. Process it again.
+    /// A file in the inbox is not the one that was read, or a file changes at this moment.
+    /// Process it again.
     case contentChanged
     case sourceMissing, folderMissing(FolderID), nameTaken, notUndoable, fileNotFound, store(FileStoreError)
     /// An earlier move was interrupted, and `Recovery` has to close its journal entry first.
@@ -21,6 +22,7 @@ public actor Filer {
     private let files: any FileStore
     private let store: any Store
     private let roots: Roots
+    private let finder: FileFinder
     private let clock: @Sendable () -> Date
     private let fault: @Sendable (FaultPoint) -> Void
 
@@ -35,6 +37,7 @@ public actor Filer {
         self.files = files
         self.store = store
         self.roots = roots
+        finder = FileFinder(files: files, store: store, roots: roots)
         self.clock = clock
         self.fault = fault
     }
@@ -106,7 +109,7 @@ public actor Filer {
         let folders = try store.folders()
         guard let document = try store.document(id), let source = roots.url(for: document.location, folders: folders)
         else { throw FilingError.sourceMissing }
-        let (file, sha256) = try await unchangedFile(of: document, at: source)
+        let (file, sha256) = try await readFile(of: document, at: source, folders)
         try requireFolder(of: target, folders)
 
         let planned = try store.append(JournalEntry(
@@ -156,14 +159,24 @@ public actor Filer {
         throw FileStoreError.notLocal
     }
 
-    private func unchangedFile(of document: Document, at url: URL) async throws -> (FileEntry, sha256: String) {
+    /// In the inbox, only the content that was processed is accepted. Elsewhere the user may
+    /// have edited the file, and the entry gets what is there now.
+    private func readFile(
+        of document: Document, at url: URL, _ folders: [Folder]
+    ) async throws -> (FileEntry, sha256: String) {
         guard let file = try files.entry(at: url), !file.isDirectory else { throw FilingError.sourceMissing }
+        // Many apps save into a new file with a new ID, and iCloud can change it as well.
+        if file.fileID != document.fileID, try finder.belongsToAnother(file, than: document.id, folders) {
+            throw FilingError.sourceMissing
+        }
         try requireLocal(file)
         let sha256: String
         do { sha256 = try await files.sha256(of: url) } catch FileStoreError.notFound { throw FilingError.sourceMissing }
-        // Unchanged while it was read, and since the document was processed.
-        guard try files.entry(at: url) == file, document.sha256 == nil || document.sha256 == sha256
-        else { throw FilingError.contentChanged }
+        // Unchanged while it was read.
+        guard try files.entry(at: url) == file else { throw FilingError.contentChanged }
+        if document.location.isInInbox, let expected = document.sha256, sha256 != expected {
+            throw FilingError.contentChanged
+        }
         return (file, sha256)
     }
 
@@ -232,19 +245,26 @@ public actor Filer {
             guard let path = folders.first(where: { $0.id == id }).flatMap({ RelativePath($0.path) }),
                   try folder(at: path) != nil
             else { throw FilingError.folderMissing(id) }
-        case .library(let path):
-            guard let parent = RelativePath(path)?.parent, try parent.names.isEmpty || folder(at: parent) != nil
-            else { throw FileStoreError.notFound }
+        case .library: break  // Missing folders are created.
         }
         guard roots.url(for: target, folders: folders) != nil else { throw FileStoreError.other(EINVAL) }
     }
 
-    /// Creates the folders between a configured folder and the file, normally one for the year.
+    /// Creates the folders around a document that nobody configured: normally one for the
+    /// year, or those to which an undo returns it. A configured folder is never created.
+    /// Throws `.nameTaken` if there is a file or a link instead.
     private func createSubfolders(for target: Location, _ folders: [Folder]) throws {
-        guard case .folder(let id, let path) = target, let names = RelativePath(path)?.parent.names,
-              let folder = folders.first(where: { $0.id == id }), var url = RelativePath(folder.path)?.url(in: roots.library)
-        else { return }
-        for name in names {
+        var url = roots.library
+        let path: String
+        switch target {
+        case .inbox: return
+        case .library(let inLibrary): path = inLibrary
+        case .folder(let id, let inFolder):
+            guard let folder = folders.first(where: { $0.id == id }), let outer = RelativePath(folder.path) else { return }
+            url = outer.url(in: url)
+            path = inFolder
+        }
+        for name in RelativePath(path)?.parent.names ?? [] {
             url.append(path: name, directoryHint: .notDirectory)
             if try files.entry(at: url)?.isDirectory == true { continue }
             do {
@@ -265,7 +285,7 @@ public actor Filer {
     ) async throws -> (JournalEntry, FileEntry) {
         var entry = planned
         do {
-            try createSubfolders(for: entry.target, folders)
+            if entry.documentID != nil { try createSubfolders(for: entry.target, folders) }
             var number = 1
             while true {
                 do {

@@ -24,28 +24,39 @@ public struct Recovery: Sendable {
     private let store: any Store
     private let roots: Roots
     private let filer: Filer
+    private let finder: FileFinder
 
     public init(files: any FileStore, store: any Store, roots: Roots, filer: Filer) {
         self.files = files
         self.store = store
         self.roots = roots
         self.filer = filer
+        finder = FileFinder(files: files, store: store, roots: roots)
     }
 
     /// An entry that cannot be settled now, for example because its file has to be
     /// downloaded first, stays planned and has no outcome. Run this again later.
     ///
-    /// - Throws: `FilingError.store` if library or inbox is not there, or an error of the store.
+    /// - Throws: `FilingError.store` if library or inbox is not there. An error of the store,
+    ///   but only after all other entries. Their results are in the journal and the index.
     public func run() async throws -> [RecoveryOutcome] {
         try await filer.exclusively {
             let entries = try store.plannedEntries()
             if entries.isEmpty { return [] }
             try roots.check(in: files)
             var outcomes: [RecoveryOutcome] = []
+            var storeError: (any Error)?
             for entry in entries {
                 // One problem must not stop the others, and `planned` keeps note of it.
-                if let outcome = try? await settle(entry) { outcomes.append(outcome) }
+                do {
+                    outcomes.append(try await settle(entry))
+                } catch is FileStoreError, is FilingError {
+                    continue
+                } catch {
+                    storeError = storeError ?? error
+                }
             }
+            if let storeError { throw storeError }
             return outcomes
         }
     }
@@ -113,7 +124,10 @@ public struct Recovery: Sendable {
             switch error {
             case FilingError.contentChanged:
                 return try reprocess(entry)
-            case FilingError.folderMissing, FilingError.nameTaken:
+            // EINVAL: a name or folder that is not allowed, for example because the inbox is in
+            // the folder now. Trying again would not help, and an open entry blocks others.
+            case FilingError.folderMissing, FilingError.nameTaken,
+                 FilingError.store(.other(EINVAL)), FileStoreError.other(EINVAL):
                 let document = try await filer.documentForReview(of: entry, .moveFailed)
                 try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
                 return .leftInPlace(entry.id)
@@ -136,6 +150,12 @@ public struct Recovery: Sendable {
 
     private func reprocess(_ entry: JournalEntry) throws -> RecoveryOutcome {
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
+        if document.reasons.contains(.returnedByUndo) {
+            // Processing it again could file it automatically. That is up to the user.
+            document.state = .review
+            try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
+            return .leftInPlace(entry.id)
+        }
         document.state = .pending
         document.reasons = []
         try store.finish(entry.id, state: .notMoved, document: document, folder: nil)
@@ -146,14 +166,34 @@ public struct Recovery: Sendable {
 
     private enum Finding { case source, target(FileEntry), both, neither }
 
+    /// File IDs come first. The same content is not enough: the same page can be scanned twice.
     private func find(_ entry: JournalEntry, source: URL?, target: URL?) async throws -> Finding {
-        guard let source, let original = try files.entry(at: source), try await isOriginal(original, of: entry) else {
-            guard let target, let item = try files.entry(at: target), try await isMoved(item, of: entry)
-            else { return .neither }
-            return .target(item)
+        let atSource = try source.flatMap { try files.entry(at: $0) }, atTarget = try target.flatMap { try files.entry(at: $0) }
+        // Also if its content was changed meanwhile.
+        if let source, let atSource, hasID(atSource, of: entry) {
+            return try compare(atSource, at: source, atTarget, at: target)
         }
-        // Anything at the target counts, also another document.
-        guard let target, let item = try files.entry(at: target) else { return .source }
+        if let atTarget, hasID(atTarget, of: entry) {
+            return try await isMoved(atTarget, of: entry) ? .target(atTarget) : .neither
+        }
+        // iCloud can give a file a new ID when it downloads it again. Then its content counts,
+        // unless the file with the ID is somewhere else.
+        let folders = try store.folders()
+        guard entry.documentID != nil, try !finder.allFiles(folders).contains(where: { $0.fileID == entry.fileID })
+        else { return .neither }
+        if let source, let atSource, try await hasContent(atSource, of: entry, folders) {
+            return try compare(atSource, at: source, atTarget, at: target)
+        }
+        if let atTarget { return try await hasContent(atTarget, of: entry, folders) ? .target(atTarget) : .neither }
+        // Outside the inbox, an app may have replaced the file when it saved an edited document.
+        if let atSource, atSource.kind != nil, !entry.source.isInInbox,
+           try !finder.belongsToAnother(atSource, than: entry.documentID, folders) { return .source }
+        return .neither
+    }
+
+    /// The original is at the source. Anything at the target counts, also another document.
+    private func compare(_ original: FileEntry, at source: URL, _ item: FileEntry?, at target: URL?) throws -> Finding {
+        guard let item, let target else { return .source }
         guard item.fileID == original.fileID else { return .both }
 
         // One file for both names, for example because only upper and lower case differ. The
@@ -168,28 +208,25 @@ public struct Recovery: Sendable {
 
     private func composedName(_ url: URL) -> String { url.lastPathComponent.precomposedStringWithCanonicalMapping }
 
-    /// Also if its content was changed meanwhile.
-    private func isOriginal(_ item: FileEntry, of entry: JournalEntry) async throws -> Bool {
-        guard item.isDirectory == (entry.documentID == nil) else { return false }
-        if item.fileID == entry.fileID { return true }
-        return try await hasContent(item, of: entry)
+    private func hasID(_ item: FileEntry, of entry: JournalEntry) -> Bool {
+        item.fileID == entry.fileID && item.isDirectory == (entry.documentID == nil)
     }
 
-    /// A placeholder has no content to compare, so file ID and size have to do.
+    /// - Parameter item: Has the file ID of the entry. That is enough for a folder. A placeholder
+    ///   has no content to compare, so its size has to do.
     private func isMoved(_ item: FileEntry, of entry: JournalEntry) async throws -> Bool {
-        guard item.isDirectory == (entry.documentID == nil) else { return false }
-        if entry.documentID == nil { return item.fileID == entry.fileID }
-        if !item.isLocal { return item.fileID == entry.fileID && item.size == entry.size }
-        // The same content can also be the file of another document.
-        if item.fileID != entry.fileID, let owner = try store.document(fileID: item.fileID), owner.id != entry.documentID {
-            return false
-        }
-        return try await hasContent(item, of: entry)
+        if entry.documentID == nil { return true }
+        guard item.size == entry.size else { return false }
+        if !item.isLocal { return true }
+        return try await files.sha256(of: item.url) == entry.sha256
     }
 
-    private func hasContent(_ item: FileEntry, of entry: JournalEntry) async throws -> Bool {
-        guard entry.documentID != nil, item.isLocal, item.size == entry.size, item.kind != nil else { return false }
-        return try await files.sha256(of: item.url) == entry.sha256
+    /// - Parameter item: Has another file ID, so it can also be the file of another document.
+    private func hasContent(_ item: FileEntry, of entry: JournalEntry, _ folders: [Folder]) async throws -> Bool {
+        guard item.isLocal, item.size == entry.size, item.kind != nil,
+              try await files.sha256(of: item.url) == entry.sha256
+        else { return false }
+        return try !finder.belongsToAnother(item, than: entry.documentID, folders)
     }
 
     private func text(_ url: URL?, _ location: Location) -> String {

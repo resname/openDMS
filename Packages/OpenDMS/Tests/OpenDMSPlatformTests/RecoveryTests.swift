@@ -84,6 +84,23 @@ func leavesCorrectionsAndUndosInPlace(kind: JournalEntry.Kind) async throws {
     #expect(library.checksums() == before)
 }
 
+/// Such a document is never filed automatically, so it must not become `pending`.
+@Test(arguments: [JournalEntry.Trigger.user, .automatic])
+func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger) async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument()
+    var document = try #require(try library.store.document(id))
+    document.reasons = [.returnedByUndo]
+    try library.store.save(document)
+    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"), trigger: trigger)
+    try Data("changed".utf8).write(to: library.inbox.appending(path: "Scan 1.pdf"))
+    let before = library.checksums()
+    #expect(try await library.services().recovery.run() == [.leftInPlace(entry.id)])
+    #expect(try state(of: entry, in: library) == .notMoved)
+    #expect(try library.store.document(id) == document)
+    #expect(library.checksums() == before)
+}
+
 @Test func asksAgainIfTheMoveCannotBeRepeated() async throws {
     let library = try TestLibrary()
     let first = try await library.addDocument(), second = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))
@@ -174,6 +191,92 @@ func completesAMoveThatHappened(targetIsAPlaceholder: Bool) async throws {
     let document = try #require(try library.store.document(id))
     #expect(document.state == .review && document.reasons == [.returnedByUndo])
     #expect(document.folderID == nil && document.filedAt == nil)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+// MARK: A new scan with the same content
+
+/// The move happened, but `done` could not be written. Then the same page is scanned again and
+/// gets the old name, which is free. Both files have the same content.
+@Test(arguments: [false, true], [false, true])
+func tellsAnIdenticalScanFromTheOriginal(isIndexed: Bool, isMovedAway: Bool) async throws {
+    let library = try TestLibrary()
+    let first = try await library.addDocument(content: "same")
+    let store = PoweredStore(base: library.store, power: Power(), refusedState: .done)
+    await #expect(throws: Power.Cut.self) {
+        try await library.services(store: store).filer
+            .move(first, to: library.a.id, subfolder: nil, name: "Name.pdf", kind: .filing, trigger: .user)
+    }
+    let entry = try #require(try library.store.plannedEntries().first)
+    let second = isIndexed ? try await library.addDocument(content: "same") : nil
+    if !isIndexed { try library.addFile("_Inbox/Scan 1.pdf", "same") }
+    let scan = try library.files.entry(at: library.inbox.appending(path: "Scan 1.pdf"))
+    if isMovedAway { try library.moveByHand("A/Name.pdf", to: "B/elsewhere.pdf") }
+    let before = library.checksums(), paths = library.paths()
+
+    let outcome = try await library.services().recovery.run()
+
+    if isMovedAway {
+        guard case .neitherFound(entry.id, _, _) = try #require(outcome.first) else { Issue.record("\(outcome)"); return }
+        #expect(try library.store.document(first)?.state == .missing)
+    } else {
+        #expect(outcome == [.completed(entry.id)])
+        try library.expectConsistentIndex(library.store, [first])
+    }
+    #expect(library.paths() == paths)
+    #expect(try library.files.entry(at: library.inbox.appending(path: "Scan 1.pdf")) == scan)
+    if let second {
+        _ = try await library.services().filer
+            .move(second, to: library.b.id, subfolder: nil, name: "Second.pdf", kind: .filing, trigger: .user)
+        try library.expectConsistentIndex(library.store, isMovedAway ? [second] : [first, second])
+    }
+    #expect(library.checksums() == before)
+}
+
+/// The original was deleted by hand, so its file ID exists nowhere. Only the index tells that
+/// the file with the same content is not the original.
+@Test(arguments: [false, true])
+func leavesTheFileOfAnotherDocumentAlone(isAtTarget: Bool) async throws {
+    let library = try TestLibrary()
+    let first = try await library.addDocument(content: "same")
+    let target = Location.folder(library.a.id, path: "Name.pdf"), entry = try plan(library, first, to: target)
+    try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
+    let second = try await library.addDocument(at: isAtTarget ? target : entry.source, content: "same")
+    let before = library.checksums(), paths = library.paths()
+    guard case .neitherFound(entry.id, _, _) = try #require(try await library.services().recovery.run().first)
+    else { Issue.record(); return }
+    #expect(library.paths() == paths)
+    try library.expectConsistentIndex(library.store, [second])
+    #expect(library.checksums() == before)
+}
+
+/// iCloud gave the original a new ID, and the old one exists nowhere.
+@Test func recognizesTheContentOfTheOriginal() async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(content: "same"), before = library.checksums()
+    let entry = try plan(library, id, to: .folder(library.a.id, path: "Name.pdf"))
+    try library.addFile("_Inbox/new", "same")
+    try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
+    try library.moveByHand("_Inbox/new", to: "_Inbox/Scan 1.pdf")
+    #expect(try await library.services().recovery.run() == [.repeated(entry.id)])
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// The user edits the document before the app starts again. It is still where the index says.
+@Test(arguments: [false, true]) func leavesAnEditedOriginalInPlace(atomically: Bool) async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), state: .filed)
+    let document = try library.store.document(id)
+    let entry = try plan(library, id, to: .folder(library.b.id, path: "x.pdf"), kind: .correction)
+    try library.edit("A/x.pdf", atomically: atomically)
+    let before = library.checksums()
+    #expect(try await library.services().recovery.run() == [.leftInPlace(entry.id)])
+    #expect(try library.store.document(id) == document)
+    #expect(library.paths() == ["A/x.pdf"])
+    _ = try await library.services().filer
+        .move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .correction, trigger: .user)
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
 }
@@ -332,6 +435,38 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
     #expect(library.checksums() == before)
 }
 
+/// The caller has to know that the database does not work, but the others are settled first.
+@Test func reportsAnErrorOfTheStoreAtTheEnd() async throws {
+    let library = try TestLibrary()
+    let lost = try await library.addDocument(), id = try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))
+    let first = try plan(library, lost, to: .folder(library.a.id, path: "1.pdf"))
+    _ = try plan(library, id, to: .folder(library.a.id, path: "2.pdf"))
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "elsewhere.pdf")
+    let before = library.checksums()
+    let store = PoweredStore(base: library.store, power: Power(), refusedState: .failed)
+    await #expect(throws: Power.Cut.self) { try await library.services(store: store).recovery.run() }
+    #expect(try library.store.plannedEntries() == [first])
+    #expect(try library.store.document(id)?.location == .folder(library.a.id, path: "2.pdf"))
+    #expect(library.checksums() == before)
+}
+
+/// The user chose another inbox meanwhile. The rename will never be allowed again, and an
+/// open one would block every move.
+@Test func closesARenameThatIsNotAllowedAnymore() async throws {
+    let library = try TestLibrary()
+    try library.addFolder("A/In")
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), state: .filed)
+    let before = library.checksums(), entry = try planRename(library, library.a, to: "C")
+    let roots = Roots(library: library.url, inbox: library.url.appending(path: "A/In"))
+    let filer = Filer(files: library.files, store: library.store, roots: roots, clock: { Date() })
+    let recovery = Recovery(files: library.files, store: library.store, roots: roots, filer: filer)
+    #expect(try await recovery.run() == [.leftInPlace(entry.id)])
+    #expect(try state(of: entry, in: library) == .notMoved)
+    try library.expectConsistentIndex(library.store, [id])
+    _ = try await filer.move(id, to: library.b.id, subfolder: nil, name: "x.pdf", kind: .correction, trigger: .user)
+    #expect(library.checksums() == before)
+}
+
 /// An unplugged disk must not turn every document into a missing one.
 @Test func waitsForTheLibrary() async throws {
     let library = try TestLibrary(inboxInside: false)
@@ -351,7 +486,11 @@ func warnsIfNeitherExists(targetHasOtherContent: Bool) async throws {
 
 // MARK: Crashes
 
-enum Operation: String, CaseIterable, Sendable { case filing, correction, undo, folderRename }
+enum Operation: String, CaseIterable, Sendable {
+    case filing, correction, undo, folderRename
+    /// The file was edited, and the subfolder it returns to is a renamed folder now.
+    case undoAfterChanges
+}
 
 /// A library in which one operation is about to run.
 private struct Scene {
@@ -372,12 +511,22 @@ private struct Scene {
             _ = try await services.filer
                 .move(id, to: library.a.id, subfolder: "2025", name: "Name.pdf", kind: .filing, trigger: .user)
         }
-        undoable = operation == .undo ? try services.undo.undoableEntry(for: id) : nil
+        var year = Folder(
+            id: FolderID(), path: "A/2025", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+        if operation == .undoAfterChanges {
+            _ = try await services.filer
+                .move(id, to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .correction, trigger: .user)
+            try library.store.save(year)
+            year = try await services.filer.renameFolder(year.id, to: "2026")
+            try library.edit("B/Name.pdf", atomically: true)
+        }
+        undoable = operation == .undo || operation == .undoAfterChanges ? try services.undo.undoableEntry(for: id) : nil
         var documents = [id]
         if isTaken, operation != .folderRename {
             let taken: Location = switch operation {
             case .filing: .folder(library.a.id, path: "Name.pdf")
             case .correction: .folder(library.b.id, path: "Name.pdf")
+            case .undoAfterChanges: .folder(year.id, path: "Name.pdf")
             default: .inbox(name: "Scan 1.pdf")
             }
             documents.append(try await library.addDocument(at: taken, state: .filed))
@@ -394,7 +543,7 @@ private struct Scene {
         case .correction:
             _ = try await services.filer
                 .move(documents[0], to: library.b.id, subfolder: nil, name: "Name.pdf", kind: .correction, trigger: .user)
-        case .undo: _ = try await services.undo.undo(try #require(undoable).id)
+        case .undo, .undoAfterChanges: _ = try await services.undo.undo(try #require(undoable).id)
         case .folderRename: _ = try await services.filer.renameFolder(library.a.id, to: "C")
         }
     }
@@ -405,7 +554,9 @@ private struct Scene {
     }
 
     func expectNothingLost(_ comment: Comment) async throws {
-        try library.expectConsistentIndex(library.store, documents)
+        // The index learns of an edited file when it moves.
+        let isUnread = try operation == .undoAfterChanges && library.store.document(documents[0])?.folderID == library.b.id
+        try library.expectConsistentIndex(library.store, isUnread ? Array(documents.dropFirst()) : documents)
         #expect(library.checksums() == before, comment)
         // Whatever happened, the way back is open.
         let undo = library.services().undo
