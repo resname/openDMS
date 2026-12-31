@@ -55,12 +55,21 @@ func refusesAWrongEvaluationDocument(document: String) {
 /// The parts that are there. The report part is written by someone else.
 private let parts = EvaluationSet.Part.allCases.filter(\.exists)
 
-@Test(arguments: parts)
+@Test(arguments: parts.filter(\.isSeries))
+func theSeriesHaveExceptions(part: EvaluationSet.Part) throws {
+    let evaluation = try EvaluationSet.load(part)
+    #expect(evaluation.documents.count >= 40)
+    #expect(Set(evaluation.documents.map(\.kind)) == [.usual, .exception])
+    #expect(evaluation.documents.count { $0.kind == .exception } >= 5)
+    #expect(evaluation.documents.flatMap(\.acceptedDates).allSatisfy { $0 <= evaluation.today })
+}
+
+@Test(arguments: parts.filter { !$0.isSeries })
 func theInventedSetIsLargeAndMixed(part: EvaluationSet.Part) throws {
     let evaluation = try EvaluationSet.load(part)
     #expect(evaluation.documents.count >= (part == .tuning ? 35 : 30))
     #expect(evaluation.documents.count { $0.acceptedFolders.isEmpty } >= 5)
-    #expect(Set(evaluation.documents.map(\.kind)) == Set(EvaluationDocument.Kind.allCases))
+    #expect(Set(evaluation.documents.map(\.kind)) == Set(EvaluationDocument.Kind.allCases).subtracting([.usual, .exception]))
     #expect(evaluation.documents.flatMap(\.acceptedDates).allSatisfy { $0 <= evaluation.today })
 }
 

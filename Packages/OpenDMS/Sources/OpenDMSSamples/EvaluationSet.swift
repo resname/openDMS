@@ -13,6 +13,10 @@ public struct EvaluationDocument: Equatable, Sendable {
         case english
         /// Readable, but not a matter of any folder.
         case noFolder
+        /// In a series: one of the letters that a sender usually sends.
+        case usual
+        /// In a series: a letter that belongs elsewhere than the others.
+        case exception
     }
 
     public let id: String
@@ -30,14 +34,21 @@ public struct EvaluationDocument: Equatable, Sendable {
     public let pages: [String]
 }
 
-/// The invented documents that openDMS is measured with, in two parts of similar make-up.
+/// The invented documents that openDMS is measured with, in two parts of similar make-up, each with
+/// series of letters.
 public struct EvaluationSet: Sendable {
     public enum Part: String, CaseIterable, Sendable {
         /// For finding out what goes wrong while prompt, descriptions or thresholds change.
         case tuning
         /// Run once at the end. Whoever tunes must not read it.
         case report
+        /// Several letters of each sender, in their order, to measure the rule for automatic filing.
+        case tuningSeries = "tuning-series"
+        case reportSeries = "report-series"
 
+        public var isSeries: Bool { self == .tuningSeries || self == .reportSeries }
+        /// Whether whoever tunes may read it.
+        public var isForTuning: Bool { self == .tuning || self == .tuningSeries }
         fileprivate var url: URL? { Bundle.module.url(forResource: "evaluation-\(rawValue)", withExtension: "json") }
         public var exists: Bool { url != nil }
     }

@@ -17,6 +17,18 @@ private let car = FolderID()
     #expect(!AutomaticFiling.isConfirmed(insurance, by: [insurance, insurance, insurance, car]))
 }
 
+@Test func comparesSenderAndType() {
+    func document(_ sender: String?, _ type: String) -> DocumentMetadata {
+        DocumentMetadata(documentType: type, sender: sender, date: nil, referenceYear: nil, title: "", tags: [])
+    }
+    let bill = document("Müller GmbH", "Rechnung")
+    #expect(AutomaticFiling.isSameKind(bill, document("MÜLLER", "rechnung")))
+    #expect(!AutomaticFiling.isSameKind(bill, document("Müller Nord GmbH", "Rechnung")))
+    #expect(!AutomaticFiling.isSameKind(bill, document("Müller GmbH", "Stromrechnung")))
+    #expect(!AutomaticFiling.isSameKind(document(nil, "Rechnung"), document(nil, "Rechnung")))
+    #expect(!AutomaticFiling.isSameKind(document("Müller", ""), document("Müller", "")))
+}
+
 private func analysis(_ reasons: [ReviewReason], isConfirmedKind: Bool) -> Analysis {
     Analysis(pages: [], suggestion: nil, reasons: reasons, isConfirmedKind: isConfirmedKind, attempts: 1, duration: .zero)
 }

@@ -12,6 +12,15 @@ public enum AutomaticFiling {
     public static func isConfirmed(_ folder: FolderID, by decisions: [FolderID]) -> Bool {
         decisions.count >= neededDecisions && decisions.allSatisfy { $0 == folder }
     }
+
+    /// Whether two documents count as the same sender and type. Another word for the same type is
+    /// another type, so the app asks once more.
+    public static func isSameKind(_ a: DocumentMetadata, _ b: DocumentMetadata) -> Bool {
+        func key(_ metadata: DocumentMetadata) -> [String] {
+            [metadata.sender ?? "", metadata.documentType].map(SenderMatcher.normalize)
+        }
+        return key(a) == key(b) && !key(a).contains("")
+    }
 }
 
 extension Analysis {

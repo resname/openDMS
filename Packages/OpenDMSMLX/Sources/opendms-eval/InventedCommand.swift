@@ -27,8 +27,9 @@ struct InventedCommand {
             \(set.documents.count { $0.acceptedFolders.isEmpty }) fit nowhere
             """)
         try await measure(
-            sets, options: options, evaluation: Evaluation(folders: StarterFolders.all, today: set.today),
-            knowsAllFields: true, reminder: part == .tuning
+            sets, options: options, 
+            evaluation: Evaluation(folders: StarterFolders.all, today: set.today, givesExamples: part.isSeries),
+            knowsAllFields: true, reminder: part.isForTuning
                 ? "It shows what the invented documents contain."
                 : "It shows what the documents of the report part contain. Whoever tunes must not read it.")
     }

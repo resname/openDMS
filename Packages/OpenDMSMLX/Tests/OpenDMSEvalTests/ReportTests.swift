@@ -15,14 +15,15 @@ private let known = ExpectedFiling(folders: ["Auto"], senders: ["Autohaus Mülle
 /// Names, senders and titles that would be noticed in a report.
 private func result(
     _ expectation: ExpectedFiling = known, folder: String? = "Auto", sender: String? = "Autohaus Müller",
-    date: CalendarDate? = day, year: Int? = nil, reasons: [ReviewReason] = [], seconds: Double = 2
+    date: CalendarDate? = day, year: Int? = nil, reasons: [ReviewReason] = [],
+    isConfirmedKind: Bool = false, seconds: Double = 2
 ) -> DocumentResult {
     let metadata = DocumentMetadata(
         documentType: "Geheimtyp", sender: sender, date: date, referenceYear: year, title: "Geheimtitel", tags: ["Geheimwort"])
     return result(expectation, .success(Analysis(
         pages: [PageText(page: 1, text: "Geheimtext", source: .ocr)],
         suggestion: Suggestion(metadata: metadata, folderName: folder, suggestedFolder: "Geheimordner"), reasons: reasons,
-        attempts: 1,
+        isConfirmedKind: isConfirmedKind, attempts: 1,
         duration: .seconds(seconds))))
 }
 
@@ -31,7 +32,7 @@ private func result(_ expectation: ExpectedFiling = known, _ outcome: Result<Ana
 }
 
 private func withoutSuggestion(_ reason: ReviewReason) -> Result<Analysis, any Error> {
-    .success(Analysis(pages: [], suggestion: nil, reasons: [reason], attempts: 1, duration: .seconds(1)))
+    .success(Analysis(pages: [], suggestion: nil, reasons: [reason], isConfirmedKind: false, attempts: 1, duration: .seconds(1)))
 }
 
 private struct TellingError: Error { let path = "/Users/geheim/Geheimakte.pdf" }
@@ -40,13 +41,14 @@ private func report(_ results: [DocumentResult], knowsAllFields: Bool = true) ->
     Report(rows: [.init(name: "4b photo", results: results, memory: 4_100_000_000)], knowsAllFields: knowsAllFields).text
 }
 
-/// The values of the only row, by the title of the column.
-private func cells(_ text: String) throws -> [String: String] {
+/// The values of the only row of a table, by the title of the column.
+private func cells(_ text: String, below title: String = "If the checks alone decided:") throws -> [String: String] {
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
     func parts(_ line: Substring) -> [String] {
         line.replacing(/\ {2,}/, with: "\t").split(separator: "\t").map { $0.trimmingCharacters(in: .whitespaces) }
     }
-    let titles = parts(lines[0]), values = parts(lines[1])
+    let start = try #require(lines.firstIndex { $0 == title })
+    let titles = parts(lines[start + 1]), values = parts(lines[start + 2])
     try #require(titles.count == values.count)
     return Dictionary(uniqueKeysWithValues: zip(titles, values))
 }
@@ -81,7 +83,7 @@ private func cells(_ text: String) throws -> [String: String] {
     ]
     for knowsAllFields in [true, false] {
         let text = report(results, knowsAllFields: knowsAllFields)
-        for secret in ["geheim", "müller", "auto", "behörden", "2026", "users", "/", ".pdf"] {
+        for secret in ["geheim", "müller", "autohaus", "auto/", "behörden", "2026", "users", "/", ".pdf"] {
             #expect(!text.lowercased().contains(secret), "\(secret)")
         }
         #expect(text.contains("Failed (4b photo): TellingError 1, notLocal 1, other 1, unavailable(") )
@@ -180,7 +182,7 @@ private func cells(_ text: String) throws -> [String: String] {
             documentType: "", sender: "Autohaus Müller", date: day, referenceYear: nil, title: text, tags: [])
         return result(known, .success(Analysis(
             pages: [], suggestion: Suggestion(metadata: metadata, folderName: "Auto", suggestedFolder: nil), reasons: [],
-            attempts: 2, duration: .zero)))
+            isConfirmedKind: false, attempts: 2, duration: .zero)))
     }
     let text = report([title("Rechnung Autohaus Müller"), title("BESTÄTIGUNG"), title("Rechnung"), title("Inspektion")])
     #expect(text.contains("\nTitles (4b photo): only a general word 2, repeats the sender 1\n"))
@@ -204,4 +206,57 @@ private func cells(_ text: String) throws -> [String: String] {
     }
     #expect(lines[0].contains("Mül ler GmbH"))
     #expect(lines[0].contains("Geheimtitel"))
+}
+
+// MARK: Automatic filing
+
+@Test func countsWhatTheCompleteRuleFiles() throws {
+    let text = report([
+        result(isConfirmedKind: true), result(isConfirmedKind: true), result(folder: "Behörden", isConfirmedKind: true),
+        result(), result(sender: "Lackiererei Schmidt"), result(reasons: [.dateDoubtful], isConfirmedKind: true),
+        result(known, withoutSuggestion(.modelRefused)), result(known, .failure(TellingError())),
+    ])
+    #expect(try cells(text, below: "With the complete rule for automatic filing:") == [
+        "Model": "4b photo", "Asked": "4", "Of these all right": "2", "Filed alone and right": "2", "Filed alone and WRONG": "1",
+    ])
+    #expect(text.contains("\nFiled alone and WRONG (4b photo): folder 1\n"))
+    #expect(try cells(text)["Filed and WRONG"] == "2")
+}
+
+@Test func theSimulatedUserDecidesRightly() throws {
+    var user = SimulatedUser()
+    user.decide(result(), folders: folders)
+    #expect(user.folders(sender: "autohaus müller", type: "Geheimtyp") == [folders[0].id])
+    #expect(user.folders(sender: "Autohaus Müller", type: "Brief") == [])
+    // Wrong folder and sender: both are corrected.
+    user.decide(result(folder: "Behörden", sender: "Müller"), folders: folders)
+    #expect(user.folders(sender: "Autohaus Müller", type: "Geheimtyp") == [folders[0].id, folders[0].id])
+    #expect(user.folders(sender: "Müller", type: "Geheimtyp") == [])
+
+    // Any accepted folder is left as it is.
+    let either = ExpectedFiling(folders: ["Auto", "Behörden"], senders: ["Amt"], dates: [day], years: [])
+    user.decide(result(either, folder: "Behörden", sender: "Amt"), folders: folders)
+    #expect(user.folders(sender: "Amt", type: "Geheimtyp") == [folders[1].id])
+}
+
+/// Otherwise a mistake would confirm itself.
+@Test func whatIsFiledAloneIsNoDecision() {
+    var user = SimulatedUser()
+    user.decide(result(isConfirmedKind: true), folders: folders)
+    user.decide(result(folder: "Behörden", isConfirmedKind: true), folders: folders)
+    user.decide(result(ExpectedFiling(folders: [], senders: ["Amt"])), folders: folders)
+    user.decide(result(known, withoutSuggestion(.modelRefused)), folders: folders)
+    #expect(user.decisions.isEmpty)
+}
+
+@Test func showsTheLatestDecisionsOfTheSameSender() {
+    var user = SimulatedUser()
+    for name in ["Stadtwerke Bonn", "Autohaus Müller", "Stadtwerke Bonn", "Stadtwerke Bonn", "Stadtwerke Bonn"] {
+        user.decide(result(ExpectedFiling(folders: ["Behörden"], senders: [name]), folder: "Behörden", sender: name), folders: folders)
+    }
+    #expect(user.examples(for: "Brief der Stadtwerke Bonn GmbH").map(\.sender) == ["Stadtwerke Bonn", "Stadtwerke Bonn", "Stadtwerke Bonn"])
+    #expect(user.examples(for: "Autohaus Müller GmbH") == [
+        FilingExample(sender: "Autohaus Müller", documentType: "Geheimtyp", title: "Geheimtitel", folder: "Behörden"),
+    ])
+    #expect(user.examples(for: "Ein anderer Brief") == [])
 }

@@ -56,6 +56,15 @@ struct DocumentResult {
 
     var analysis: Analysis? { try? outcome.get() }
 
+    /// What happens with the complete rule for automatic filing, after the decisions that the
+    /// simulated user has made so far.
+    var automaticVerdict: Verdict {
+        guard let analysis else { return .failed }
+        if !analysis.reasonsToAsk(automaticFiling: true).isEmpty { return .review }
+        return wrong.isEmpty ? .filedRight : .filedWrong
+    }
+
+    /// What would happen if the checks alone decided.
     var verdict: Verdict {
         guard let analysis else { return .failed }
         if !analysis.reasons.isEmpty { return .review }
@@ -103,31 +112,84 @@ enum SenderSpelling {
     }
 }
 
+/// Decides about every document that the app asks about, and never makes a mistake.
+struct SimulatedUser {
+    struct Decision {
+        let metadata: DocumentMetadata
+        let folder: Folder
+    }
+
+    private(set) var decisions: [Decision] = []
+
+    /// A document that was filed alone counts as nothing, even if it was filed wrong: nobody
+    /// noticed. One that fits nowhere stays where it is.
+    mutating func decide(_ result: DocumentResult, folders: [Folder]) {
+        guard result.automaticVerdict == .review, let suggestion = result.analysis?.suggestion else { return }
+        let suggested = suggestion.folderName.flatMap { result.isRight(.folder) ? $0 : nil }
+        guard let path = suggested ?? result.expectation.folders.first,
+              let folder = folders.first(where: { $0.path == path }) else { return }
+        let old = suggestion.metadata
+        let metadata = DocumentMetadata(
+            documentType: old.documentType, sender: result.isRight(.sender) ? old.sender : result.expectation.senders?.first,
+            date: old.date, referenceYear: old.referenceYear, title: old.title, tags: old.tags)
+        decisions.append(Decision(metadata: metadata, folder: folder))
+    }
+
+    func folders(sender: String, type: String) -> [FolderID] {
+        let wanted = DocumentMetadata(
+            documentType: type, sender: sender, date: nil, referenceYear: nil, title: "", tags: [])
+        return decisions.filter { AutomaticFiling.isSameKind($0.metadata, wanted) }.map(\.folder.id)
+    }
+
+    /// The latest decisions about a sender that the text names. The app will also look for similar
+    /// texts, which is not simulated.
+    func examples(for text: String) -> [FilingExample] {
+        decisions.compactMap { decision in
+            guard let sender = decision.metadata.sender, SenderMatcher.occurs(sender, in: text) else { return nil }
+            return FilingExample(
+                sender: sender, documentType: decision.metadata.documentType, title: decision.metadata.title,
+                folder: decision.folder.path)
+        }.suffix(3)
+    }
+}
+
 /// Runs the same code as the app over files and compares the results.
 struct Evaluation {
     let folders: [Folder]
     let today: CalendarDate
+    /// Whether the model sees earlier decisions about the same sender, as it will in the app. Only
+    /// for series, because elsewhere the order of the documents would change the answers.
+    var givesExamples = false
 
     /// Reads the files and never changes them.
     func measure(
         _ items: [EvaluationItem], as name: String, with classifier: any DocumentClassifier, details: DetailsFile?
     ) async throws -> Report.Row {
+        let recognizer = VisionTextRecognizer()
         let analyzer = DocumentAnalyzer(
-            recognizer: VisionTextRecognizer(), classifier: classifier, checker: DocumentChecker())
-        // No document has a past here: nothing was filed before, and every file is new.
-        let context = AnalysisContext(today: today, duplicateOf: nil, hasConflict: false) { _, _ in [] }
+            recognizer: recognizer, classifier: classifier, checker: DocumentChecker())
+        var user = SimulatedUser()
         var results: [DocumentResult] = []
         var memory = 0
         for item in items {
+            let context = AnalysisContext(today: today, duplicateOf: nil, hasConflict: false) { [user] in
+                user.folders(sender: $0, type: $1)
+            }
             let outcome: Result<Analysis, any Error>
             do {
-                outcome = .success(try await analyzer.analyze(item.file, folders: folders, examples: [], context: context))
+                var examples: [FilingExample] = []
+                if givesExamples {
+                    // Read once more by the analyzer, so that its time stays comparable.
+                    examples = user.examples(for: try await recognizer.recognize(item.file).map(\.text).joined(separator: "\n"))
+                }
+                outcome = .success(try await analyzer.analyze(item.file, folders: folders, examples: examples, context: context))
             } catch {
                 outcome = .failure(error)
             }
             let result = DocumentResult(
                 name: item.name, kind: item.kind, expectation: item.expectation, outcome: outcome, folders: folders)
             results.append(result)
+            user.decide(result, folders: folders)
             memory = max(memory, Machine.memoryFootprint)
             try details?.append(Report.detailsLine(of: result, in: name))
         }

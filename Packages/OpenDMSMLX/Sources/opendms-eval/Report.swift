@@ -19,17 +19,24 @@ struct Report {
     let knowsAllFields: Bool
 
     var text: String {
-        let titles = [
+        let checks = Self.table([
             "Model", "Documents", "Folder right", "To review", "Filed and right", "Filed and WRONG", "Refused", "Failed",
             "Median s", "Memory",
-        ]
-        let table = [titles] + rows.map(\.cells)
+        ], rows.map(\.cells))
+        let rule = Self.table(
+            ["Model", "Asked", "Of these all right", "Filed alone and right", "Filed alone and WRONG"], rows.map(\.ruleCells))
+        let notes = rows.flatMap { $0.notes(knowsAllFields: knowsAllFields) }
+        return (["If the checks alone decided:"] + checks + ["", "With the complete rule for automatic filing:"] + rule
+            + [""] + notes + ["", legend]).joined(separator: "\n")
+    }
+
+    private static func table(_ titles: [String], _ rows: [[String]]) -> [String] {
+        let table = [titles] + rows
         let widths = titles.indices.map { column in table.map { $0[column].count }.max() ?? 0 }
-        let lines = table.map { cells in
+        return table.map { cells in
             zip(cells, widths).map { $0.padding(toLength: $1, withPad: " ", startingAt: 0) }.joined(separator: "  ")
                 .replacing(/\ +$/, with: "")
         }
-        return (lines + [""] + rows.flatMap { $0.notes(knowsAllFields: knowsAllFields) } + ["", legend]).joined(separator: "\n")
     }
 
     private var legend: String {
@@ -38,7 +45,13 @@ struct Report {
             : "wrong folder, and no check noticed. Nobody noted the right sender, date and year,\n"
                 + "                 so mistakes in those are NOT counted here"
         return """
-            Every document is in exactly one of: To review, Filed and right, Filed and WRONG, Failed.
+            The complete rule files alone only what the checks let through and what the user has put
+            into the same folder twice before, with the same sender and type. Earlier decisions are
+            simulated: somebody decides rightly about every document that the app asks about, one after
+            the other. Only documents filed alone count as filed here.
+            Of these all right   one click is enough, because every answer is right
+
+            In the first table, every document is in exactly one of: To review, Filed and right, Filed and WRONG, Failed.
             Folder right     the model chose an expected folder, or none if none fits. A document
                  that the model gave no answer for does not count
             Filed and WRONG  \(wrong)
@@ -78,6 +91,7 @@ struct Report {
         add("Document", result?.name)
         add("Kind", result?.kind)
         add("Result", result?.verdict.rawValue)
+        add("With the rule", result?.automaticVerdict.rawValue)
         add("Wrong", wrong.joined(separator: ", "))
         add("Reasons", reasons.joined(separator: ", "))
         add("Expected folder", either(expected?.folders))
@@ -114,6 +128,15 @@ struct Report {
 extension Report.Row {
     private func count(_ verdict: DocumentResult.Verdict) -> Int { results.count { $0.verdict == verdict } }
 
+    fileprivate var ruleCells: [String] {
+        let asked = results.filter { $0.automaticVerdict == .review }
+        let allRight = asked.count { $0.analysis?.suggestion != nil && $0.wrong.isEmpty && !$0.mustBeReviewed }
+        return [
+            name, "\(asked.count)", "\(allRight)", "\(results.count { $0.automaticVerdict == .filedRight })",
+            "\(results.count { $0.automaticVerdict == .filedWrong })",
+        ]
+    }
+
     fileprivate var cells: [String] {
         let seconds = results.compactMap { $0.analysis.map { $0.duration / .seconds(1) } }.sorted()
         let median = seconds.isEmpty ? nil : (seconds[(seconds.count - 1) / 2] + seconds[seconds.count / 2]) / 2
@@ -147,6 +170,7 @@ extension Report.Row {
             """
         return [
             note("Filed and WRONG", unnoticed),
+            note("Filed alone and WRONG", results.filter { $0.automaticVerdict == .filedWrong }.flatMap(\.wrong).map(\.rawValue)),
             note("Review reasons", results.flatMap { $0.analysis?.reasons ?? [] }.map(Report.label)),
             note("Titles", titles.map(\.rawValue)), secondTries > 0 ? "Second tries (\(name)): \(secondTries)" : nil,
             note("Failed", failures), knowsAllFields ? answers : nil,

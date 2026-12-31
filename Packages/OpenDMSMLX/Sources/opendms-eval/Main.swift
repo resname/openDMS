@@ -7,7 +7,7 @@ import OpenDMSSamples
 struct Main {
     static let usage = """
         usage: opendms-eval samples --model 2b|4b|9b [--repeat <runs>]
-               opendms-eval invented --part tuning|report --models <list> [--quality <list>] [--details <file>]
+               opendms-eval invented --part <part> --models <list> [--quality <list>] [--details <file>]
                opendms-eval run <folder> --models <list> [--details <file>]
 
         samples    classifies the 20 short invented documents that are built into this tool,
@@ -20,7 +20,8 @@ struct Main {
         --model    the Qwen3.5 model; loaded from Hugging Face if it is missing, after asking
         --models   one or more of 2b, 4b, 9b and apple, with commas
         --repeat   how many runs to do in one process, 1 if left out
-        --part     tuning, or report for the final numbers
+        --part     tuning, or report for the final numbers. tuning-series and report-series have
+                   several letters of each sender, to measure the rule for automatic filing
         --quality  one or more of clean, photo and poor, with commas; all if left out
         --details  a new file that gets one line for every document. With your own documents
                    it contains personal data. Without it, only counts are shown.
@@ -123,7 +124,8 @@ struct Options {
 
     func part() throws -> EvaluationSet.Part {
         guard let part = values["--part"].flatMap(EvaluationSet.Part.init) else {
-            throw UsageError(message: "--part must be tuning or report.")
+            throw UsageError(
+                message: "--part must be one of \(EvaluationSet.Part.allCases.map(\.rawValue).joined(separator: ", ")).")
         }
         return part
     }
