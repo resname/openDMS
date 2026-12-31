@@ -70,6 +70,21 @@ func aDocumentFromTodayIsNotInTheFuture(now: String) throws {
     #expect(reasons(input(sender: "Nordlicht Versicherung AG")) == [.senderNotInText])
 }
 
+@Test(arguments: [
+    ("Landesverwaltungsamt", "Bundesverwaltungsamt"), ("Landeskriminalamt", "Bundeskriminalamt"),
+    ("Landesversicherungsanstalt", "Bundesversicherungsanstalt"),
+])
+func tellsStateAndFederalOfficesApart(state: String, federal: String) {
+    #expect(reasons(input(sender: state, text: letter + "\n" + federal)) == [.senderNotInText])
+    #expect(reasons(input(sender: federal, text: letter + "\n" + federal)) == [])
+}
+
+@Test func tellsABankFromAnEngineer() {
+    #expect(reasons(input(sender: "ING", text: letter + "\nDipl.-Ing. Muster")) == [.senderNotInText])
+    #expect(reasons(input(sender: "ING Bank", text: letter + "\nDipl.-Ing. Bank")) == [.senderNotInText])
+    #expect(reasons(input(sender: "ING", text: letter + "\nING")) == [])
+}
+
 @Test func checksTheYearOnlyIfTheFolderNeedsIt() {
     #expect(reasons(input(referenceYear: nil, folder: taxes)) == [.yearMissing])
     #expect(reasons(input(referenceYear: 2024, folder: taxes)) == [.yearNotInText])
@@ -129,14 +144,30 @@ func aDocumentFromTodayIsNotInTheFuture(now: String) throws {
 
 // MARK: Samples
 
-private func check(_ sample: SampleDocument, referenceYear: Int?) -> [ReviewReason] {
+private func check(_ sample: SampleDocument, sender: String? = nil, referenceYear: Int?) -> [ReviewReason] {
     reasons(input(
-        sender: sample.senderContains.isEmpty ? nil : sample.senderContains, date: sample.date, referenceYear: referenceYear,
+        sender: sender ?? (sample.senderContains.isEmpty ? nil : sample.senderContains), date: sample.date, referenceYear: referenceYear,
         folder: sample.acceptedFolders.first.map { folder($0, subfolderPerYear: true) }, text: sample.text))
 }
 
 @Test(arguments: SampleDocuments.all.filter { !$0.belongsInReview })
 func filesTheSamples(sample: SampleDocument) { #expect(check(sample, referenceYear: sample.date?.year) == []) }
+
+/// The names as a model returns them.
+@Test(arguments: [
+    ("hausrat", "Musterhaus Versicherung AG"), ("arzt", "Dr. med. Jürgen Beispiel"), ("steuerbescheid", "Finanzamt Musterstadt"),
+    ("kfzsteuer", "Hauptzollamt Beispielhausen"), ("kfzversicherung", "Nordlicht Autoversicherung a.G."),
+    ("werkstatt", "Autohaus Schrauber GmbH"), ("kontoauszug", "Sparbank Musterstadt eG"), ("depot", "Depotbank Beispiel AG"),
+    ("gehalt", "Beispiel Software GmbH"), ("lohnsteuerbesch", "Beispiel Software GmbH"), ("mieterhoehung", "Hausverwaltung Klee"),
+    ("strom", "Stadtwerke Musterstadt GmbH"), ("waschmaschine", "Elektro Blitz Fachmarkt"),
+    ("personalausweis", "Stadt Musterstadt, Bürgeramt"), ("bussgeld", "Stadt Beispielhausen, Ordnungsamt"),
+    ("krankenkasse", "Muster-BKK"), ("arbeitsvertrag", "Beispiel Software GmbH"),
+])
+func filesTheSamplesWithFullNames(id: String, sender: String) throws {
+    let sample = try #require(SampleDocuments.all.first { $0.id == id })
+    #expect(sender.contains(sample.senderContains))
+    #expect(check(sample, sender: sender, referenceYear: sample.date?.year) == [])
+}
 
 @Test(arguments: [
     ("rezept", [ReviewReason.noFolderFits, .dateMissing, .senderMissing]), ("verein", [.noFolderFits]),

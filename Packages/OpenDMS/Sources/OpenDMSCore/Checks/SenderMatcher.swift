@@ -1,60 +1,127 @@
+import Foundation
+
 /// Compares names of senders, and finds them in recognized text.
 ///
-/// Case, diacritics, punctuation, line breaks and legal forms make no difference. In long
-/// words a misread letter is accepted. Every word has to match for itself, because names
-/// that differ in one word belong to different senders: `Finanzamt Köln`, `Finanzamt Bonn`.
+/// Case, umlauts, punctuation, line breaks and legal forms make no difference, and typical
+/// misreadings are accepted. Every word has to match for itself, because names that differ in
+/// one word belong to different senders: `Finanzamt Köln`, `Finanzamt Bonn`.
 public enum SenderMatcher {
-    /// Shorter names occur in many texts by chance.
-    private static let shortestName = 3
+    /// Words of up to three letters are often abbreviations. In capitals they are different words:
+    /// `ING` is a bank, `Ing.` an engineer.
+    private static let longestAbbreviation = 3
     /// One letter makes a different name of a shorter word: `Müller`, `Möller`.
-    private static let shortestMisreadWord = 8
+    private static let shortestLongWord = 8
 
-    /// Accepts one misread letter in a word of up to 13 letters, and two in most longer ones.
+    /// Accepts one wrong letter in every long word.
     public static let usualSimilarity = 0.85
 
     /// Whether the text contains the name as whole words.
     ///
     /// - Parameter similarity: How alike two long words must be to count as the same, from 0 to 1.
+    ///   More than one wrong letter is never accepted.
     public static func occurs(_ sender: String, in text: String, similarity: Double = usualSimilarity) -> Bool {
-        let name = withoutLegalForms(words(in: sender))
-        let letters = name.joined()
-        guard letters.count >= shortestName, letters.contains(where: \.isLetter) else { return false }
-        let text = words(in: text)
-        // The text as it is, too, because `AG` can also mean a court: `Schreiben vom AG Bonn`.
-        return [text, withoutLegalForms(text)].contains { text in
-            text.indices.contains { matches(name, letters, text[$0...], similarity) }
+        let letters = letters(of: sender), isOneWord = normalize(sender) == letters
+        if legalForms.contains(where: { $0.joined() == letters }) { return false }
+        if letters.count < longestAbbreviation || isOneWord && letters.count == longestAbbreviation {
+            return occursAsWritten(sender, in: text)
+        }
+        guard letters.contains(where: \.isLetter) else { return false }
+
+        return Spelling.allCases.contains { spelling in
+            let name = withoutLegalForms(words(in: sender, spelling), isName: true)
+            let text = words(in: text, spelling)
+            // The text as it is, too, because `AG` can also mean a court: `Schreiben vom AG Bonn`.
+            return [text, withoutLegalForms(text, isName: false)].contains { text in
+                text.indices.contains { startsWith(name, text[$0...], similarity) }
+            }
         }
     }
 
     /// Whether both names mean the same sender.
     public static func same(_ a: String, _ b: String) -> Bool {
-        let a = withoutLegalForms(words(in: a)), b = withoutLegalForms(words(in: b))
-        if a.isEmpty || b.isEmpty { return false }
-        return a.joined() == b.joined() || a.count == b.count && zip(a, b).allSatisfy { alike($0, $1, usualSimilarity) }
+        Spelling.allCases.contains { spelling in
+            let a = withoutLegalForms(words(in: a, spelling), isName: true)
+            let b = withoutLegalForms(words(in: b, spelling), isName: true)
+            // Two names are not compared by chance, so `T-Mobile` and `TMobile` may be short.
+            return !a.isEmpty && !b.isEmpty
+                && (alike(a, b[...], usualSimilarity) || dividedDifferently(a, b[...], atLeast: 1) == b.count)
+        }
     }
 
     /// The words of the name in lower case, without diacritics, punctuation and legal forms.
     public static func normalize(_ sender: String) -> String {
-        withoutLegalForms(words(in: sender)).joined(separator: " ")
+        withoutLegalForms(words(in: sender, .plain), isName: true).map(\.text).joined(separator: " ")
     }
 
     // MARK: Words
 
-    private static func words(in text: String) -> [String] {
-        text.foldedForComparison.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    /// `Müller` can be written as `Muller`, if the dots were lost, or as `Mueller`. These two are
+    /// not compared with each other, because `Bauer` and `Baur` are different names.
+    private enum Spelling: CaseIterable { case plain, transcribed }
+
+    private struct Word {
+        let text: String
+        private let originalCount: Int
+        /// Whether it contains an umlaut that is written as two letters here.
+        let isTranscribed: Bool
+        /// Whether it is written in capitals.
+        let isCapital: Bool
+        let isAbbreviation: Bool
+
+        init(_ original: String, _ spelling: Spelling) {
+            let text = SenderMatcher.fold(original, spelling)
+            self.text = text
+            originalCount = original.count
+            isTranscribed = spelling == .transcribed && !original.isASCII && text != original.foldedForComparison
+            isCapital = original.contains(where: \.isLetter) && !original.contains(where: \.isLowercase)
+            isAbbreviation = isCapital && originalCount <= longestAbbreviation && text != and
+        }
+
+        // Not stored, because a long text has many words and few of them get this far.
+        var letters: [Character] { Array(text) }
+        var digits: String { text.filter(\.isNumber) }
+
+        /// Whether one wrong letter still leaves the same name. Umlauts count as one letter, also
+        /// in `Schaefer`, and so does `ß`.
+        var isLong: Bool {
+            originalCount >= shortestLongWord && text.replacing(/[aou]e/, with: "a").count >= shortestLongWord
+        }
+    }
+
+    private static let and = "und"
+
+    private static func words(in text: String, _ spelling: Spelling) -> [Word] {
+        text.withoutInvisibleCharacters.replacing("&", with: " \(and) ")
+            .split { !$0.isLetter && !$0.isNumber }
+            .map { Word(String($0), spelling) }
+    }
+
+    private static func fold(_ word: String, _ spelling: Spelling) -> String {
+        if word.isASCII { return word.lowercased() }
+        guard spelling == .transcribed else { return word.foldedForComparison }
+        return word.precomposedStringWithCanonicalMapping.lowercased()
+            .replacing("ä", with: "ae").replacing("ö", with: "oe").replacing("ü", with: "ue")
+            .foldedForComparison
     }
 
     private static let legalForms = [
-        ["co", "kg"], ["gmbh"], ["ag"], ["kg"], ["eg"], ["e", "g"], ["e", "v"], ["a", "g"], ["mbh"], ["ug"], ["se"],
+        [and, "co", "kg"], [and, "co", "ohg"], [and, "co", "kgaa"], ["co", "kg"], ["gmbh"], ["ggmbh"], ["mbh"], ["ug"], ["ag"],
+        ["aktiengesellschaft"], ["se"], ["kg"], ["kgaa"], ["ohg"], ["eg"], ["e", "g"], ["e", "v"], ["e", "k"], ["a", "g"],
     ]
 
     /// The first word always stays: `AG Musterstadt` is a court, and without `AG` only the town
-    /// would be left. `ev` stays as well, because it also means a church.
-    private static func withoutLegalForms(_ words: [String]) -> [String] {
-        var result: [String] = []
+    /// would be left. `ev` stays as well, because it also means a church. Single letters are only
+    /// a legal form if they start with a small one, as in `e.K.`, or at the end of a name.
+    /// Otherwise they are initials, as in `Dr. E. K. Muster`.
+    private static func withoutLegalForms(_ words: [Word], isName: Bool) -> [Word] {
+        var result: [Word] = []
         var rest = words[...]
         while let word = rest.first {
-            if !result.isEmpty, let form = legalForms.first(where: { rest.starts(with: $0) }) {
+            let form = result.isEmpty ? nil : legalForms.first { form in
+                rest.count >= form.count && zip(rest, form).allSatisfy { $0.text == $1 }
+                    && (form[0].count > 1 || !word.isCapital || isName && rest.count == form.count)
+            }
+            if let form {
                 rest = rest.dropFirst(form.count)
             } else {
                 result.append(word)
@@ -64,42 +131,109 @@ public enum SenderMatcher {
         return result
     }
 
+    /// Without legal forms and `und`, because `1&1` is as short as `11`.
+    private static func letters(of name: String) -> String {
+        withoutLegalForms(words(in: name, .plain), isName: true).map(\.text).filter { $0 != and }.joined()
+    }
+
     // MARK: Matching
 
-    /// Whether the text starts with the name.
-    private static func matches(_ name: [String], _ letters: String, _ text: ArraySlice<String>, _ similarity: Double) -> Bool {
-        if text.count >= name.count, zip(name, text).allSatisfy({ alike($0, $1, similarity) }) { return true }
-        // Divided differently, for example by a hyphen at the end of a line.
-        guard letters.count >= shortestMisreadWord else { return false }
-        var rest = letters[...]
-        for word in text {
-            guard rest.hasPrefix(word) else { return false }
-            rest = rest.dropFirst(word.count)
-            if rest.isEmpty { return true }
-        }
-        return false
-    }
-
-    /// Whether both are the same word, one of them possibly misread. Digits must be equal.
-    private static func alike(_ a: String, _ b: String, _ similarity: Double) -> Bool {
-        if a == b { return true }
-        let length = max(a.count, b.count)
-        guard min(a.count, b.count) >= shortestMisreadWord, a.filter(\.isNumber) == b.filter(\.isNumber),
-              Double(abs(a.count - b.count)) <= (1 - similarity) * Double(length)
+    /// For names such as `ING`, `O2` and `H&M`. Only in capitals, because `An` and `dm` cannot be
+    /// told from everyday words.
+    private static func occursAsWritten(_ sender: String, in text: String) -> Bool {
+        let all = letters(of: sender)
+        let parts = sender.withoutInvisibleCharacters.precomposedStringWithCanonicalMapping
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+        // What comes after the last letter of the name is a legal form.
+        guard all.count > 1, let end = parts.indices.first(where: { letters(of: parts[...$0].joined(separator: " ")) == all })
         else { return false }
-        return 1 - Double(editDistance(Array(a), Array(b))) / Double(length) >= similarity
+        let name = parts[...end].joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+        guard !name.contains(where: \.isLowercase), name.contains(where: { $0.isLetter || $0 == "&" || $0 == "+" })
+        else { return false }
+        let pattern = NSRegularExpression.escapedPattern(for: name).replacing(" ", with: "\\s+")
+        return text.withoutInvisibleCharacters.precomposedStringWithCanonicalMapping
+            .matches("(?<![\\p{L}\\p{N}_&+])\(pattern)(?![\\p{L}\\p{N}_&+])")
     }
 
-    private static func editDistance(_ a: [Character], _ b: [Character]) -> Int {
-        var previous = Array(0...b.count)
-        for (row, character) in a.enumerated() {
-            var current = [row + 1]
-            for column in b.indices {
-                current.append(min(
-                    previous[column] + (character == b[column] ? 0 : 1), previous[column + 1] + 1, current[column] + 1))
+    private static func startsWith(_ name: [Word], _ text: ArraySlice<Word>, _ similarity: Double) -> Bool {
+        let start = text.prefix(name.count)
+        if alike(name, start, similarity), zip(name, start).allSatisfy({ $1.isCapital || !$0.isAbbreviation }) { return true }
+
+        guard let count = dividedDifferently(name, text) else { return false }
+        let capitals = text.prefix(count).filter(\.isCapital).map(\.text)
+        return name.allSatisfy { !$0.isAbbreviation || capitals.contains($0.text) }
+    }
+
+    /// Whether every word is the same or was probably misread. A misread short word counts only
+    /// next to a longer one that is right, because `Heim` and `Helm` are both names.
+    private static func alike(_ name: [Word], _ text: ArraySlice<Word>, _ similarity: Double) -> Bool {
+        guard name.count == text.count else { return false }
+        var needsProof = false, hasProof = false
+        for (a, b) in zip(name, text) {
+            if a.text == b.text {
+                if a.text.count > 2, a.text != and { hasProof = true }
+            } else if abs(a.text.utf8.count - b.text.utf8.count) > 3 {
+                // Longer than one letter can be.
+                return false
+            } else if a.isTranscribed || b.isTranscribed {
+                // One wrong letter would turn `Schäfers` into `Schiefers`.
+                return false
+            } else if !a.digits.isEmpty, !b.digits.isEmpty, a.digits != b.digits {
+                return false
+            } else {
+                let (restOfA, restOfB) = difference(a, b)
+                // Most words end here. `rn` for `m` leaves three letters.
+                guard restOfA.count + restOfB.count <= 3 else { return false }
+                let isLong = a.isLong && b.isLong
+                if lookAlike(restOfA, restOfB) {
+                    if !isLong { needsProof = true }
+                } else if !isLong || !isOneLetter(restOfA, restOfB, a, b, similarity) {
+                    return false
+                }
             }
-            previous = current
         }
-        return previous[b.count]
+        return hasProof || !needsProof
+    }
+
+    /// What is left of both words without the same start and the same end.
+    private static func difference(_ a: Word, _ b: Word) -> (ArraySlice<Character>, ArraySlice<Character>) {
+        let start = zip(a.letters, b.letters).prefix { $0 == $1 }.count
+        let a = a.letters[start...], b = b.letters[start...]
+        let end = zip(a.reversed(), b.reversed()).prefix { $0 == $1 }.count
+        return (a.dropLast(end), b.dropLast(end))
+    }
+
+    /// Whether scans often confuse the two. Only once in a word: `Köin` is `Köln`.
+    private static func lookAlike(_ a: ArraySlice<Character>, _ b: ArraySlice<Character>) -> Bool {
+        let pair: Set = [String(a), String(b)]
+        return [["l", "i", "1"], ["o", "0"], ["rn", "m"]].contains { pair.isSubset(of: $0) }
+    }
+
+    private static func isOneLetter(
+        _ restOfA: ArraySlice<Character>, _ restOfB: ArraySlice<Character>, _ a: Word, _ b: Word, _ similarity: Double
+    ) -> Bool {
+        guard restOfA.count <= 1, restOfB.count <= 1 else { return false }
+        // A digit can be a misread letter, but an additional one is part of the name.
+        if restOfA.count != restOfB.count, a.digits != b.digits { return false }
+        return 1 - 1 / Double(max(a.letters.count, b.letters.count)) >= similarity
+    }
+
+    /// How many words of the text are the name, if it is only divided differently, for example by
+    /// a hyphen at the end of a line.
+    private static func dividedDifferently(
+        _ name: [Word], _ text: ArraySlice<Word>, atLeast minimum: Int = shortestLongWord
+    ) -> Int? {
+        guard let first = name.first, let start = text.first,
+              first.text.hasPrefix(start.text) || start.text.hasPrefix(first.text)
+        else { return nil }
+        let letters = name.map(\.text).joined()
+        guard letters.count >= minimum else { return nil }
+        var rest = letters[...]
+        for (index, word) in text.enumerated() {
+            guard rest.hasPrefix(word.text) else { return nil }
+            rest = rest.dropFirst(word.text.count)
+            if rest.isEmpty { return index + 1 }
+        }
+        return nil
     }
 }
