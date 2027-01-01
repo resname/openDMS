@@ -100,7 +100,8 @@ private func handmadePDF(_ objects: [String]) throws -> CGPDFDocument {
     #expect(try isClose(PageImages.share(of: #require(document.page(at: 1))), 0.5))
 }
 
-/// Ten times itself, on eight levels: a hundred million forms.
+/// Ten times itself, on eight levels: a hundred million forms. Nobody knows what else is on such
+/// a page, so it is read like a scan.
 @Test(.timeLimit(.minutes(1)))
 func endsForAFormThatContainsItself() throws {
     let content = String(repeating: "/X Do ", count: 10)
@@ -108,7 +109,7 @@ func endsForAFormThatContainsItself() throws {
     let page = try #require(document.page(at: 1))
     var share = 1.0
     let time = ContinuousClock().measure { share = PageImages.share(of: page) }
-    #expect(share == 0 && time < .seconds(2))
+    #expect(share == 1 && time < .seconds(2))
 }
 
 @Test func stopsLookingWhenCancelled() async throws {

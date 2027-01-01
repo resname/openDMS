@@ -2,7 +2,8 @@ import CoreGraphics
 
 /// Finds out whether a PDF page is a scan, without drawing it.
 enum PageImages {
-    /// The share of the visible page that images cover, up to 1. Strips and layers add up.
+    /// The share of the visible page that images cover, up to 1. Strips and layers add up. A page
+    /// with too many objects to look at counts as a scan, because nobody knows what the rest is.
     static func share(of page: CGPDFPage) -> Double {
         let visible = page.getBoxRect(.cropBox)
         guard visible.width > 0, visible.height > 0, let table = CGPDFOperatorTableCreate() else { return 0 }
@@ -18,7 +19,7 @@ enum PageImages {
         defer { CGPDFContentStreamRelease(content) }
         let state = State(visible: visible, table: table, page: content)
         state.scan(content)
-        return min(state.area / (visible.width * visible.height), 1)
+        return state.hasMoreObjects ? 1 : min(state.area / (visible.width * visible.height), 1)
     }
 
     private static func state(_ info: UnsafeMutableRawPointer?) -> State {
@@ -27,6 +28,7 @@ enum PageImages {
 
     private final class State {
         private(set) var area = 0.0
+        private(set) var hasMoreObjects = false
         private let visible: CGRect
         private let table: CGPDFOperatorTableRef
         private let page: CGPDFContentStreamRef
@@ -68,7 +70,8 @@ enum PageImages {
         }
 
         func drawObject(_ scanner: CGPDFScannerRef) {
-            guard objectsLeft > 0, !Task.isCancelled else { return CGPDFScannerStop(scanner) }
+            hasMoreObjects = objectsLeft == 0
+            guard !hasMoreObjects, !Task.isCancelled else { return CGPDFScannerStop(scanner) }
             objectsLeft -= 1
             let content = CGPDFScannerGetContentStream(scanner)
             var name: UnsafePointer<CChar>?, stream: CGPDFStreamRef?, kind: UnsafePointer<CChar>?
