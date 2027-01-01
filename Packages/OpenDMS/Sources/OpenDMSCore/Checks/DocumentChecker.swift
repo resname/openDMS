@@ -71,7 +71,7 @@ public struct DocumentChecker: Sendable {
         var reasons: [ReviewReason] = []
         if date > input.today { reasons.append(.dateInFuture) }
         if !DateNotations.occurs(date, in: input.text) { reasons.append(.dateNotInText) }
-        if reasons.isEmpty, DateOfIssue.isDoubtful(date, in: input.text) { reasons.append(.dateDoubtful) }
+        if reasons.isEmpty, DateOfIssue.isDoubtful(date, in: input.text, today: input.today) { reasons.append(.dateDoubtful) }
         return reasons
     }
 
