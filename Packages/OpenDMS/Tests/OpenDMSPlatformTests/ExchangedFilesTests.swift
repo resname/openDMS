@@ -20,12 +20,12 @@ extension ReviewDesk {
         return ids
     }
 
-    fileprivate func renew(_ path: String) throws {
+    func renew(_ path: String) throws {
         let file = library.url.appending(path: path)
         try Data(contentsOf: file).write(to: file, options: .atomic)
     }
 
-    fileprivate func exchange(_ one: String, _ other: String) throws {
+    func exchange(_ one: String, _ other: String) throws {
         for path in [one, other] { try renew(path) }
         for (old, new) in [(one, "T"), (other, one), ("T", other)] { try library.moveByHand(old, to: new) }
     }
@@ -137,7 +137,7 @@ enum Attempt: CaseIterable, Sendable { case move, correct, confirm, changeTheTyp
     #expect(try library.store.documents(in: Set(DocumentState.allCases)).count == 2)
 }
 
-/// The engine has found out where the files of the inbox are, and waits.
+/// The engine has found out where the files of the inbox are, and then it has compared the library.
 private func scan(_ library: TestLibrary) async throws {
     let scene = library.scene(alone: { false })
     try await scene.start()
@@ -171,7 +171,7 @@ enum Before: CaseIterable, Sendable { case nothing, correction, scan, unsettledM
     case .scan: try await scan(library)
     }
     let librarian = ReviewDesk(library, store: store).librarian
-    #expect(try await librarian.compare().moved == [one])
+    #expect(try await librarian.compare().moved == (before == .scan ? [] : [one]))
     #expect(try desk.document(one).sha256 == contents[one])
     // Then the other one is looked for as well.
     if before == .unsettledMove { _ = try await library.services(store: store).recovery.run() } else { try await scan(library) }
@@ -190,7 +190,8 @@ enum Before: CaseIterable, Sendable { case nothing, correction, scan, unsettledM
     #expect(try await desk.librarian.compare() == ComparisonReport(unchecked: [gone]))
     #expect(try desk.document(gone) == before)
     try await scan(library)
-    #expect(try await desk.librarian.compare() == ComparisonReport(missing: [gone], returned: [waiting]))
+    #expect(try desk.document(gone).state == .missing && desk.document(waiting).state == .filed)
+    #expect(try await desk.librarian.compare() == ComparisonReport())
     try library.expectConsistentIndex(desk.store, [waiting])
 }
 

@@ -90,7 +90,7 @@ public struct DocumentProcessor: Sendable {
         try await hooks.beforeText()
         // All of it before the model, because both need gigabytes to work, and because the examples depend
         // on the text.
-        let text = try await ReadText { try await recognize(url, hooks) }
+        let text = try await ReadText { try await recognizer(hooks).recognize(url) }
         try Task.checkCancellation()
         try await hooks.beforeModel()
         func discard() async throws -> Outcome {
@@ -132,14 +132,12 @@ public struct DocumentProcessor: Sendable {
 
     // MARK: Time
 
-    private static let timeForPage: TimeInterval = 2 * 60, mostForText: TimeInterval = 30 * 60
+    fileprivate static let timeForPage: TimeInterval = 2 * 60, mostForText: TimeInterval = 30 * 60
     fileprivate static let timeForAnswer: TimeInterval = 10 * 60
 
-    private func recognize(_ url: URL, _ hooks: Hooks) async throws -> [PageText] {
-        let recognizer = parts.recognizer
-        let pages = try await limited(Self.timeForPage, .text, hooks) { try? await recognizer.pageCount(of: url) }
-        let limit = pages.map { min(Self.timeForPage * Double(max($0, 1)), Self.mostForText) } ?? Self.mostForText
-        return try await limited(limit, .text, hooks) { try await recognizer.recognize(url) }
+    /// One that gives up after a while.
+    func recognizer(_ hooks: Hooks) -> any TextRecognizer {
+        LimitedRecognizer(base: parts.recognizer, processor: self, hooks: hooks)
     }
 
     /// One file must not keep the others waiting for ever.
@@ -348,6 +346,19 @@ public struct DocumentProcessor: Sendable {
 }
 
 private struct ModelTookTooLong: Error {}
+
+private struct LimitedRecognizer: TextRecognizer {
+    let base: any TextRecognizer
+    let processor: DocumentProcessor
+    let hooks: DocumentProcessor.Hooks
+
+    func recognize(_ file: URL) async throws -> [PageText] {
+        let forPage = DocumentProcessor.timeForPage, most = DocumentProcessor.mostForText
+        let pages = try await processor.limited(forPage, .text, hooks) { try? await base.pageCount(of: file) }
+        let limit = pages.map { min(forPage * Double(max($0, 1)), most) } ?? most
+        return try await processor.limited(limit, .text, hooks) { try await base.recognize(file) }
+    }
+}
 
 /// A model whose every answer has a time limit.
 private struct Limited: DocumentClassifier {

@@ -250,7 +250,8 @@ private struct MovesWait: FileStore {
     try await scene.start()
     #expect(try await scene.notices == [.folderUnchecked(library.a.id)])
     var counts = [lists.withLock { $0 }]
-    for minutes in [1, 5, 30, 60] {
+    // After an hour, the comparison looks there as well.
+    for minutes in [1, 5, 30] {
         for _ in 1..<minutes { try await scene.advance(by: 60) }
         #expect(lists.withLock { $0 } == counts.last)
         try await scene.advance(by: 60)

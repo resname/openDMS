@@ -4,7 +4,7 @@ import Foundation
 /// start. After three attempts without an end, such a file counts as damaged and is not parsed anymore,
 /// unless it changes.
 struct CarefulProbe: ReadabilityProbe {
-    private static let maximumAttempts = 3
+    static let maximumAttempts = 3
 
     let base: any ReadabilityProbe
     let files: any FileStore

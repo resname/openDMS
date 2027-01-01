@@ -178,7 +178,6 @@ func neverSendsTextToAModelElsewhere(problem: ClassifierProblem) async throws {
         _ = try await library.services().filer.move(
             id, to: library.b.id, subfolder: nil, name: "bill \(number).pdf", kind: .filing, trigger: .user)
     }
-    try FileManager.default.moveItem(at: library.url.appending(path: "A"), to: library.root.appending(path: "A"))
     let model = ModelStub { request in
         guard request.documentText.contains("1002") else { return letterAnswer() }
         var answer = letterAnswer(folder: "B")
@@ -186,11 +185,15 @@ func neverSendsTextToAModelElsewhere(problem: ClassifierProblem) async throws {
         return answer
     }
     let scene = library.scene(model: model)
-    for number in 1...2 { try library.addFile("_Inbox/Scan \(number).pdf", letter(number)) }
     try await scene.start()
-    try await scene.advance(by: 5)
+    // Later than the comparison, which would call its documents missing. They would not count as examples then.
+    try FileManager.default.moveItem(at: library.url.appending(path: "A"), to: library.root.appending(path: "A"))
+    for number in 1...2 { try library.addFile("_Inbox/Scan \(number).pdf", letter(number)) }
+    try await scene.look()
     #expect(try scene.document("Scan 1.pdf").reasons == [.folderUnavailable(library.a.id)])
     #expect(try scene.document("Scan 2.pdf").folderID == library.b.id)
+    await scene.engine.storeChanged()
+    try await scene.rest()
     #expect(try await scene.engine.notices() == [.folderMissing(library.a.id)])
 }
 

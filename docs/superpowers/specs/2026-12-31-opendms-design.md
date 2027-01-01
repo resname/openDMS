@@ -179,11 +179,11 @@ Starter set, created only after the user confirms it during setup **[Call]**:
 | `Behörden` | Identity documents, certificates and notices from the town, authorities, daycare, school and state pension, except the tax office |
 | `Gesundheit` | Doctors, hospital, pharmacy and health insurance: bills, results, prescriptions |
 | `Rechnungen & Garantien` | Invoices, receipts, reminders and warranties for things that were bought, from furniture to bicycles |
-| `Steuern` | Income tax, donations, everything from or for the tax office or the tax return. One subfolder per tax year |
+| `Steuern` | Income tax, donations, everything from or for the tax office or the tax return |
 | `Versicherungen` | Liability, household, vehicle, life, accident and other policies, also claims |
 | `Wohnen` | The user's own home: rent, service charges, electricity, water, heating, internet, telephone |
 
-The starter names follow the interface language and are stored as translations. The table shows the German set; descriptions are localized as well.
+The starter names follow the interface language and are stored as translations. The table shows the German set; descriptions are localized as well. `Steuern` gets one subfolder per tax year, and the model does not hear of that. The app sends exactly the German descriptions that E2 has measured. The English ones were not measured.
 
 Rules:
 
@@ -416,7 +416,7 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 - **The app says what is gone.** Earlier moves cannot be undone. Nothing is filed alone until the user has confirmed documents again. If folders are missing, the user adds them first. The new database remembers this until the user has read it and the index is complete, also if the app ends in between. If the file was empty, the app says so too, unless nobody has chosen a library yet: then only the first start was interrupted, and the app settles the note itself.
 - It can be repeated, and then adds only what is still missing: files that were in iCloud only, or in a folder whose place the user had to settle first.
 
-**Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files. If a folder is only in iCloud, it asks for the names in it, not for their content.
+**Changes made elsewhere.** The app compares its index with the library at launch and once per hour, and at once if a decision of the user fails because the file in the place of a document belongs to another one. Then it reads the texts that are missing for the search, one document at a time, only while no new letter can be processed and the Mac has power. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files. If a folder is only in iCloud, it asks for the names in it, not for their content.
 
 - **Recognized** means: the file ID at the place in the index, then the file ID with the same content, then the same content at that place, then a new file at that place if the old one is nowhere, then the same content anywhere, then the file ID alone. An edited file that was moved and has a new ID as well cannot be recognized.
 - **Edited** documents keep their place, date, sender and title. Their text is removed in the same step, so that no search shows words that are gone, and read again from files that are on the Mac. The same happens if a move finds the edit first. Another size or another date of the last change leads to one look at the content, and only other content counts as an edit. If the content is only in iCloud, a new date alone changes nothing, and nothing is downloaded: the app looks when the file is here.

@@ -42,7 +42,10 @@ public actor Engine {
     private var lastLowMemory: TimeInterval?
     private var memoryIsBack: AsyncStream<Never>.Continuation?
 
-    private var mustRecover = false, mustCheckFolders = false, mustScan = false
+    private var mustRecover = false, mustCheckFolders = false, mustScan = false, mustCompare = false
+    /// Since the last comparison, nobody has looked at all documents without a text.
+    private var mustReadTexts = false
+    private var lastText: DocumentID?
     /// The last step was a scan.
     private var hasScanned = false
     private var userAskedNow = false
@@ -134,12 +137,16 @@ public actor Engine {
     /// To be called after the user has settled something in the store, such as a folder or a document that
     /// has to be read again. Looks for the folders and into the inbox at once. Unlike `processNow`, it
     /// ends no pause, except that of a failed document whose attempts somebody has set back to 0.
-    public func storeChanged() {
+    ///
+    /// - Parameter error: If the decision or the undo has failed. After `FilingError.fileOfAnotherDocument`,
+    ///   this also compares the library, and then the user can try it again.
+    public func storeChanged(after error: (any Error)? = nil) {
         for id in failed where (try? parts.store.attempts(for: id)) == 0 {
             failed.remove(id)
             alarms.cancel(.document(id))
         }
         (mustCheckFolders, mustScan) = (true, true)
+        if error as? FilingError == .fileOfAnotherDocument { mustCompare = true }
         wakeUp()
     }
 
@@ -173,6 +180,10 @@ public actor Engine {
         try parts.store.forgetMoves([move])
         changesBroadcast.send(())
     }
+
+    /// Filed documents of which the last comparison with the library could not say where their file is, or
+    /// whether it still has the same content. The next one looks again.
+    public private(set) var uncheckedDocuments: [DocumentID] = []
 
     // MARK: Events
 
@@ -214,7 +225,7 @@ public actor Engine {
         hasNews = false
     }
 
-    private func beginAnew() { (mustRecover, mustCheckFolders, mustScan) = (true, true, true) }
+    private func beginAnew() { (mustRecover, mustCheckFolders, mustScan, mustCompare) = (true, true, true, true) }
 
     private func setAlarm(_ name: Alarms.Name, _ pause: Duration) {
         alarms.set(name, after: pause) { [weak self] in await self?.ring($0, $1) }
@@ -233,6 +244,8 @@ public actor Engine {
         case .scan, .document: mustScan = true
         case .recovery: mustRecover = true
         case .folders: mustCheckFolders = true
+        // The folders first. Otherwise documents in a folder with another name would seem to have moved.
+        case .comparison: (mustCheckFolders, mustCompare) = (true, true)
         case .pause: beginAnew()
         case .memory: memoryIsBack?.finish()
         case .model, .conditions: break
@@ -282,10 +295,18 @@ public actor Engine {
         } else if mustScan, !hasScanned {
             (mustScan, hasScanned) = (false, true)
             try await scan()
+        } else if mustCompare {
+            // After the scan: a file that is in the inbox now belongs to nobody in the library.
+            mustCompare = false
+            try await compare()
         } else {
             // After each scan, a document has its turn, also if something happens in the inbox all the time.
             hasScanned = false
-            if let document = try nextDocument() { try await process(document) } else { return mustRecover || mustScan }
+            if let document = try nextDocument() {
+                try await process(document)
+            } else if !mustRecover, !mustScan {
+                return try await readText()
+            }
         }
         return true
     }
@@ -350,6 +371,52 @@ public actor Engine {
         } else {
             setRetry(.folders)
         }
+    }
+
+    /// What the user has done in the library without the app.
+    private func compare() async throws {
+        setAlarm(.comparison, .seconds(60 * 60))
+        do {
+            let report = try await librarian(parts.recognizer).compare()
+            uncheckedDocuments = report.unchecked
+            // Only a scan knows what to do with them.
+            if !report.inInbox.isEmpty { mustScan = true }
+            (mustReadTexts, lastText) = (true, nil)
+        } catch where !(error is CancellationError) && !error.concernsEverything {
+            parts.log(.failed(String(describingWithoutContent: error)))
+        }
+    }
+
+    private func librarian(_ recognizer: any TextRecognizer) -> Librarian {
+        Librarian(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer, recognizer: recognizer, clock: parts.now)
+    }
+
+    /// Reads one document of the library for the search. Only if nothing else can be done, so that a new letter
+    /// waits for one at most. Nobody waits for these texts, so the status does not say why they are not read.
+    ///
+    /// - Returns: False if there is nothing to do now.
+    private func readText() async throws -> Bool {
+        guard mustReadTexts, neverEnding.isEmpty, !alarms.isSet(.memory) else { return false }
+        guard let next = try parts.store.documentsWithoutText(after: lastText, limit: 1).first else {
+            mustReadTexts = false
+            return false
+        }
+        guard WorkPolicy.mayWork(parts.conditions(), userAskedNow: false) else {
+            setAlarm(.conditions, .seconds(60))
+            return false
+        }
+        let hooks = DocumentProcessor.Hooks(neverEnds: { [weak self, modelNumber] in await self?.neverEnds(next.id, $0, $1, of: modelNumber) })
+        do {
+            try await makeRoomForText(next.id)
+            let portion = try await librarian(processor.recognizer(hooks)).readTexts(after: lastText, atMost: 1)
+            lastText = portion.last
+            if portion.last == nil { mustReadTexts = false }
+        } catch where !(error is CancellationError) && !error.concernsEverything {
+            // Also if the model does not free its memory. The next comparison tries it again.
+            parts.log(.failed(String(describingWithoutContent: error)))
+            mustReadTexts = false
+        }
+        return true
     }
 
     private func scan() async throws {

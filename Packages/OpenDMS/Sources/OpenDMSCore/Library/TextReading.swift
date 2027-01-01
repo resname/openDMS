@@ -48,7 +48,11 @@ struct TextReading {
             guard let entry = try files.entry(at: url), entry.fileID == document.fileID, entry.isLocal, entry.kind != nil
             else { return false }
             item = entry
+            // One that crashes the parser must not end the app at every start, see `CarefulProbe`.
+            guard try store.openings(of: item) < CarefulProbe.maximumAttempts else { return false }
             sha256 = try await files.sha256(of: url)
+            _ = try store.countOpening(of: item)
+            defer { try? store.forgetOpenings(of: item) }
             pages = try await recognizer.recognize(url)
             // Otherwise the text could be the one of another file.
             guard try files.entry(at: url) == item else { return false }

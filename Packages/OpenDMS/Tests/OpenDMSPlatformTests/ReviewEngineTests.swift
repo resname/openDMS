@@ -21,7 +21,7 @@ private struct Office {
         let parts = library.parts(files: files, recognizer: recognizer, model: model, time: time, settings: { settings })
         let scene = EngineScene(library, parts, time)
         (self.library, self.scene, store) = (library, scene, library.store)
-        review = ReviewService(parts, storeChanged: { await scene.engine.storeChanged() })
+        review = ReviewService(parts, storeChanged: { await scene.engine.storeChanged(after: $0) })
     }
 
     func add(_ name: String, _ number: Int = 1) async throws -> Document {
@@ -48,7 +48,9 @@ enum Moment: CaseIterable, Sendable { case recognizing, asking, moving }
     let files = TestFiles(beforeMove: { source, _ in
         if moment == .moving, source.lastPathComponent == "Scan 1.pdf" { try decision.withLock { $0 = try decide() } }
     })
-    let recognizer = PlainTextRecognizer { _, _ in if moment == .recognizing { _ = try await decide().value } }
+    let recognizer = PlainTextRecognizer { file, _ in
+        if moment == .recognizing, file.lastPathComponent == "Scan 1.pdf" { _ = try await decide().value }
+    }
     let model = ModelStub { _ in
         if moment == .asking { _ = try await decide().value }
         return letterAnswer()
@@ -263,7 +265,7 @@ func aFileInASubfolderOfTheInboxIsMissing(inboxInside: Bool, isLeft: Bool) async
 func noticesThatAnotherDocumentHasItsName(target: String, state: DocumentState) async throws {
     let library = try TestLibrary(), time = TestTime(), isSaving = Mutex(state == .pending)
     let parts = library.parts(time: time, conditions: { MachineConditions(lowPowerMode: isSaving.withLock { $0 }, isHot: false) })
-    let scene = EngineScene(library, parts, time), review = ReviewService(parts, storeChanged: {})
+    let scene = EngineScene(library, parts, time), review = ReviewService(parts, storeChanged: { _ in })
     for folder in ["_Inbox/Sub", ".Trash"] { try library.addFolder(folder) }
     try await scene.start()
     for number in 1...2 { try library.addFile("_Inbox/Scan \(number).pdf", letter(number)) }

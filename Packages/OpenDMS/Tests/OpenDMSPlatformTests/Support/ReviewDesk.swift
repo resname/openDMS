@@ -23,7 +23,7 @@ struct ReviewDesk: Sendable {
     init(_ library: TestLibrary, files: (any FileStore)? = nil, store: (any Store)? = nil) {
         self.library = library
         parts = library.parts(store: store, files: files)
-        review = ReviewService(parts, storeChanged: {})
+        review = ReviewService(parts, storeChanged: { _ in })
         undo = UndoService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
         folders = FolderService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
     }

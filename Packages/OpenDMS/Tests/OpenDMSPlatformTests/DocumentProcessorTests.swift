@@ -271,6 +271,19 @@ func neverFilesWhatWasNotRead(atomically: Bool) async throws {
     #expect(try scene.document().state == .pending && library.store.journal(for: scene.id).isEmpty)
 }
 
+/// The scan finds out whose file it is. This attempt is not the fault of the document.
+@Test func startsOverIfTheFileOfAnotherDocumentTakesItsPlace() async throws {
+    let scene = try await Scene(), library = scene.library, file = scene.file
+    _ = try await library.addDocument(at: .folder(library.b.id, path: "y.pdf"), content: letter(2), state: .filed)
+    let parts = library.parts(alone: {
+        try? Data(letter(2).utf8).write(to: file, options: .atomic)
+        return true
+    })
+    #expect(try await scene.process(parts) == .changed)
+    #expect(try scene.document().state == .pending && library.store.journal(for: scene.id).isEmpty)
+    #expect(try library.store.countAttempt(for: scene.id) == 1)
+}
+
 @Test func keepsWhatTheUserDidMeanwhile() async throws {
     let scene = try await Scene(), library = scene.library, id = scene.id
     let model = ModelStub { _ in

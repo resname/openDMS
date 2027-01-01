@@ -42,13 +42,13 @@ public struct ReviewService: Sendable {
     private let finder: FileFinder
     private let folders: FolderService
     private let now: @Sendable () -> Date
-    private let storeChanged: @Sendable () async -> Void
+    private let storeChanged: @Sendable (_ error: (any Error)?) async -> Void
 
     /// - Parameters:
     ///   - parts: Those of the engine.
-    ///   - storeChanged: Called after every decision, also after one that failed. Has to make the engine
-    ///     look what there is to do now.
-    public init(_ parts: EngineParts, storeChanged: @escaping @Sendable () async -> Void) {
+    ///   - storeChanged: Called after every decision, also after one that failed, with its error. Has to make
+    ///     the engine look what there is to do now, see `Engine.storeChanged`.
+    public init(_ parts: EngineParts, storeChanged: @escaping @Sendable (_ error: (any Error)?) async -> Void) {
         store = parts.store
         files = parts.files
         roots = parts.roots
@@ -132,7 +132,7 @@ public struct ReviewService: Sendable {
             result = .failure(error)
         }
         // Also after an error: the document can be pending, or `Recovery` has to find out what happened.
-        await storeChanged()
+        await storeChanged(result.error)
         return try result.get()
     }
 
@@ -393,4 +393,8 @@ extension DocumentMetadata {
         result.tags = tags
         return result
     }
+}
+
+extension Result {
+    fileprivate var error: Failure? { if case .failure(let error) = self { error } else { nil } }
 }

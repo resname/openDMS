@@ -3,7 +3,7 @@ import Foundation
 /// The times at which the engine has to look again.
 struct Alarms {
     enum Name: Hashable, Sendable {
-        case scan, recovery, folders
+        case scan, recovery, folders, comparison
         /// The model, the Mac or everything can be usable again.
         case model, memory, conditions, pause
         /// A move takes long.
