@@ -248,7 +248,7 @@ The app does not ask the model how sure it is, because small models judge themse
 - no folder fits;
 - almost no text was recognized (fewer than 40 letters or digits);
 - the date is missing, lies in the future, or does not occur in the text in any common notation;
-- the date is in the text but probably not the date of issue: another date has a label such as `Datum:` or stands next to the place, or several dates could be meant and none is marked. A date after a weekday without a town is an appointment, and one after a name that is years older than the rest is a date of birth;
+- the date is in the text but probably not the date of issue: another date has a label such as `Datum:` or stands next to the place, or several dates could be meant and none is marked. A date after a weekday without a town is an appointment. Where the check cannot decide, for example between a town and the name of a person, it doubts every date that could be meant, because a doubt costs one click and a wrong date is not noticed;
 - the sender is missing, is only a general word such as `Personalabteilung`, or does not occur in the text (small OCR differences are tolerated);
 - the folder needs a year and `referenceYear` is missing or not in the text, or the text names other or several years;
 - the user has filed at least two documents with the same sender and type, and always in a different folder than the one suggested. Senders that were probably only misread count here too;
@@ -492,10 +492,11 @@ Small tools may be thrown away, except `opendms-eval`.
 
 **The gate of E2 in detail,** fixed on 2027-01-01, before any result of the report part was known:
 
-- Measured are the series of the report part with the complete rule from 6.4. Each model runs once in each of the qualities `clean`, `photo` and `worn`.
+- Measured are the series of the report part with the complete rule from 6.4. Each model runs once in each of the qualities `clean`, `photo` and `worn`, and in the same way over the single letters. These are six runs for each model.
+- A run in which a document failed, which means three errors in a row, does not count. It is repeated completely, and the first run without a failure counts. The answers for the same text are fixed, so this is no second chance. `results.md` says if it happened.
 - A model passes if at most one different letter is filed alone and wrong over its three runs together. The same letter in two qualities counts once.
 - With a model that passes, the app files alone after the first 30 documents. With a model that fails, and with every model that was not measured, each document is confirmed for good. Automatic filing is then only a setting that names the measured error rate.
-- 9B is recommended from 32 GB on if it passes, if its median is under 10 seconds in all three runs, and if either 4B fails or 9B has at most half as many wrong single letters as 4B with the checks alone, over the three runs together. Otherwise 4B stays the recommendation and 9B is offered.
+- 9B is recommended from 32 GB on if it passes, if its median is under 10 seconds in each of its six runs, and if either 4B fails or 9B has at most half as many wrong single letters as 4B with the checks alone, over its three runs with single letters together. Otherwise 4B stays the recommendation and 9B is offered.
 - Nothing is changed after the run to make a model pass.
 
 No Mac with less than 16 GB is available for testing. Support for it stays marked as untested until someone tries it.
