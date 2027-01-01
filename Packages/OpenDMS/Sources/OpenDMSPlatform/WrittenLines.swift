@@ -10,6 +10,8 @@ enum WrittenLines {
         var isShort = false
 
         var bounds: CGRect { parts.dropFirst().reduce(parts[0].area) { $0.union($1.area) } }
+        /// The middle of each part.
+        var points: [CGPoint] { parts.map { CGPoint(x: $0.area.midX, y: $0.area.midY) } }
         /// About as high as a capital letter or more. Few parts are lower because they contain
         /// only letters such as "n".
         var height: Double { parts.map { Double($0.area.height) }.sorted()[parts.count * 3 / 4] }
@@ -28,6 +30,8 @@ enum WrittenLines {
         var isStrokes: Bool
     }
 
+    /// Of most lines, in pixels.
+    static let partWidth = 40.0
     /// How much light and dark differ in writing, from 0 to 255.
     private static let contrast: Float = 70
 
@@ -35,7 +39,7 @@ enum WrittenLines {
         CVPixelBufferLockBaseAddress(image, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         // A few letters wide. Lower is dirt or a ruled line, higher is a picture or a frame.
-        let long = lines(from: parts(in: image, step: 40, heights: 8...80)).filter { $0.parts.count >= 3 }
+        let long = lines(from: parts(in: image, step: Int(partWidth), heights: 8...80)).filter { $0.parts.count >= 3 }
         // Short words in small type would need luck to fill three of those.
         let places = long.map(\.bounds)
         let short = lines(from: parts(in: image, step: 20, heights: 8...32)).filter { line in

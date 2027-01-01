@@ -263,6 +263,28 @@ func readsColumnsOfShortAmounts(type: (size: Double, digits: Int), offset: Doubl
     #expect(hits * 10 >= amounts.count * 9, "\(hits) of \(amounts.count)")
 }
 
+/// The cells of a row are so close that they look like one line, but Vision returns each of them.
+@Test(arguments: [(39, 45), (46, 35), (46, 45), (50, 35)])
+func readsTablesWithNarrowGaps(type: Double, gap: Double) async throws {
+    let parts = Parts()
+    var words: [String] = []
+    let image = try page { sheet in
+        for row in 0..<40 {
+            var x = 200.0
+            for cell in ["P\(100 + row)", "Wartung", "\(10 + row % 18).02.2026", "\(row % 9 + 1) Stück", "\(row % 7 + 1).\(211 + row * 9),\(10 + row)", "19 %", "\(row % 6 + 2).\(307 + row * 5),\(50 + row)"] {
+                sheet.write(cell, size: type, x: x, y: 250 + Double(row) * type * 1.5)
+                x += sheet.width(cell, size: type) + gap
+                words += cell.split(separator: " ").map(String.init)
+            }
+        }
+    }
+    let read = try await parts.reader().read(image)
+    var found = read.text.split(whereSeparator: \.isWhitespace).map(String.init)
+    let hits = words.count { word in found.firstIndex(of: word).map { found.remove(at: $0) } != nil }
+    #expect(read.isComplete)
+    #expect(hits * 100 >= words.count * 97, "\(hits) of \(words.count)")
+}
+
 /// The general terms beside a letter must not run into its sentences.
 @Test func keepsSmallPrintBesideALetterTogether() async throws {
     let image = try page { sheet in

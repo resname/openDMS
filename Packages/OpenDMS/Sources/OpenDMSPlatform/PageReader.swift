@@ -45,15 +45,13 @@ struct PageReader {
                 try Task.checkCancellation()
                 new += try await lines(in: part, of: image, page)
             }
-            // What was read well at first stays.
-            new = Self.withoutRepetitions(new.filter { line in
-                missing.contains { line.covers($0) } || !first.contains { $0.isSame(as: line) }
-            })
-            read = Self.replace(read, with: new, slope: WrittenLines.slope(of: written))
+            read = ReadLine.merge(
+                read, with: ReadLine.withoutRepetitions(new), unread: missing.flatMap(\.points),
+                ink: written.flatMap(\.points), slope: WrittenLines.slope(of: written))
         }
         // Shorter pieces do not count, because they can be anything.
         let certain = written.filter { $0.isFlat && !$0.isShort && !$0.isStrokes }
-        let lost = certain.count { line in !read.contains { $0.covers(line) } }
+        let lost = certain.count { !Self.isRead($0, in: read) }
         let isComplete = read.isEmpty ? written.allSatisfy(\.isShort) : lost < 3 || lost * 100 < certain.count * 15
         return (read.map(\.text).joined(separator: "\n"), isComplete)
     }
@@ -64,9 +62,10 @@ struct PageReader {
         in written: [WrittenLines.Line], readAs read: [ReadLine], longSide: Double
     ) -> [WrittenLines.Line] {
         let isMissing = written.map { line in
-            let found = read.filter { $0.covers(line) }
-            return found.isEmpty
-                || line.height < smallType * longSide && found.allSatisfy { $0.height < smallLine * longSide }
+            guard isRead(line, in: read) else { return true }
+            guard line.height < smallType * longSide else { return false }
+            let found = read.filter { line.points.contains(where: $0.contains) }
+            return found.allSatisfy { $0.height < smallLine * longSide }
         }
         guard isMissing.contains(true) else { return [] }
         return blocks(of: written).flatMap { block -> [WrittenLines.Line] in
@@ -78,6 +77,11 @@ struct PageReader {
             let missing = block.filter { isMissing[$0] && !written[$0].isStrokes }
             return (missing.count * 10 >= block.count ? block : missing).map { written[$0] }
         }
+    }
+
+    /// Whether the lines show more than half of it together. Each can be a cell of a table.
+    private static func isRead(_ line: WrittenLines.Line, in read: [ReadLine]) -> Bool {
+        line.points.count { point in read.contains { $0.contains(point) } } * 2 > line.points.count
     }
 
     /// Lines of about the same height that are close to each other or in the same row, as indices.
@@ -145,34 +149,6 @@ struct PageReader {
 
     // MARK: Lines
 
-    /// In pixels, from the top left. Lines can be tilted.
-    private struct ReadLine {
-        let text: String
-        let start, end: CGPoint
-        let height: Double
-        /// How far the line is from the edge of the part in which it was read.
-        let distance: Double
-
-        var center: CGPoint { CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2) }
-        private var length: Double { max(hypot(end.x - start.x, end.y - start.y), 1) }
-
-        func contains(_ point: CGPoint) -> Bool {
-            let x = point.x - start.x, y = point.y - start.y
-            let direction = CGVector(dx: (end.x - start.x) / length, dy: (end.y - start.y) / length)
-            let along = x * direction.dx + y * direction.dy, across = y * direction.dx - x * direction.dy
-            return along >= -height / 2 && along <= length + height / 2 && abs(across) <= height * 0.6
-        }
-
-        func covers(_ line: WrittenLines.Line) -> Bool {
-            line.parts.count { contains(CGPoint(x: $0.area.midX, y: $0.area.midY)) } * 2 > line.parts.count
-        }
-
-        /// Whether both show the same writing, or one shows a piece of the other.
-        func isSame(as other: ReadLine) -> Bool {
-            length < other.length ? other.contains(center) : contains(other.center)
-        }
-    }
-
     private func lines(in part: CGRect, of image: CVPixelBuffer, _ page: CGRect) async throws -> [ReadLine] {
         willRead(part)
         var request = request
@@ -190,38 +166,5 @@ struct PageReader {
                 height: hypot(corners[0].x - corners[1].x, corners[0].y - corners[1].y),
                 distance: min((corners.map(\.y).min() ?? 0) - part.minY, part.maxY - (corners.map(\.y).max() ?? 0)))
         }
-    }
-
-    /// Lines in the overlap of two parts are read twice. The one that is further away from an
-    /// edge stays, because the other one can be cut.
-    private static func withoutRepetitions(_ lines: [ReadLine]) -> [ReadLine] {
-        lines.sorted { $0.distance > $1.distance }.reduce(into: []) { result, line in
-            if !result.contains(where: { $0.isSame(as: line) }) { result.append(line) }
-        }
-    }
-
-    /// Puts new lines in the place of the old ones that they repeat, row by row, so that an amount
-    /// follows what it belongs to. All other lines stay in the order of Vision, so that small print
-    /// does not run into the sentences of the letter beside it.
-    private static func replace(_ old: [ReadLine], with new: [ReadLine], slope: Double) -> [ReadLine] {
-        guard let top = new.map(\.center.y).min() else { return old }
-        let isRepeated = old.map { line in new.contains { $0.isSame(as: line) } }
-        let place = isRepeated.firstIndex(of: true) ?? old.lastIndex { $0.center.y < top }.map { $0 + 1 } ?? 0
-        func kept(_ range: Range<Int>) -> [ReadLine] { range.filter { !isRepeated[$0] }.map { old[$0] } }
-        return kept(0..<place) + rows(of: new, slope: slope) + kept(place..<old.count)
-    }
-
-    private static func rows(of lines: [ReadLine], slope: Double) -> [ReadLine] {
-        // The page can be tilted, so heights are compared at its left edge.
-        func y(_ line: ReadLine) -> Double { line.center.y - line.center.x * slope }
-        var rows: [[ReadLine]] = []
-        for line in lines.sorted(by: { y($0) < y($1) }) {
-            if let first = rows.last?.first, y(line) - y(first) < min(first.height, line.height) / 2 {
-                rows[rows.count - 1].append(line)
-            } else {
-                rows.append([line])
-            }
-        }
-        return rows.flatMap { $0.sorted { $0.start.x < $1.start.x } }
     }
 }
