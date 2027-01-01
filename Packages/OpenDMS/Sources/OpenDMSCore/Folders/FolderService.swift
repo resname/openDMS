@@ -78,6 +78,12 @@ public struct FolderService: Sendable {
         }
     }
 
+    /// A new folder that the user wants for a document. One in the list with exactly this name is the same:
+    /// it can be there from an attempt whose move failed. Only inside `Filer.exclusively`.
+    func addForDocument(_ name: String) throws -> Folder {
+        try store.folders().first { $0.isActive && $0.path == name } ?? add(name, "", false)
+    }
+
     private func add(_ name: String, _ details: String, _ subfolderPerYear: Bool) throws -> Folder {
         try requireUsable(name)
         guard let wanted = RelativePath(name) else { throw FileStoreError.other(EINVAL) }
@@ -110,8 +116,10 @@ public struct FolderService: Sendable {
 
     /// `NONE` is how the model says that no folder fits.
     private func requireUsable(_ name: String) throws {
-        guard !name.isEmpty, FileNamer.sanitize(name) == name, !isNoFolder(name) else { throw FileStoreError.other(EINVAL) }
+        guard isUsable(name) else { throw FileStoreError.other(EINVAL) }
     }
+
+    func isUsable(_ name: String) -> Bool { !name.isEmpty && FileNamer.sanitize(name) == name && !isNoFolder(name) }
 
     private func isNoFolder(_ name: String) -> Bool { name.onOneLine.uppercased() == PromptBuilder.noFolder }
 
