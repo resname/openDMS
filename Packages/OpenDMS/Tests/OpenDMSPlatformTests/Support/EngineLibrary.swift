@@ -88,21 +88,37 @@ final class ManualWatcher: InboxWatcher {
     func send(_ trigger: ScanTrigger = .fileEvent) { listeners.withLock { for listener in $0.values { listener.yield(trigger) } } }
 }
 
+/// All clocks of the engine. They stand still until the test moves them together.
+final class TestTime: Sendable {
+    let clock = ManualClock()
+    private let wall = Mutex((now: Date(timeIntervalSinceReferenceDate: 820_000_000), uptime: 0.0))  // In December 2026
+    var now: Date { wall.withLock { $0.now } }
+    var uptime: TimeInterval { wall.withLock { $0.uptime } }
+
+    func advance(by seconds: TimeInterval) {
+        wall.withLock { $0.now += seconds; $0.uptime += seconds }
+        clock.advance(by: .seconds(seconds))
+    }
+    /// Somebody sets the clock on the wall.
+    func setBack(by seconds: TimeInterval) { wall.withLock { $0.now -= seconds } }
+}
+
 extension TestLibrary {
     /// - Parameter settings: Also read while the engine works.
     func parts(
         store: (any Store)? = nil, files: (any FileStore)? = nil, recognizer: any TextRecognizer = PlainTextRecognizer(),
         model: any DocumentClassifier = ModelStub(), watcher: any InboxWatcher = ManualWatcher(),
-        fault: @escaping @Sendable (FaultPoint) -> Void = { _ in },
-        alone: @escaping @Sendable () -> Bool = { true }
+        time: TestTime = TestTime(), lowMemory: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { _ in } },
+        conditions: @escaping @Sendable () -> MachineConditions = { MachineConditions(lowPowerMode: false, isHot: false) },
+        fault: @escaping @Sendable (FaultPoint) -> Void = { _ in }, log: @escaping @Sendable (EngineEvent) -> Void = { _ in },
+        settings: (@Sendable () -> EngineSettings)? = nil, alone: @escaping @Sendable () -> Bool = { true }
     ) -> EngineParts {
         let store = store ?? self.store, files = files ?? self.files
         return EngineParts(
             store: store, files: files, roots: roots, filer: services(files: files, store: store, fault: fault).filer,
             recognizer: recognizer, classifier: model, probe: PlainTextProbe(), watcher: watcher,
-            settings: { EngineSettings(fileAutomatically: alone()) },
-            conditions: { MachineConditions(lowPowerMode: false, isHot: false) }, lowMemory: { AsyncStream { _ in } },
-            now: { Date(timeIntervalSinceReferenceDate: 820_000_000) })  // In December 2026
+            settings: settings ?? { EngineSettings(filingAlone: alone() ? .on : .off) }, conditions: conditions, lowMemory: lowMemory,
+            clock: time.clock, now: { time.now }, uptime: { time.uptime }, log: log)
     }
 
     func folderService() -> FolderService { FolderService(files: files, store: store, roots: roots, filer: services().filer) }

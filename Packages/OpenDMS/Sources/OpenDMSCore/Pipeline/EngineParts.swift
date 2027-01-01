@@ -1,13 +1,5 @@
 import Foundation
 
-/// What the user has decided about the work of the engine.
-public struct EngineSettings: Codable, Equatable, Sendable {
-    /// Only documents for which there is no reason to ask, see `Analysis.reasonsToAsk`.
-    public var fileAutomatically = false
-
-    public init(fileAutomatically: Bool = false) { self.fileAutomatically = fileAutomatically }
-}
-
 /// Everything that the engine works with.
 public struct EngineParts: Sendable {
     public var store: any Store

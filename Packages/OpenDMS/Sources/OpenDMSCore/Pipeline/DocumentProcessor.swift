@@ -69,13 +69,13 @@ public struct DocumentProcessor: Sendable {
         let text = try await ReadText(url, parts.recognizer)
         try Task.checkCancellation()
         try await beforeModel()
-        let folders = try store.folders(), filings = try store.confirmedFilings()
+        let folders = try store.folders(), decisions = try earlierDecisions()
         let known = try knownDocument(like: sha256, than: document.id)
         let analysis = try await DocumentAnalyzer(recognizer: text, classifier: classifier, checker: DocumentChecker()).analyze(
             url, folders: folders, examples: try ExampleFinder(store: store).examples(sender: nil, text: text.whole),
             context: AnalysisContext(
                 today: CalendarDate(parts.now()), duplicateOf: known, hasConflict: file.hasConflict,
-                sameSenderAndType: { filings.folders(sender: $0, type: $1) }))
+                sameSenderAndType: decisions.folders))
         // All of that took time, and it is worth something only for this content.
         guard try files.entry(at: url) == file, try await files.sha256(of: url) == sha256, try files.entry(at: url) == file
         else { return .changed }
@@ -96,15 +96,22 @@ public struct DocumentProcessor: Sendable {
 
     /// The setting, the decisions of the user and the other documents count as they are now.
     private func reasonsToAsk(_ analysis: Analysis, _ document: Document, _ folders: [Folder]) throws -> [ReviewReason] {
-        let reasons = analysis.reasonsToAsk(automaticFiling: parts.settings().fileAutomatically)
+        let decisions = try earlierDecisions()
+        let reasons = analysis.reasonsToAsk(
+            automaticFiling: parts.settings().mayFileAlone(confirmedDocuments: decisions.count))
         guard reasons.isEmpty else { return reasons }
         if let known = try knownDocument(like: document.sha256, than: document.id) { return [.duplicate(of: known)] }
         guard let metadata = document.metadata, let sender = metadata.sender,
               let folder = folders.first(where: { $0.isActive && $0.path == analysis.suggestion?.folderName }),
-              AutomaticFiling.isConfirmed(
-                folder.id, by: try store.confirmedFilings().folders(sender: sender, type: metadata.documentType))
+              AutomaticFiling.isConfirmed(folder.id, by: decisions.folders(sender, metadata.documentType))
         else { return [.firstOfItsKind] }
         return []
+    }
+
+    /// The only place where the engine asks what the user has decided before.
+    private func earlierDecisions() throws -> (count: Int, folders: @Sendable (_ sender: String, _ type: String) -> [FolderID]) {
+        let filings = try store.confirmedFilings()
+        return (filings.count, { filings.folders(sender: $0, type: $1) })
     }
 
     /// A document with the same content, filed ones first. One that disappeared from the inbox before

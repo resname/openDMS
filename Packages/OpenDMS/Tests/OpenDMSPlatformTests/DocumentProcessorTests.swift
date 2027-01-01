@@ -67,10 +67,18 @@ private struct Scene {
 
 @Test func asksIfTheUserHasNotAllowedIt() async throws {
     let scene = try await Scene()
-    #expect(EngineSettings().fileAutomatically == false)
     #expect(try await scene.process(scene.library.parts(alone: { false })) == .review)
     try scene.expectReview([.needsConfirmation])
     #expect(try scene.document().metadata?.title == "Beitragsrechnung")
+}
+
+/// With a model that passed the measurement, the app starts after the first 30 documents.
+@Test(arguments: [29, 30])
+func startsToFileAloneAfterTheFirstDocuments(confirmed: Int) async throws {
+    let scene = try await Scene(confirmed: confirmed)
+    let parts = scene.library.parts(settings: { EngineSettings(modelPassedMeasurement: true) })
+    #expect(try await scene.process(parts) == (confirmed == 30 ? .filed : .review))
+    #expect(try scene.document().reasons == (confirmed == 30 ? [] : [.needsConfirmation]))
 }
 
 @Test(arguments: [0, 1])
