@@ -157,7 +157,7 @@ public struct ReviewService: Sendable {
                 return try await carryOut(confirmation, for: known, isConfirmed: isConfirmed(known))
             } catch {
                 // If this fails, the document waits for the user, or the next scan notices the new content.
-                if error as? FilingError == .contentChanged { try? readAgain(id) } else { try? goOn(as: known) }
+                if error as? FilingError == .contentChanged { try? await readAgain(id) } else { try? goOn(as: known) }
                 throw error
             }
         }
@@ -218,10 +218,12 @@ public struct ReviewService: Sendable {
         try store.save(document)
     }
 
-    private func readAgain(_ id: DocumentID) throws {
+    private func readAgain(_ id: DocumentID) async throws {
         guard var document = try store.document(id), document.location.isInInbox,
               let url = roots.url(for: document.location, folders: []), let file = try finder.entry(at: url)
         else { return }
+        // Then the next scan finds out whose file it is.
+        if file.fileID != document.fileID, try await finder.hasContentOfAnother(file, than: document) { return }
         document.readAgain(file)
         try store.save(document)
         try store.setAttempts(0, for: id)
@@ -257,6 +259,10 @@ public struct ReviewService: Sendable {
         }
         var document = try store.document(known.id) ?? known
         guard location != known.location || known.state == .missing else { return document }
+        if file.fileID != document.fileID {
+            try await filer.requireLocal(file)
+            try await finder.requireNotOfAnother(file, than: document)
+        }
         document.fileID = file.fileID
         if known.location.isInInbox, !location.isInInbox {
             document.fileByHand(at: location, now())

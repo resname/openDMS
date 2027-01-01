@@ -245,6 +245,33 @@ struct FileFinder: Sendable {
         }
     }
 
+    /// True if the content of this file is the one of another document. False if it cannot be read.
+    func hasContentOfAnother(_ file: FileEntry, than document: Document) async throws -> Bool {
+        guard file.isLocal, let sha256 = try? await files.sha256(of: file.url), sha256 != document.sha256 else { return false }
+        return try store.documents(sha256: sha256).contains { $0.id != document.id }
+    }
+
+    /// Has to be asked before the index or the journal takes a file for a document that has another ID.
+    /// The ID alone cannot say whose file it is: iCloud or a backup can have given new ones to two files,
+    /// and the user can have exchanged their names.
+    ///
+    /// - Parameter sha256: Of the file.
+    /// - Throws: `FilingError.fileOfAnotherDocument`. Never if this document has the same content itself.
+    func requireNotOfAnother(_ file: FileEntry, _ sha256: String, than document: Document) throws {
+        guard file.fileID != document.fileID, sha256 != document.sha256,
+              try store.documents(sha256: sha256).contains(where: { $0.id != document.id })
+        else { return }
+        throw FilingError.fileOfAnotherDocument
+    }
+
+    /// The same for a file whose content was not read yet.
+    func requireNotOfAnother(_ file: FileEntry, than document: Document) async throws {
+        guard file.fileID != document.fileID else { return }
+        let sha256 = try await files.sha256(of: file.url)
+        guard try entry(at: file.url) == file else { throw FilingError.contentChanged }
+        try requireNotOfAnother(file, sha256, than: document)
+    }
+
     // MARK: Folders of the list
 
     /// `nil` if there is no folder. Follows no link on the way, because it could lead out of

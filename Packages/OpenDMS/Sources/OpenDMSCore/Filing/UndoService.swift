@@ -82,6 +82,7 @@ public struct UndoService: Sendable {
         let (file, location) = try await finder.currentFile(of: document, isConfirmed: false, try store.folders())
         try await filer.requireLocal(file)
         guard location != document.location else { return }
+        try await finder.requireNotOfAnother(file, than: document)
         var found = document
         found.location = location
         found.fileID = file.fileID

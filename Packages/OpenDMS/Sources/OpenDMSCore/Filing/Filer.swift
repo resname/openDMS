@@ -12,6 +12,10 @@ public enum FilingError: Error, Equatable {
     /// The document has `ReviewReason.fileReplaced`, and only the user can say that this file is
     /// the document: by filing or correcting it. Nothing was changed.
     case fileNotConfirmed
+    /// The file at the place of this document has another file ID and the content of another document:
+    /// the two have changed places, or one was copied over the other. Nothing was changed.
+    /// `Librarian.compare` finds the file of each document again. After that, the user can repeat it.
+    case fileOfAnotherDocument
     /// There is a folder at the place of this one, but with another file ID. The own one is
     /// somewhere else, or the library cannot be searched completely. Also if this folder is in the
     /// way of another one and cannot be looked for. Only the user can say where it is: with
@@ -229,6 +233,8 @@ public actor Filer {
             // Without a checksum, only the file ID can prove that it is the same file.
             let isSame = document.sha256.map { $0 == sha256 } ?? (file.fileID == document.fileID)
             guard isSame else { throw FilingError.contentChanged }
+        } else {
+            try finder.requireNotOfAnother(file, sha256, than: document)
         }
         return (file, sha256)
     }

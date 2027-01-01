@@ -224,6 +224,7 @@ Files are read through `NSFileCoordinator`, so the app does not read while iClou
 **Which document a file is. [Call]** The file ID counts first, then the place.
 
 - A file that was renamed in the inbox keeps its entry. So does one that an app has saved into a new file with the same name.
+- A new file ID with exactly the content of a document in the inbox whose own file is gone is that document, also under another name. So two files with new IDs and exchanged names keep their documents.
 - A document in review is read again if its content has changed. What only the user can settle, for example that it was returned by undo, stays, and it is never filed automatically.
 - A document that the user has left in the inbox stays as it is when an app saves it with the same content. If its content has changed, it is read again and goes to review, like one that was returned.
 - A filed document that the user moves back into the inbox by hand goes to review, like after an undo.
@@ -351,7 +352,7 @@ If the file was moved or renamed outside the app, the app looks for it by file I
 
 **Edits, downloads and interruptions. [Call]**
 
-- A document that is already filed may be edited and can still be corrected and undone. The app recognizes it by its file ID, or by its place if no file has that ID any more, and records the new checksum. The place is not enough for a file that the user has to confirm after a crash (6.6). Only in the inbox must the content be the one that was read; otherwise the document is processed again.
+- A document that is already filed may be edited and can still be corrected and undone. The app recognizes it by its file ID, or by its place if no file has that ID any more, and records the new checksum. The place is not enough if the file there has the content of another document and not of this one: two files can have new IDs from iCloud or a backup, and exchanged names. Then nothing is moved or saved, the app says so, and the comparison in section 8 finds the file of each document again. **[Call]** The place is not enough for a file that the user has to confirm after a crash (6.6). Only in the inbox must the content be the one that was read; otherwise the document is processed again.
 - A document whose content is only in iCloud is downloaded first. Until then the app refuses the move and changes nothing.
 - An open journal entry blocks further moves of its document and all folder renames until recovery has closed it. An open folder rename blocks all moves.
 - After a power failure, a move or an undo can turn out not to have happened although it was `done`. Section 6.6 describes how the app finds out.

@@ -63,13 +63,17 @@ struct Intake: Sendable {
     /// because it takes time.
     private mutating func readChecksums(of ready: [FileEntry]) async throws {
         checksums = checksums.filter { url, known in ready.contains { $0.url == url && $0 == known.file } }
-        let documents = try store.documents(in: [.review, .leftInInbox])
+        let documents = try store.documents(in: [.pending, .review, .leftInInbox]).filter(\.location.isInInbox)
         for entry in ready where checksums[entry.url] == nil {
             let owner = try store.document(fileID: entry.fileID)
-            let atPlace = owner == nil ? documents.first { $0.location == .inbox(name: entry.composedName) } : nil
-            guard let document = owner ?? atPlace, document.state != .pending,
-                  document.sha256 != nil, document.size == entry.size
-            else { continue }
+            let place = Location.inbox(name: entry.composedName)
+            let canBeEdited = (owner ?? documents.first { $0.location == place }).map {
+                $0.state != .pending && $0.sha256 != nil && $0.size == entry.size
+            }
+            // Nobody knows its ID, so it can also be the file of another one.
+            let canBeAnother = owner == nil
+                && documents.contains { $0.location != place && $0.sha256 != nil && $0.size == entry.size }
+            guard canBeEdited == true || canBeAnother else { continue }
             do {
                 let sha256 = try await files.sha256(of: entry.url)
                 if try files.entry(at: entry.url) == entry { checksums[entry.url] = (entry, sha256) }
@@ -236,6 +240,12 @@ struct IntakePass {
         let item = group.first { item in inInbox.contains { $0.location == .inbox(name: item.entry.composedName) } } ?? group[0]
         if item.condition == .notYet { return }
         let others = group.filter { $0.entry.url != item.entry.url }, name = item.entry.composedName
+        if item.condition == .ready, var owner = try document(withContentOf: item.entry) {
+            let old = owner
+            addSecondNames(others, of: owner.id)
+            (owner.location, owner.fileID) = (.inbox(name: name), item.entry.fileID)
+            return try apply(item, to: owner, from: old)
+        }
         if let known = inInbox.first(where: { $0.location == .inbox(name: name) }) {
             if planned.contains(known.id) { return }
             if known.reasons.contains(.fileReplaced) {
@@ -255,6 +265,18 @@ struct IntakePass {
             size: item.entry.size, sha256: nil, reasons: [], metadata: nil, folderID: nil, receivedAt: now, filedAt: nil)
         addSecondNames(others, of: document.id)
         try apply(item, to: document, from: nil)
+    }
+
+    /// The document whose own file is gone, and whose content is in this one under another name. Files can have
+    /// new IDs and exchanged names, and then the one in the place of a document is not its own.
+    private func document(withContentOf file: FileEntry) throws -> Document? {
+        guard let sha256 = checksums[file.url] else { return nil }
+        let same = inInbox.filter { $0.sha256 == sha256 && $0.size == file.size }
+        guard !same.contains(where: { $0.location == .inbox(name: file.composedName) }),
+              let owner = same.first(where: { !planned.contains($0.id) && !$0.reasons.contains(.fileReplaced) }),
+              try finder.file(withID: owner.fileID) == nil
+        else { return nil }
+        return owner
     }
 
     /// An app has saved the document into a new file, iCloud has given it a new ID, or it is the next

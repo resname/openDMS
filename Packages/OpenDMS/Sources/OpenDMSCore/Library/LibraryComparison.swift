@@ -311,7 +311,7 @@ struct LibraryComparison {
         for document in openDocuments() where isNowhere(document) {
             for location in failedMoves[document.id, default: []] {
                 guard let file = stranger(at: location), !isIDOfAnother(file, than: document),
-                      claimants(to: file, otherThan: document).isEmpty
+                      claimants(to: file, otherThan: document).isEmpty, try await !isContentOfAnother(file, than: document)
                 else { continue }
                 var found = document
                 found.place(at: self.location(of: file, for: document))
