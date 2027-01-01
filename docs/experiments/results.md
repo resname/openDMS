@@ -259,6 +259,10 @@ words, which is closest to a bad scan.
 - All numbers in this table are from before the improved text recognition, which also joins labels
   with the values beside them. Since then a document also goes to review if a part of a page could
   not be read. Neither has been measured with the models yet.
+- Known limits of joining labels and values: it also joins the rows of a payment table without
+  amounts. It does not join a label that is broken over two lines, or values that stand half a row
+  lower than their labels. `Datum` with an empty value can get a date from a column beside it. Two
+  narrow columns whose lines begin with dates can be joined too, which only leads to doubt.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
   filing as long as the user has not confirmed the same misspelled name twice.

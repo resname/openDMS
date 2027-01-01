@@ -96,16 +96,28 @@ struct ReadLine {
     ///
     /// Only pairs of short pieces count, and only if there are two with the same left edges, so
     /// that an address stays apart from the block beside it, and a column of text from the next.
+    /// A value with another value to its right is in a row of a table, such as `Gutschrift`,
+    /// `28.01.2026`, `20,00`, and stays apart too.
     static func joiningLabels(in lines: [ReadLine], slope: Double) -> [ReadLine] {
         // As if the page were not tilted. A block is too low for a difference from left to right.
         func y(_ line: ReadLine) -> Double { line.start.y - line.start.x * slope }
+        func areInOneRow(_ first: ReadLine, _ second: ReadLine) -> Bool {
+            abs(y(first) - y(second)) < min(first.height, second.height) / 2
+        }
+        /// Another value to the right, without a label between them.
+        func isFollowedByValue(_ line: ReadLine) -> Bool {
+            let right = lines.filter { $0.start.x > line.end.x && areInOneRow($0, line) }
+            return right.contains { value in
+                value.isValue && !right.contains { $0.isLabel && $0.end.x < value.start.x }
+            }
+        }
 
         let pairs = lines.indices.compactMap { value -> (label: Int, value: Int)? in
             let line = lines[value]
-            guard line.isValue else { return nil }
+            guard line.isValue, !isFollowedByValue(line) else { return nil }
             // What stands next to it on the left.
             let label = lines.indices.filter { index in
-                lines[index].start.x < line.start.x && abs(y(lines[index]) - y(line)) < min(lines[index].height, line.height) / 2
+                lines[index].start.x < line.start.x && areInOneRow(lines[index], line)
             }.max { lines[$0].end.x < lines[$1].end.x }
             guard let label, lines[label].isLabel, line.start.x - lines[label].end.x < line.height * 12 else { return nil }
             return (label, value)

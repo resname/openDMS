@@ -121,6 +121,36 @@ private let address = [
     #expect(joined(lines) == ["Kundennummer 55512", "Bearbeiter", "Datum 12.03.2026", "Herr Beispiel"])
 }
 
+private func table(_ rows: [[String]], x: [Double]) -> [ReadLine] {
+    rows.enumerated().flatMap { row, texts in
+        zip(texts, x).map { line($0, x: $1, y: 100 + Double(row) * 60) }
+    }
+}
+
+/// `Gutschrift 28.01.2026` would look like the title of the document.
+@Test(arguments: [
+    [["02.01.2026", "Lastschrift", "02.01.2026", "45,00"], ["28.01.2026", "Gutschrift", "28.01.2026", "20,00"],
+     ["30.01.2026", "Kartenzahlung", "30.01.2026", "12,50"]],
+    [["1", "Rechnung", "12.01.2026", "100,00"], ["2", "Zahlung", "26.01.2026", "40,00"],
+     ["3", "Mahnung", "12.02.2026", "60,00"]],
+])
+func keepsTheRowsOfATableWithMoreColumns(rows: [[String]]) {
+    for columns in [rows, rows.map { Array($0.dropFirst()) }] {
+        let lines = table(columns, x: columns[0].count == 4 ? [200, 600, 1000, 1400] : [600, 1000, 1400])
+        #expect(joined(lines) == lines.map(\.text))
+    }
+}
+
+/// Another label stands between the two values of a row.
+@Test func joinsLabelsInTwoBlocksSideBySide() {
+    let lines = table(
+        [["Datum", "12.03.2026", "Kundennummer", "55512"], ["Fällig am", "26.03.2026", "Rechnungsnummer", "RE-4711"]],
+        x: [200, 600, 1000, 1400])
+    #expect(joined(lines) == [
+        "Datum 12.03.2026", "Kundennummer 55512", "Fällig am 26.03.2026", "Rechnungsnummer RE-4711",
+    ])
+}
+
 @Test func joinsNothingElse() {
     let pages = [
         // The labels were not read, or stand above the values.
