@@ -33,7 +33,7 @@ final class TestLibrary: Sendable {
 
     deinit {
         // SQLite complains about files that disappear while they are open.
-        for store in opened.withLock({ $0 }) { try? store.database.close() }
+        for store in opened.withLock({ $0 }) { store.close() }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -142,13 +142,14 @@ final class TestLibrary: Sendable {
 
     /// What a crash leaves behind: a planned entry, while the file is wherever the test puts it.
     func plan(
-        _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing, trigger: JournalEntry.Trigger = .user
+        _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing, trigger: JournalEntry.Trigger = .user,
+        undoes: JournalID? = nil
     ) throws -> JournalEntry {
         let document = try #require(try store.document(id))
         return try store.append(JournalEntry(
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
             source: document.location, target: target, fileID: document.fileID, size: document.size,
-            sha256: document.sha256, undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
+            sha256: document.sha256, undoes: undoes, state: .planned, createdAt: Date(), finishedAt: nil))
     }
 
     func state(of entry: JournalEntry) throws -> JournalEntry.State? {
@@ -334,7 +335,10 @@ struct PoweredStore: Store {
     }
     func saveText(_ pages: [PageText], for id: DocumentID) throws { try power.use(); try base.saveText(pages, for: id) }
     func text(of id: DocumentID) throws -> [PageText] { try power.use(); return try base.text(of: id) }
-    func search(_ query: String, limit: Int) throws -> [SearchHit] { try power.use(); return try base.search(query, limit: limit) }
+    func search(_ query: String, limit: Int) async throws -> [SearchHit] {
+        try power.use()
+        return try await base.search(query, limit: limit)
+    }
     func save(_ suggestion: StoredSuggestion) throws { try power.use(); try base.save(suggestion) }
     func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion? {
         try power.use()

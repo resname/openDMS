@@ -1,4 +1,6 @@
+import Foundation
 import GRDB
+import OpenDMSCore
 
 /// The tables of the index. A released migration never changes, a new version adds one.
 enum Schema {
@@ -6,7 +8,12 @@ enum Schema {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { try $0.execute(sql: v1) }
         migrator.registerMigration("v2") { try $0.execute(sql: v2) }
-        migrator.registerMigration("v3") { try $0.execute(sql: v3) }
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: v3)
+            for id in try String.fetchAll(db, sql: "SELECT id FROM document").compactMap(UUID.init(uuidString:)) {
+                try SQLiteStore.index(DocumentID(rawValue: id), db)
+            }
+        }
         return migrator
     }
 
@@ -126,46 +133,18 @@ enum Schema {
         );
         """
 
-    /// Fills the search index and prepares the table of decisions, which nothing used before. Prefixes get an index of their own,
-    /// because every search looks for them.
-    ///
-    /// `document_content` is what belongs into the index, so that there is only one rule for it.
+    /// Nothing used the search index and the table of decisions before. The index gets filled, with
+    /// indexes for prefixes, because every search looks for them. `other` has other ways to write what
+    /// is in the document, see `SearchText.otherForms`.
     private static let v3 = """
         -- The newest journal entry when it was saved. Nothing saved a decision before this version.
         ALTER TABLE decision ADD COLUMN after_sequence INTEGER NOT NULL DEFAULT 0;
 
         DROP TABLE document_search;
         CREATE VIRTUAL TABLE document_search USING fts5 (
-            text, title, sender, type, tags, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3'
+            text, title, sender, type, tags, other, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3'
         );
         -- In how many documents a word occurs.
         CREATE VIRTUAL TABLE document_word USING fts5vocab (document_search, row);
-
-        CREATE VIEW document_content AS
-        SELECT
-            number, id,
-            \(searchable("""
-                (SELECT group_concat(text, char(10) ORDER BY page) FROM document_text WHERE document_id = document.id)
-                """)) AS text,
-            \(searchable("title")) AS title,
-            \(searchable("sender")) AS sender,
-            \(searchable("type")) AS type,
-            \(searchable("(SELECT group_concat(value, ', ') FROM json_each(iif(json_valid(tags), tags, '[]')))")) AS tags
-        FROM document;
-
-        INSERT INTO document_search (rowid, text, title, sender, type, tags)
-        SELECT number, text, title, sender, type, tags FROM document_content;
         """
-
-    /// Without soft hyphens, which would divide a word, and with `ss` for `ß`, because FTS5 has no
-    /// rule for it. The combining mark after `ss` makes no difference for FTS5. It shows where an
-    /// excerpt has to get its `ß` back. Part of version 3, so it never changes.
-    private static func searchable(_ text: String) -> String {
-        "replace(replace(replace(coalesce(\(text), ''), char(173), ''), 'ß', 'ss' || char(817)), 'ẞ', 'SS' || char(817))"
-    }
-
-    /// Takes back what the index did to the text.
-    static func original(_ searchable: String) -> String {
-        searchable.replacing("ss\u{331}", with: "ß").replacing("SS\u{331}", with: "ẞ")
-    }
 }

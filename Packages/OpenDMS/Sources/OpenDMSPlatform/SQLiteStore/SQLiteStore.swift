@@ -13,6 +13,9 @@ public final class SQLiteStore: Store {
     }
 
     let database: DatabasePool
+    /// Of its own and only for searches, one after the other. However many there are, all others can
+    /// read and write meanwhile.
+    let searches: DatabaseQueue
     private let clock: @Sendable () -> Date
     private let bootSession: String?
 
@@ -41,6 +44,14 @@ public final class SQLiteStore: Store {
         // the entry of a move that happened. Only the one writing connection matters.
         try database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
         try Schema.migrator.migrate(database)
+        configuration.readonly = true
+        searches = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
+    }
+
+    /// For tests that remove the file afterwards.
+    func close() {
+        try? searches.close()
+        try? database.close()
     }
 
     // MARK: Folders
@@ -126,217 +137,6 @@ public final class SQLiteStore: Store {
             arguments: StatementArguments(indexed)) != nil
         try upsert(into: "document", values, db)
         if !isUnchanged { try index(document.id, db) }
-    }
-
-    // MARK: Text and search
-
-    public func saveText(_ pages: [PageText], for id: DocumentID) throws {
-        try database.write { db in
-            try db.execute(sql: "DELETE FROM document_text WHERE document_id = ?", arguments: [id.rawValue.uuidString])
-            for page in pages {
-                try Self.insert(into: "document_text", [
-                    "document_id": id.rawValue.uuidString, "page": page.page, "text": page.text,
-                    "source": page.source.rawValue,
-                ], db)
-            }
-            try Self.index(id, db)
-        }
-    }
-
-    public func text(of id: DocumentID) throws -> [PageText] {
-        try database.read { db in
-            try Row.fetchAll(
-                db, sql: "SELECT * FROM document_text WHERE document_id = ? ORDER BY page",
-                arguments: [id.rawValue.uuidString]
-            ).map { PageText(page: try $0.value("page"), text: try $0.value("text"), source: try $0.value("source")) }
-        }
-    }
-
-    public func search(_ query: String, limit: Int) throws -> [SearchHit] {
-        try database.read { db in
-            // Each part becomes words exactly as in the index, so nothing in it can be an operator.
-            // `T-Mobile` stays together, and only its last word can be longer.
-            let parts = try query.split(whereSeparator: \.isWhitespace)
-                .map { try Self.words(in: String($0), db).joined(separator: " ") }.filter { !$0.isEmpty }
-            guard !parts.isEmpty else { return [] }
-            return try Row.fetchAll(
-                db, sql: """
-                    SELECT document.id, found.excerpt FROM (
-                        SELECT rowid AS number, rank AS place,
-                            snippet(document_search, -1, :start, :end, '…', 16) AS excerpt
-                        FROM document_search
-                        WHERE document_search MATCH :query AND rank MATCH 'bm25(1.0, 5.0, 5.0, 2.0, 3.0)'
-                        ORDER BY rank LIMIT :limit
-                    ) AS found JOIN document ON document.number = found.number ORDER BY found.place, found.number
-                    """,
-                arguments: [
-                    "start": String(Mark.start), "end": String(Mark.end),
-                    "query": parts.map { "\"\($0)\"*" }.joined(separator: " AND "), "limit": max(limit, 0),
-                ]
-            ).map { row in
-                SearchHit(documentID: DocumentID(rawValue: try row.value("id")), excerpt: Self.excerpt(try row.value("excerpt")))
-            }
-        }
-    }
-
-    /// Characters that no text can contain, because Unicode reserves them for uses like this.
-    private enum Mark {
-        static let start = Unicode.Scalar(0xFDD0 as UInt32)!, end = Unicode.Scalar(0xFDD1 as UInt32)!
-    }
-
-    private static func excerpt(_ marked: String) -> AttributedString {
-        let scalars = Schema.original(marked.split(whereSeparator: \.isWhitespace).joined(separator: " ")).unicodeScalars
-        var excerpt = AttributedString(), isFound = false
-        for part in scalars.split(
-            omittingEmptySubsequences: false, whereSeparator: { $0 == Mark.start || $0 == Mark.end }
-        ) {
-            var run = AttributedString(String(part))
-            if isFound { run.inlinePresentationIntent = .stronglyEmphasized }
-            excerpt += run
-            isFound.toggle()
-        }
-        return excerpt
-    }
-
-    private static func index(_ id: DocumentID, _ db: Database) throws {
-        try db.execute(
-            sql: """
-                DELETE FROM document_search WHERE rowid = (SELECT number FROM document WHERE id = :id);
-                INSERT INTO document_search (rowid, text, title, sender, type, tags)
-                SELECT number, text, title, sender, type, tags FROM document_content WHERE id = :id;
-                """, arguments: ["id": id.rawValue.uuidString])
-    }
-
-    /// As in the index: in lower case, without diacritics, and with `ss` for `ß`.
-    private static func words(in text: String, _ db: Database) throws -> [String] {
-        try db.makeTokenizer(.unicode61(diacritics: .remove))
-            .tokenize(document: text.replacing("ß", with: "ss").replacing("ẞ", with: "ss")).map(\.token)
-    }
-
-    // MARK: Learning
-
-    public func save(_ suggestion: StoredSuggestion) throws {
-        try database.write { db in
-            try Self.insert(into: "suggestion", [
-                "document_id": suggestion.documentID.rawValue.uuidString, "answer": try suggestion.suggestion.map(JSON.text),
-                "model_id": suggestion.modelID, "prompt_version": suggestion.promptVersion, "seconds": suggestion.seconds,
-                "created_at": suggestion.createdAt.timeIntervalSinceReferenceDate,
-            ], db)
-        }
-    }
-
-    public func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion? {
-        try database.read { db in
-            try Row.fetchOne(
-                db, sql: "SELECT * FROM suggestion WHERE document_id = ? ORDER BY number DESC LIMIT 1",
-                arguments: [id.rawValue.uuidString]
-            ).map { row in
-                StoredSuggestion(
-                    documentID: id, suggestion: try (row.optional("answer") as String?).map { _ in try row.json("answer") },
-                    modelID: try row.value("model_id"), promptVersion: try row.value("prompt_version"),
-                    seconds: try row.value("seconds"),
-                    createdAt: Date(timeIntervalSinceReferenceDate: try row.value("created_at")))
-            }
-        }
-    }
-
-    public func save(_ decision: Decision) throws {
-        try database.write { db in
-            try Self.insert(into: "decision", [
-                "document_id": decision.documentID.rawValue.uuidString, "folder_id": decision.folderID.rawValue.uuidString,
-                "metadata": try JSON.text(decision.metadata), "folder_correct": decision.folderCorrect,
-                "date_correct": decision.dateCorrect, "sender_correct": decision.senderCorrect,
-                "decided_at": decision.decidedAt.timeIntervalSinceReferenceDate, "is_active": decision.isActive,
-                "after_sequence": try Int64.fetchOne(db, sql: "SELECT max(sequence) FROM journal") ?? 0,
-            ], db)
-        }
-    }
-
-    /// The numbers of the decisions that count, see `Decision.isActive`. Found out when reading,
-    /// so that nothing that moves a document has to think of it: undo, recovery after a crash, or the
-    /// check after a restart.
-    ///
-    /// The journal says what came after a decision, because the clock of the Mac can change. `move` is
-    /// what the user did with a decision: after it and before the next one.
-    private static let counting = """
-        SELECT decision.number FROM document JOIN decision ON decision.number = (
-            SELECT max(latest.number) FROM decision AS latest
-            WHERE latest.document_id = document.id AND latest.is_active AND NOT EXISTS (
-                SELECT 1 FROM journal AS move JOIN journal AS undo
-                    ON undo.document_id = move.document_id AND undo.undoes = move.id AND undo.state = 'done'
-                WHERE move.document_id = latest.document_id AND move.sequence > latest.after_sequence
-                    AND move.state = 'done' AND move.cause = 'user' AND move.target_folder_id = latest.folder_id
-                    AND NOT EXISTS (
-                        SELECT 1 FROM decision AS next WHERE next.document_id = latest.document_id
-                            AND next.number > latest.number AND next.after_sequence < move.sequence)))
-        WHERE document.state = 'filed' AND document.location_kind = 'folder'
-            AND document.location_folder_id = decision.folder_id
-            AND NOT EXISTS (
-                SELECT 1 FROM journal WHERE journal.document_id = document.id AND (
-                    journal.state = 'planned'
-                    OR journal.state = 'done' AND journal.cause = 'automatic' AND journal.sequence > decision.after_sequence))
-        """
-
-    public func decisions() throws -> [Decision] {
-        try database.read { db in
-            try Row.fetchAll(
-                db, sql: "SELECT *, number IN (\(Self.counting)) AS counts FROM decision ORDER BY number"
-            ).map { row in
-                Decision(
-                    documentID: DocumentID(rawValue: try row.value("document_id")),
-                    folderID: FolderID(rawValue: try row.value("folder_id")), metadata: try row.json("metadata"),
-                    folderCorrect: try row.value("folder_correct"), dateCorrect: try row.value("date_correct"),
-                    senderCorrect: try row.value("sender_correct"),
-                    decidedAt: Date(timeIntervalSinceReferenceDate: try row.value("decided_at")),
-                    isActive: try row.value("counts"))
-            }
-        }
-    }
-
-    public func confirmedFilings() throws -> [ConfirmedFiling] {
-        try database.read { db in
-            try Row.fetchAll(
-                db, sql: """
-                    SELECT document_id, folder_id, metadata ->> '$.sender' AS sender,
-                        metadata ->> '$.documentType' AS type, metadata ->> '$.title' AS title
-                    FROM decision JOIN folder ON folder.id = decision.folder_id AND folder.is_active
-                    WHERE decision.number IN (\(Self.counting)) ORDER BY decision.number DESC
-                    """
-            ).map { row in
-                ConfirmedFiling(
-                    documentID: DocumentID(rawValue: try row.value("document_id")),
-                    folderID: FolderID(rawValue: try row.value("folder_id")), sender: try row.optional("sender"),
-                    documentType: try row.value("type"), title: try row.value("title"))
-            }
-        }
-    }
-
-    public func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
-        try database.read { db in
-            // The beginning says what a document is about, and a long one must not take longer.
-            var words = Set<String>()
-            for word in try Self.words(in: String(text.prefix(10_000)), db)
-            where word.count > 2 && words.count < 400 { words.insert(word) }
-            // A word from every tenth document says little and takes most of the time.
-            let unusual = try String.fetchAll(
-                db, sql: """
-                    SELECT term FROM document_word WHERE term IN (SELECT value FROM json_each(:words))
-                        AND doc <= max(20, (SELECT count(*) FROM document) / 10)
-                    """, arguments: ["words": JSON.text(words.sorted())])
-            guard !unusual.isEmpty else { return [] }
-            return try Row.fetchAll(
-                db, sql: """
-                    SELECT document.id FROM document_search JOIN document ON document.number = document_search.rowid
-                    WHERE document_search MATCH :query AND document.id IN (
-                        SELECT document_id FROM decision JOIN folder ON folder.id = decision.folder_id AND folder.is_active
-                        WHERE decision.number IN (\(Self.counting)))
-                    ORDER BY bm25(document_search), document.number DESC LIMIT :limit
-                    """,
-                arguments: [
-                    "query": "text : (\(unusual.map { "\"\($0)\"" }.joined(separator: " OR ")))", "limit": max(limit, 0),
-                ]
-            ).map { DocumentID(rawValue: try $0.value("id")) }
-        }
     }
 
     // MARK: Journal
@@ -473,7 +273,7 @@ public final class SQLiteStore: Store {
         ]
     }
 
-    private static func insert(
+    static func insert(
         into table: String, _ values: [String: (any DatabaseValueConvertible)?], _ db: Database, orElse conflict: String = ""
     ) throws {
         let names = values.keys.joined(separator: ", "), places = values.keys.map { ":" + $0 }.joined(separator: ", ")
@@ -490,12 +290,12 @@ public final class SQLiteStore: Store {
     }
 }
 
-private enum JSON {
+enum JSON {
     static func text(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
 }
 
 /// Reading a damaged row throws. The accessors of GRDB would end the app instead.
-private extension Row {
+extension Row {
     func optional<Value: DatabaseValueConvertible>(_ column: String) throws -> Value? {
         guard let value: DatabaseValue = self[column], !value.isNull else { return nil }
         guard let result = Value.fromDatabaseValue(value) else { throw SQLiteStore.Failure.unreadable(column: column) }

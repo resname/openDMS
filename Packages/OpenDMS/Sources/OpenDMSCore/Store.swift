@@ -49,8 +49,11 @@ public protocol Store: Sendable {
     func text(of id: DocumentID) throws -> [PageText]
     /// Documents in any state that contain every word of the query, or a longer one that starts
     /// with it, in text, title, sender, type or tags. Best first. Case, diacritics and all other
-    /// characters of the query make no difference.
-    func search(_ query: String, limit: Int) throws -> [SearchHit]
+    /// characters of the query make no difference. Only the first 20 words count.
+    ///
+    /// One search runs at a time. It never holds up other calls, and it stops with an error when its
+    /// task is cancelled.
+    func search(_ query: String, limit: Int) async throws -> [SearchHit]
 
     /// Keeps earlier suggestions for the same document.
     func save(_ suggestion: StoredSuggestion) throws

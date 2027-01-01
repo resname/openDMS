@@ -214,16 +214,30 @@ private struct Desk {
     #expect(try desk.store.confirmedFilings().map(\.title) == ["Vier"])
 }
 
+/// Each undo takes back one decision, also if two of them are about the same folder.
+@Test func undoneCorrectionsBringBackOneDecisionAfterTheOther() async throws {
+    let desk = Desk(), a = desk.library.a, b = desk.library.b
+    let id = try await desk.file("Amt", "Brief", "Eins", in: a)
+    try await desk.confirm(id, in: b, as: metadata("Amt", "Brief", "Zwei"), kind: .correction)
+    try await desk.confirm(id, in: a, as: metadata("Amt", "Brief", "Drei"), kind: .correction)
+    for title in ["Drei", "Zwei", "Eins"] {
+        #expect(try desk.store.confirmedFilings().map(\.title) == [title])
+        try await desk.undo(id)
+    }
+    #expect(try desk.store.confirmedFilings().isEmpty)
+}
+
 /// Nobody knows yet where the document will be.
 @Test func anInterruptedUndoCountsOnlyWhenItIsSettled() async throws {
     let desk = Desk(), library = desk.library, id = try await desk.file("Amt", "Brief", "Titel", in: library.a)
-    let undo = try library.plan(id, to: .inbox(name: "Scan.pdf"), kind: .undo)
+    let filing = try #require(try desk.store.journal(for: id).first).id
+    let undo = try library.plan(id, to: .inbox(name: "Scan.pdf"), kind: .undo, undoes: filing)
     #expect(try desk.store.confirmedFilings().isEmpty)
     #expect(try desk.store.decisions().map(\.isActive) == [false])
     #expect(try await library.services().recovery.run() == [.leftInPlace(undo.id)])
     #expect(try desk.store.confirmedFilings().map(\.title) == ["Titel"])
 
-    _ = try library.plan(id, to: .inbox(name: "Scan.pdf"), kind: .undo)
+    _ = try library.plan(id, to: .inbox(name: "Scan.pdf"), kind: .undo, undoes: filing)
     try library.moveByHand("A/\(id.rawValue).pdf", to: "_Inbox/Scan.pdf")
     #expect(try desk.store.confirmedFilings().isEmpty)
     _ = try await library.services().recovery.run()
