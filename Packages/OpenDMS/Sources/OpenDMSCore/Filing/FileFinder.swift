@@ -100,22 +100,25 @@ struct FileFinder: Sendable {
     /// ID. Twice, because whatever moves from a folder that was not read yet into one that was
     /// is not seen the first time.
     func file(withID id: UInt64) throws -> FileEntry? {
-        for isLast in [false, true] {
+        var completeSearches = 0
+        for _ in 1...Self.maximumSearches {
             let (found, problem) = try search()
             if let file = found.first(where: { $0.item.fileID == id && !$0.item.isDirectory }) { return file.item }
-            if let problem, isLast || problem != Self.changed { throw problem }
+            if let problem, problem != Self.changed { throw problem }
+            if problem == nil { completeSearches += 1 }
+            if completeSearches == 2 { return nil }
         }
-        return nil
+        throw Self.changed
     }
 
     /// Where folders are below the library. One that is hidden, for example in the trash of iCloud
     /// Drive, or in the inbox counts as gone: nobody would look for filed documents there.
     ///
-    /// - Returns: `problem` if one of them was not found, but the search is not complete.
+    /// - Returns: `problem` if one of them was not found, but there were no two complete searches.
     func paths(ofFoldersWithIDs ids: Set<UInt64>) throws -> (paths: [UInt64: RelativePath], problem: FileStoreError?) {
         guard !ids.isEmpty, let library = RelativePath(absolute: roots.library) else { return ([:], nil) }
-        var result: (paths: [UInt64: RelativePath], problem: FileStoreError?) = ([:], nil)
-        for _ in 1...2 {
+        var last: [UInt64: RelativePath] = [:], completeSearches = 0
+        for _ in 1...Self.maximumSearches {
             let (found, problem) = try search()
             var paths: [UInt64: RelativePath] = [:]
             for (item, isHidden) in found where item.isDirectory && !isHidden && ids.contains(item.fileID) {
@@ -124,10 +127,12 @@ struct FileFinder: Sendable {
             }
             if paths.count == ids.count { return (paths, nil) }
             if let problem, problem != Self.changed { return (paths, problem) }
-            // If only the first search has found one, something moves at this moment.
-            result = (paths, problem ?? (Set(result.paths.keys).isSubset(of: paths.keys) ? nil : Self.changed))
+            // If only an earlier search has found one, something moves at this moment.
+            if problem == nil, Set(last.keys).isSubset(of: paths.keys) { completeSearches += 1 }
+            if completeSearches == 2 { return (paths, nil) }
+            last = paths
         }
-        return result
+        return (last, Self.changed)
     }
 
     /// All files that have a location, without links. Throws if the search is not complete.
@@ -139,6 +144,8 @@ struct FileFinder: Sendable {
 
     /// A folder disappeared during the search. It may be somewhere else now.
     private static let changed = FileStoreError.other(EAGAIN)
+    /// If something changes all the time, the next attempt has to find out.
+    private static let maximumSearches = 4
 
     /// Everything below library and inbox, also files that no location describes.
     ///
