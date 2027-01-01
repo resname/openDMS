@@ -1,0 +1,270 @@
+import Foundation
+
+/// Reads one document of the inbox, asks the model about it, and files it or hands it to the user.
+///
+/// Only a document in the state `pending` is processed, and it leaves this state only with a result
+/// about exactly the content that is in the file at that moment.
+public struct DocumentProcessor: Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case filed, review
+        /// The file, the document or its folder changed meanwhile, or is gone. Look again.
+        case changed
+        case onlyInICloud, heldByOtherApp
+        /// The document waits for the model. No text was sent.
+        case modelProblem(ClassifierProblem)
+        /// Try it again later. After the last attempt, the document goes to review instead.
+        case failed(attempts: Int, error: String)
+        /// The journal entry of its move is still open, and `Recovery` has to find out what happened.
+        case moveUnfinished
+    }
+
+    /// Also if the work ended the app, because every attempt is counted before it begins.
+    static let maximumAttempts = 3
+
+    private let parts: EngineParts
+    private let folders: FolderService
+    private var store: any Store { parts.store }
+    private var files: any FileStore { parts.files }
+
+    init(_ parts: EngineParts, folders: FolderService) {
+        self.parts = parts
+        self.folders = folders
+    }
+
+    /// - Parameter beforeModel: Runs after the text was read and before the model is asked.
+    /// - Throws: `CancellationError`, `FileStoreError` if library or inbox is not there, and an error of
+    ///   the store if it cannot be used. The document is then `pending` as before.
+    func process(
+        _ id: DocumentID, with classifier: any DocumentClassifier, beforeModel: @Sendable () async throws -> Void = {}
+    ) async throws -> Outcome {
+        guard let document = try store.document(id), document.state == .pending, document.location.isInInbox,
+              let url = parts.roots.url(for: document.location, folders: [])
+        else { return .changed }
+        let attempt = try store.countAttempt(for: id)
+        if attempt > Self.maximumAttempts { return try await review(document, [.processingInterrupted]) }
+        do {
+            let outcome = try await work(on: document, at: url, classifier, beforeModel)
+            switch outcome {
+            case .filed, .review, .failed, .moveUnfinished: break
+            case .changed, .onlyInICloud, .heldByOtherApp, .modelProblem: try store.setAttempts(attempt - 1, for: id)
+            }
+            return outcome
+        } catch {
+            return try await settle(error, document, at: url, attempt)
+        }
+    }
+
+    // MARK: Reading and asking
+
+    private func work(
+        on document: Document, at url: URL, _ classifier: any DocumentClassifier, _ beforeModel: @Sendable () async throws -> Void
+    ) async throws -> Outcome {
+        guard let file = try files.entry(at: url), file.fileID == document.fileID || document.reasons.contains(.fileReplaced)
+        else { return .changed }
+        guard file.isLocal else { return .onlyInICloud }
+        if case .unavailable(let problem) = try await classifier.availability() { return .modelProblem(problem) }
+
+        let sha256 = try await files.sha256(of: url)
+        // Before the model, because both need gigabytes, and because the examples depend on the text.
+        let text = try await ReadText(url, parts.recognizer)
+        try Task.checkCancellation()
+        try await beforeModel()
+        let folders = try store.folders(), filings = try store.confirmedFilings()
+        let known = try knownDocument(like: sha256, than: document.id)
+        let analysis = try await DocumentAnalyzer(recognizer: text, classifier: classifier, checker: DocumentChecker()).analyze(
+            url, folders: folders, examples: try ExampleFinder(store: store).examples(sender: nil, text: text.whole),
+            context: AnalysisContext(
+                today: CalendarDate(parts.now()), duplicateOf: known, hasConflict: file.hasConflict,
+                sameSenderAndType: { filings.folders(sender: $0, type: $1) }))
+        // All of that took time, and it is worth something only for this content.
+        guard try files.entry(at: url) == file, try await files.sha256(of: url) == sha256, try files.entry(at: url) == file
+        else { return .changed }
+
+        var analyzed = document
+        // With `fileReplaced`, it says that the user has not confirmed the file.
+        if !document.reasons.contains(.fileReplaced) { analyzed.fileID = file.fileID }
+        analyzed.size = file.size
+        analyzed.sha256 = sha256
+        analyzed.metadata = analysis.suggestion?.metadata
+        let kept = document.reasons.filter(\.isForTheUserAlone)
+        analyzed.reasons = kept + (kept.isEmpty ? try reasonsToAsk(analysis, analyzed, folders) : analysis.reasons)
+        analyzed.state = analyzed.reasons.isEmpty ? .pending : .review
+        guard try await save(analyzed, replacing: document, analysis, by: classifier.descriptor) else { return .changed }
+        guard analyzed.reasons.isEmpty, let suggestion = analysis.suggestion else { return .review }
+        return try await fileAlone(analyzed, suggestion, folders)
+    }
+
+    /// The setting, the decisions of the user and the other documents count as they are now.
+    private func reasonsToAsk(_ analysis: Analysis, _ document: Document, _ folders: [Folder]) throws -> [ReviewReason] {
+        let reasons = analysis.reasonsToAsk(automaticFiling: parts.settings().fileAutomatically)
+        guard reasons.isEmpty else { return reasons }
+        if let known = try knownDocument(like: document.sha256, than: document.id) { return [.duplicate(of: known)] }
+        guard let metadata = document.metadata, let sender = metadata.sender,
+              let folder = folders.first(where: { $0.isActive && $0.path == analysis.suggestion?.folderName }),
+              AutomaticFiling.isConfirmed(
+                folder.id, by: try store.confirmedFilings().folders(sender: sender, type: metadata.documentType))
+        else { return [.firstOfItsKind] }
+        return []
+    }
+
+    /// A document with the same content, filed ones first. One that disappeared from the inbox before
+    /// anybody filed it does not count.
+    private func knownDocument(like sha256: String?, than id: DocumentID) throws -> DocumentID? {
+        guard let sha256 else { return nil }
+        let known = try store.documents(sha256: sha256).filter { $0.id != id && ($0.state != .missing || $0.filedAt != nil) }
+        return (known.first { $0.state == .filed } ?? known.first)?.id
+    }
+
+    // MARK: Results
+
+    private func fileAlone(_ document: Document, _ suggestion: Suggestion, _ folders: [Folder]) async throws -> Outcome {
+        // As the model saw it. The user can have changed it since.
+        guard let folder = folders.first(where: { $0.isActive && $0.path == suggestion.folderName }),
+              let now = try store.folders().first(where: { $0.id == folder.id }), now.isActive,
+              now.path == folder.path, now.subfolderPerYear == folder.subfolderPerYear
+        else { return .changed }
+        let year = suggestion.metadata.referenceYear.map(String.init)
+        if folder.subfolderPerYear, year == nil { return try await review(document, [.yearMissing]) }
+        func move() async throws {
+            _ = try await parts.filer.move(
+                document.id, to: folder.id, subfolder: folder.subfolderPerYear ? year : nil,
+                name: FileNamer.name(for: suggestion.metadata, originalName: document.originalName), kind: .filing,
+                trigger: .automatic)
+        }
+        do {
+            do {
+                try await move()
+            } catch FilingError.folderMissing {
+                // Perhaps it was only renamed in Finder a moment ago.
+                _ = try await self.folders.refresh()
+                try await move()
+            }
+            return .filed
+        } catch let error as FilingError {
+            if try store.plannedEntries().contains(where: { $0.documentID == document.id }) { return .moveUnfinished }
+            // `Filer` has closed the entry and said why.
+            if try store.document(document.id)?.state == .review { return .review }
+            switch error {
+            case .contentChanged, .sourceMissing: return .changed
+            case .folderMissing(let id), .folderNotConfirmed(let id): return try await review(document, [.folderUnavailable(id)])
+            case .unfinished: return try await review(document, [.otherMoveUnfinished])
+            case .store(.notLocal):
+                // `Filer` has asked for the download if the folder is the reason.
+                let place = parts.roots.url(for: .folder(folder.id, path: year ?? "-"), folders: [now])
+                if let place, try files.placeholder(onTheWayTo: place) != nil { throw FolderNotLoaded(id: folder.id) }
+                throw error
+            default: throw error
+            }
+        }
+    }
+
+    /// - Parameter document: As it was when its processing began, or as it was saved since.
+    private func review(_ document: Document, _ reasons: [ReviewReason]) async throws -> Outcome {
+        var reviewed = document
+        reviewed.state = .review
+        reviewed.reasons = document.reasons.filter(\.isForTheUserAlone) + reasons
+        return try await save(reviewed, replacing: document) ? .review : .changed
+    }
+
+    /// - Returns: False if somebody else has changed the document meanwhile. Then nothing is saved.
+    private func save(
+        _ document: Document, replacing old: Document, _ analysis: Analysis? = nil, by model: ModelDescriptor? = nil
+    ) async throws -> Bool {
+        // Otherwise a move that the user has started could be forgotten again.
+        try await parts.filer.exclusively {
+            guard try store.document(old.id) == old else { return false }
+            if let analysis {
+                try store.saveText(analysis.pages, for: document.id)
+                if let model, analysis.attempts > 0 {
+                    try store.save(StoredSuggestion(
+                        documentID: document.id, suggestion: analysis.suggestion, modelID: model.id,
+                        promptVersion: PromptBuilder.version, seconds: analysis.duration / .seconds(1), createdAt: parts.now()))
+                }
+            }
+            try store.save(document)
+            return true
+        }
+    }
+
+    // MARK: Errors
+
+    /// Tells an error that is about the document from one that is about everything.
+    private func settle(
+        _ error: any Error, _ document: Document, at url: URL, _ attempt: Int
+    ) async throws -> Outcome {
+        func takeBack() throws { try store.setAttempts(attempt - 1, for: document.id) }
+        // A cancelled access to a file looks like one that has to wait.
+        if Task.isCancelled {
+            try? takeBack()
+            throw CancellationError()
+        }
+        var reason = ReviewReason.unexpectedError(String(describingWithoutContent: error))
+        switch error {
+        case let error as StoreError:
+            guard case .refused = error else {
+                try? takeBack()
+                throw error
+            }
+        case ClassifierError.unavailable(.unreachable):
+            // It was there a moment ago. The document can be why it is not anymore.
+            reason = .processingInterrupted
+        case ClassifierError.unavailable(let problem):
+            try takeBack()
+            return .modelProblem(problem)
+        case TextRecognitionError.failed:
+            reason = .recognitionFailed
+        case let error as FolderNotLoaded:
+            reason = .folderUnavailable(error.id)
+        default:
+            guard let problem = Self.problem(of: error) else { break }
+            let file: FileEntry?
+            do {
+                try parts.roots.check(in: files)
+                file = try files.entry(at: url)
+            } catch {
+                try takeBack()
+                throw error
+            }
+            guard problem == .notLocal || file == nil else { break }
+            try takeBack()
+            guard let file else { return .changed }
+            return file.isLocal ? .heldByOtherApp : .onlyInICloud
+        }
+        guard attempt >= Self.maximumAttempts else {
+            return .failed(attempts: attempt, error: String(describingWithoutContent: error))
+        }
+        // What was saved since the work began is still right.
+        guard let current = try store.document(document.id), current.state == .pending else { return .changed }
+        return try await review(current, [reason])
+    }
+
+    /// `nil` if the error has nothing to do with files.
+    private static func problem(of error: any Error) -> FileStoreError? {
+        switch error {
+        case let error as FileStoreError: error
+        case FilingError.store(let error): error
+        case TextRecognitionError.notLocal: .notLocal
+        default: nil
+        }
+    }
+}
+
+/// The folder, or one around it, is only in iCloud.
+private struct FolderNotLoaded: Error { let id: FolderID }
+
+/// The text of a document that was read already, or the reason why it could not be read.
+private struct ReadText: TextRecognizer {
+    private let result: Result<[PageText], any Error>
+    var whole: String { ((try? result.get()) ?? []).map(\.text).joined(separator: "\n") }
+
+    /// Throws only what says nothing about the content.
+    init(_ file: URL, _ recognizer: any TextRecognizer) async throws {
+        do {
+            result = .success(try await recognizer.recognize(file))
+        } catch let error as TextRecognitionError where error == .damaged || error == .passwordProtected {
+            result = .failure(error)
+        }
+    }
+
+    func recognize(_ file: URL) async throws -> [PageText] { try result.get() }
+}

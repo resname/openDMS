@@ -1,0 +1,127 @@
+import Foundation
+@testable import OpenDMSCore
+import Synchronization
+import Testing
+@testable import OpenDMSPlatform
+
+/// What the letters in the tests say. The checks find nothing wrong with `letterAnswer`.
+func letter(_ number: Int = 1) -> String {
+    "Musterhaus Versicherung AG, Köln, 14. März 2026, Beitragsrechnung für 2025 zu Ihrem Vertrag Nummer \(1000 + number)"
+}
+let letterName = "2026-03-14 Musterhaus Versicherung AG – Beitragsrechnung.pdf"
+
+func letterAnswer(
+    sender: String = "Musterhaus Versicherung AG", date: String = "2026-03-14", year: String = "2025", folder: String = "A"
+) -> ClassificationAnswer {
+    ClassificationAnswer(
+        documentType: "Rechnung", sender: sender, date: date, referenceYear: year, title: "Beitragsrechnung", tags: ["Beitrag"],
+        folder: folder, suggestedFolder: "")
+}
+
+/// Takes the content of a file for its text. The files in these tests are no real documents.
+final class PlainTextRecognizer: TextRecognizer {
+    private let before: @Sendable (_ file: URL, _ number: Int) async throws -> Void
+    private let isComplete: Bool
+    private let read = Mutex<[String]>([])
+    /// The names of the files that it was asked for.
+    var names: [String] { read.withLock { $0 } }
+
+    /// - Parameter before: Gets the number of the call, counted from 1.
+    init(isComplete: Bool = true, before: @escaping @Sendable (URL, Int) async throws -> Void = { _, _ in }) {
+        self.isComplete = isComplete
+        self.before = before
+    }
+
+    func recognize(_ file: URL) async throws -> [PageText] {
+        let number = read.withLock { $0.append(file.lastPathComponent); return $0.count }
+        try await before(file, number)
+        return [PageText(page: 1, text: try String(contentsOf: file, encoding: .utf8), source: .ocr, isComplete: isComplete)]
+    }
+}
+
+/// A model that always answers what the test says.
+final class ModelStub: DocumentClassifier {
+    let descriptor = ModelDescriptor(id: "stub", displayName: "Stub", contextTokens: 4096)
+    private let answer: @Sendable (ClassificationRequest) async throws -> ClassificationAnswer
+    private let problem = Mutex<ClassifierProblem?>(nil)
+    private let state = Mutex((requests: [ClassificationRequest](), checks: 0, unloads: 0))
+    var requests: [ClassificationRequest] { state.withLock { $0.requests } }
+    var checks: Int { state.withLock { $0.checks } }
+    var unloads: Int { state.withLock { $0.unloads } }
+
+    init(_ answer: @escaping @Sendable (ClassificationRequest) async throws -> ClassificationAnswer = { _ in letterAnswer() }) {
+        self.answer = answer
+    }
+
+    func setProblem(_ new: ClassifierProblem?) { problem.withLock { $0 = new } }
+    func availability() async throws -> ClassifierAvailability {
+        state.withLock { $0.checks += 1 }
+        return problem.withLock { $0.map { .unavailable($0) } ?? .available }
+    }
+    func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer {
+        state.withLock { $0.requests.append(request) }
+        return try await answer(request)
+    }
+    func unload() async { state.withLock { $0.unloads += 1 } }
+}
+
+/// Every file is a valid document, unless its content says something else.
+struct PlainTextProbe: ReadabilityProbe {
+    func opens(_ url: URL, as kind: FileKind) async throws -> Bool {
+        try String(contentsOf: url, encoding: .utf8) != "damaged"
+    }
+}
+
+/// Triggers a scan when the test says so.
+final class ManualWatcher: InboxWatcher {
+    private let listeners = Mutex<[UUID: AsyncStream<ScanTrigger>.Continuation]>([:])
+    var isWatched: Bool { listeners.withLock { !$0.isEmpty } }
+
+    func triggers() -> AsyncStream<ScanTrigger> {
+        AsyncStream(bufferingPolicy: .bufferingOldest(1)) { continuation in
+            let id = UUID()
+            continuation.yield(.launch)
+            continuation.onTermination = { [weak self] _ in self?.listeners.withLock { _ = $0.removeValue(forKey: id) } }
+            listeners.withLock { $0[id] = continuation }
+        }
+    }
+    func send(_ trigger: ScanTrigger = .fileEvent) { listeners.withLock { for listener in $0.values { listener.yield(trigger) } } }
+}
+
+extension TestLibrary {
+    /// - Parameter settings: Also read while the engine works.
+    func parts(
+        store: (any Store)? = nil, files: (any FileStore)? = nil, recognizer: any TextRecognizer = PlainTextRecognizer(),
+        model: any DocumentClassifier = ModelStub(), watcher: any InboxWatcher = ManualWatcher(),
+        fault: @escaping @Sendable (FaultPoint) -> Void = { _ in },
+        alone: @escaping @Sendable () -> Bool = { true }
+    ) -> EngineParts {
+        let store = store ?? self.store, files = files ?? self.files
+        return EngineParts(
+            store: store, files: files, roots: roots, filer: services(files: files, store: store, fault: fault).filer,
+            recognizer: recognizer, classifier: model, probe: PlainTextProbe(), watcher: watcher,
+            settings: { EngineSettings(fileAutomatically: alone()) },
+            conditions: { MachineConditions(lowPowerMode: false, isHot: false) }, lowMemory: { AsyncStream { _ in } },
+            now: { Date(timeIntervalSinceReferenceDate: 820_000_000) })  // In December 2026
+    }
+
+    func folderService() -> FolderService { FolderService(files: files, store: store, roots: roots, filer: services().filer) }
+
+    /// The user has filed letters of the same sender and type into a folder.
+    func confirmLetters(_ count: Int, in folder: Folder? = nil) async throws {
+        let folder = folder ?? a
+        for number in 0..<count {
+            let id = try await addDocument(at: .inbox(name: "confirmed \(number).pdf"))
+            var document = try #require(try store.document(id))
+            document.metadata = DocumentMetadata(
+                documentType: "Rechnung", sender: "Musterhaus Versicherung AG", date: CalendarDate(iso: "2025-03-14"),
+                referenceYear: 2024, title: "Beitragsrechnung", tags: [])
+            try store.save(document)
+            try store.save(Decision(
+                documentID: id, folderID: folder.id, metadata: document.metadata!, folderCorrect: true, dateCorrect: true,
+                senderCorrect: true, decidedAt: Date()))
+            _ = try await services().filer.move(
+                id, to: folder.id, subfolder: nil, name: "confirmed \(UUID()).pdf", kind: .filing, trigger: .user)
+        }
+    }
+}
