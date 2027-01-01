@@ -7,12 +7,14 @@ import UniformTypeIdentifiers
 
 /// Draws a text as an A4 page at 2480 × 3508 pixels, like a phone scan.
 ///
-/// The same input always gives the same pixels. Nothing is written to disk.
+/// The same input always gives the same file. Nothing is written to disk.
 public struct SampleRenderer: Sendable {
     public enum Quality: Sendable {
         case clean
         /// Slightly tilted and blurred, with a shadow.
         case photo
+        /// Like a bad copy: readable, but some letters and digits are easily taken for others.
+        case worn
         /// Low resolution, little contrast and heavy noise.
         case poor
     }
@@ -36,8 +38,7 @@ public struct SampleRenderer: Sendable {
         return try Self.jpeg(image, properties: [kCGImagePropertyOrientation: exifOrientation])
     }
 
-    /// Every page is one image, like in a scanned document. The file also contains the time
-    /// of its creation, so only the pages are always the same, not the bytes.
+    /// Every page is one image, like in a scanned document.
     ///
     /// - Parameter textLayer: Invisible text that is put on every page, as scan apps do.
     public func pdf(_ pages: [String], quality: Quality, textLayer: String?) throws -> Data {
@@ -62,7 +63,28 @@ public struct SampleRenderer: Sendable {
             context.endPDFPage()
         }
         context.closePDF()
-        return data as Data
+        return Self.withFixedTime(data as Data)
+    }
+
+    /// Replaces the time of creation and the identifier that is made from it. Both are at the
+    /// end of the file and keep their length.
+    private static func withFixedTime(_ data: Data) -> Data {
+        var data = data
+        guard let dates = data.range(of: Data("/CreationDate".utf8), options: .backwards),
+              let identifier = data.range(of: Data("/ID".utf8), options: .backwards)
+        else { return data }
+        for date in data.ranges(of: Data("(D:".utf8)) where date.lowerBound > dates.lowerBound {
+            data.replaceSubrange(date.upperBound..<date.upperBound + 14, with: Data("20260101000000".utf8))
+        }
+        var isInside = false
+        for index in identifier.upperBound..<data.endIndex {
+            switch data[index] {
+            case UInt8(ascii: "<"): isInside = true
+            case UInt8(ascii: ">"): isInside = false
+            default: if isInside { data[index] = UInt8(ascii: "0") }
+            }
+        }
+        return data
     }
 
     // MARK: Drawing
@@ -78,17 +100,27 @@ public struct SampleRenderer: Sendable {
                 try drawNoise(in: $0, strength: 0.06)
                 try drawShadow(in: $0, darkness: 0.45)
             }
+        case .worn:
+            let sheet = try image { try draw(text, in: $0, degrees: 1.5, gray: 0.3) }
+            return try coarse(sheet, factor: 5, blur: 0.7, noise: 0.2, shadow: 0.45)
         case .poor:
             let sheet = try image { try draw(text, in: $0, degrees: 4, gray: 0.45) }
-            let small = try image(size: CGSize(width: size.width / 6, height: size.height / 6)) {
-                $0.interpolationQuality = .medium
-                $0.draw(sheet, in: CGRect(origin: .zero, size: CGSize(width: $0.width, height: $0.height)))
-            }
-            return try image {
-                $0.draw(try blurred(small, radius: 0.8), in: bounds)
-                try drawNoise(in: $0, strength: 0.4)
-                try drawShadow(in: $0, darkness: 0.7)
-            }
+            return try coarse(sheet, factor: 6, blur: 0.8, noise: 0.4, shadow: 0.7)
+        }
+    }
+
+    /// Loses the details that a lower resolution cannot show.
+    private static func coarse(
+        _ sheet: CGImage, factor: Double, blur: Double, noise: Double, shadow: Double
+    ) throws -> CGImage {
+        let small = try image(size: CGSize(width: size.width / factor, height: size.height / factor)) {
+            $0.interpolationQuality = .medium
+            $0.draw(sheet, in: CGRect(origin: .zero, size: CGSize(width: $0.width, height: $0.height)))
+        }
+        return try image {
+            $0.draw(try blurred(small, radius: blur), in: bounds)
+            try drawNoise(in: $0, strength: noise)
+            try drawShadow(in: $0, darkness: shadow)
         }
     }
 

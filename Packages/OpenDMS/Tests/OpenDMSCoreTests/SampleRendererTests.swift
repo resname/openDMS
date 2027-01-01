@@ -6,11 +6,20 @@ import Testing
 
 private let renderer = SampleRenderer()
 
-@Test(arguments: [SampleRenderer.Quality.clean, .photo, .poor])
+@Test(arguments: [SampleRenderer.Quality.clean, .photo, .worn, .poor])
 func alwaysDrawsTheSame(quality: SampleRenderer.Quality) throws {
     let first = try renderer.jpeg("Rechnung", quality: quality, exifOrientation: 1)
     #expect(try renderer.jpeg("Rechnung", quality: quality, exifOrientation: 1) == first)
     #expect(try renderer.jpeg("Mahnung", quality: quality, exifOrientation: 1) != first)
+}
+
+/// Also after a second, so the file contains no time.
+@Test func alwaysWritesTheSamePDF() async throws {
+    let first = try renderer.pdf(["Eins", "Zwei"], quality: .clean, textLayer: "Drei")
+    try await Task.sleep(for: .milliseconds(1100))
+    #expect(try renderer.pdf(["Eins", "Zwei"], quality: .clean, textLayer: "Drei") == first)
+    let document = try CGPDFDocument(#require(CGDataProvider(data: first as CFData)))
+    #expect(document?.numberOfPages == 2)
 }
 
 /// Like a camera: the pixels are turned, and the file says how.

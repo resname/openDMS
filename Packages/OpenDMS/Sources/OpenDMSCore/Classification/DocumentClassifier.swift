@@ -4,12 +4,17 @@ public struct PageText: Codable, Equatable, Sendable {
 
     public let page: Int
     public let text: String
+    /// `ocr` if at least a part of the text was read from an image and can contain mistakes.
     public let source: Source
+    /// False if the page shows clearly more writing than was read. Then a person must look at
+    /// the document, even if the text seems to be enough.
+    public let isComplete: Bool
 
-    public init(page: Int, text: String, source: Source) {
+    public init(page: Int, text: String, source: Source, isComplete: Bool = true) {
         self.page = page
         self.text = text
         self.source = source
+        self.isComplete = isComplete
     }
 }
 
