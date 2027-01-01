@@ -14,19 +14,7 @@ import Foundation
 ///
 /// If two files could be the document, or two documents have a claim to one file, nothing changes.
 struct LibraryComparison {
-    private struct File {
-        let entry: FileEntry
-        /// Below the library. `nil` in an inbox that is somewhere else.
-        let path: String?
-        let isHidden, isInInbox: Bool
-        /// The scanner of the inbox finds it.
-        let isScan: Bool
-
-        /// Nobody would look for a filed document in the trash or in the inbox.
-        var canBeFiled: Bool { !isHidden && !isInInbox && path != nil }
-        /// In the trash, or in a subfolder of the inbox, where nobody looks for anything.
-        var isThrownAway: Bool { isHidden || (isInInbox && !isScan) }
-    }
+    private typealias File = LibraryFiles.File
 
     private enum Content {
         case same, different
@@ -34,13 +22,6 @@ struct LibraryComparison {
         case probablySame
         /// It cannot be read now.
         case unreadable
-    }
-
-    private struct FolderPlace {
-        /// Where its own directory is, also if the index does not know that yet.
-        let path: RelativePath?
-        /// `FolderService` or the user still has to say where the folder is.
-        let isUnsettled: Bool
     }
 
     private let files: any FileStore
@@ -60,16 +41,7 @@ struct LibraryComparison {
     /// Where the last move of a missing document should have led, if it failed.
     private var failedMoves: [DocumentID: [Location]] = [:]
 
-    private var filesByID: [UInt64: [File]] = [:]
-    private var filesByPath: [String: File] = [:]
-    /// Only what can be a document of the library.
-    private var filesBySize: [Int64: [File]] = [:]
-    private var folderPlaces: [FolderID: FolderPlace] = [:]
-    private var settledFolders: [Folder] = []
-    /// Library and inbox were searched completely, twice.
-    private var isComplete = false
-    /// File IDs that an earlier search has found, and the last one has not.
-    private var moving: Set<UInt64> = []
+    private var disk: LibraryFiles
 
     /// Documents that have no file yet. The others say who else could have a claim to a file.
     private var open: Set<DocumentID> = []
@@ -88,12 +60,15 @@ struct LibraryComparison {
         self.filer = filer
         self.clock = clock
         finder = FileFinder(files: files, store: store, roots: roots)
+        disk = LibraryFiles(finder: finder, roots: roots, folders: [])
     }
 
     mutating func run() async throws -> ComparisonReport {
         try finder.checkRoots()
         try readIndex()
-        try search()
+        var disk = LibraryFiles(finder: finder, roots: roots, folders: folders)
+        try disk.search { found in documents.allSatisfy { isInPlace($0, found) } }
+        self.disk = disk
         try await settleReplacedFilesInInbox()
 
         open = Set(documents.map(\.id))
@@ -141,110 +116,30 @@ struct LibraryComparison {
         }
     }
 
-    /// Where the file should be. `nil` in the inbox, and if nobody knows where the folder is.
-    private func place(of location: Location) -> String? {
-        switch location {
-        case .inbox: nil
-        case .library(let path): RelativePath(path)?.text
-        case .folder(let id, let path): RelativePath(path).flatMap { path in folderPlaces[id]?.path?.appending(path).text }
-        }
-    }
-
+    private func place(of location: Location) -> String? { disk.place(of: location) }
     private func place(of document: Document) -> String? { place(of: document.location) }
-
-    private func isFolderUnsettled(_ document: Document) -> Bool {
-        guard case .folder(let id, _) = document.location else { return false }
-        return folderPlaces[id]?.isUnsettled == true
-    }
 
     private func openDocuments() -> [Document] { documents.filter { open.contains($0.id) } }
 
     // MARK: Disk
 
-    /// Once if everything is where the index says. Otherwise until two searches were complete, see
-    /// `FileFinder.file(withID:)`.
-    private mutating func search() throws {
-        var completeSearches = 0, seen: Set<UInt64> = []
-        for _ in 1...FileFinder.maximumSearches {
-            let (found, problem) = try finder.search { try Task.checkCancellation() }
-            take(found)
-            seen.formUnion(filesByID.keys)
-            if problem == nil { completeSearches += 1 }
-            if let problem, problem != FileFinder.changed { break }
-            if completeSearches == 2 || !needsAnotherLook() { break }
-        }
-        isComplete = completeSearches == 2
-        moving = seen.subtracting(filesByID.keys)
-    }
-
-    private mutating func take(_ found: [(item: FileEntry, isHidden: Bool)]) {
-        (filesByID, filesByPath, filesBySize) = ([:], [:], [:])
-        let library = RelativePath(absolute: roots.library)
-        var directories: [(fileID: UInt64, path: RelativePath)] = []
-        for (item, isHidden) in found {
-            let path = library.flatMap { RelativePath(absolute: item.url)?.rest(after: $0) }
-            let isInInbox = path.map(roots.isInInbox) ?? true
-            if item.isDirectory {
-                if let path, !isHidden, !isInInbox { directories.append((item.fileID, path)) }
-                continue
-            }
-            let isScan = !isHidden && roots.location(of: item.url, folders: [])?.isInInbox == true
-            let file = File(entry: item, path: path?.text, isHidden: isHidden, isInInbox: isInInbox, isScan: isScan)
-            filesByID[item.fileID, default: []].append(file)
-            if let path { filesByPath[path.text] = file }
-            if file.canBeFiled, item.kind != nil { filesBySize[item.size, default: []].append(file) }
-        }
-        takeFolders(directories)
-    }
-
-    private mutating func takeFolders(_ directories: [(fileID: UInt64, path: RelativePath)]) {
-        let byID = Dictionary(directories.map { ($0.fileID, $0.path) }) { first, _ in first }
-        let byPath = Dictionary(directories.map { ($0.path.text, $0.fileID) }) { first, _ in first }
-        settledFolders = folders.filter { folder in
-            guard let id = byPath[folder.path] else { return false }
-            return folder.fileID == nil || folder.fileID == id
-        }
-        func isUnsettled(_ folder: Folder) -> Bool {
-            // Nobody asks about one that the user has removed.
-            guard folder.isActive || folder.lostPath != nil, !settledFolders.contains(where: { $0.id == folder.id }) else { return false }
-            return folder.lostPath != nil || byPath[folder.path] != nil || folder.fileID.flatMap { byID[$0] } != nil
-        }
-        let unsettled = folders.filter(isUnsettled)
-        folderPlaces = Dictionary(uniqueKeysWithValues: folders.map { folder in
-            let path = RelativePath(folder.path)
-            let isInside = path.map { path in
-                unsettled.contains { RelativePath($0.path).flatMap { path.rest(after: $0) } != nil }
-            } ?? false
-            let isUnsettled = isUnsettled(folder) || (isInside && !settledFolders.contains { $0.id == folder.id })
-            let own = isUnsettled ? folder.fileID.flatMap { byID[$0] } : nil
-            return (folder.id, FolderPlace(path: own ?? path, isUnsettled: isUnsettled))
-        })
-    }
-
-    private func needsAnotherLook() -> Bool {
-        documents.contains { document in
-            if fileInPlace(of: document) != nil { return false }
-            guard document.state == .missing else { return true }
-            return filesByID[document.fileID] != nil
-                || failedMoves[document.id, default: []].contains { place(of: $0).flatMap { filesByPath[$0] } != nil }
-                || filesBySize[document.size, default: []].contains { owners[$0.entry.fileID] == nil }
-        }
-    }
-
-    /// The file with the ID of the document, exactly where it should be.
-    private func fileInPlace(of document: Document) -> File? {
-        place(of: document).flatMap { place in filesByID[document.fileID]?.first { $0.path == place } }
+    private func isInPlace(_ document: Document, _ found: LibraryFiles) -> Bool {
+        if found.file(of: document) != nil { return true }
+        guard document.state == .missing else { return false }
+        return found.byID[document.fileID] == nil
+            && !failedMoves[document.id, default: []].contains { found.place(of: $0).flatMap { found.byPath[$0] } != nil }
+            && !found.bySize[document.size, default: []].contains { owners[$0.entry.fileID] == nil }
     }
 
     /// The file with the ID of the document, somewhere in the library.
     private func fileElsewhere(of document: Document) -> File? {
-        filesByID[document.fileID]?.filter { $0.canBeFiled && !taken.contains($0.entry.fileID) }
+        disk.byID[document.fileID]?.filter { $0.canBeFiled && !taken.contains($0.entry.fileID) }
             .min { ($0.path ?? "") < ($1.path ?? "") }
     }
 
     /// Something in the place of the document that could be a document, and has none yet.
     private func stranger(at location: Location) -> File? {
-        guard let file = place(of: location).flatMap({ filesByPath[$0] }), file.entry.kind != nil,
+        guard let file = place(of: location).flatMap({ disk.byPath[$0] }), file.entry.kind != nil,
               !file.isInInbox, !taken.contains(file.entry.fileID)
         else { return nil }
         return file
@@ -305,7 +200,7 @@ struct LibraryComparison {
 
     private mutating func takeFilesInPlace() async throws {
         for document in documents {
-            guard let file = fileInPlace(of: document) else { continue }
+            guard let file = disk.file(of: document) else { continue }
             // Edited in place. With its new content it can be recognized later. An edit that keeps the
             // size goes unnoticed, because nobody reads the whole library every hour.
             guard file.entry.size != document.size else {
@@ -331,7 +226,7 @@ struct LibraryComparison {
 
     private mutating func findThrownAwayFiles() async throws {
         for document in openDocuments() {
-            guard let file = filesByID[document.fileID]?.first(where: \.isThrownAway),
+            guard let file = disk.byID[document.fileID]?.first(where: \.isThrownAway),
                   try await content(of: file, comparedTo: document) == .same
             else { continue }
             thrownAway.insert(document.id)
@@ -352,9 +247,9 @@ struct LibraryComparison {
     }
 
     private mutating func takeNewFilesInPlace() async throws {
-        guard isComplete else { return }
+        guard disk.isComplete else { return }
         for document in openDocuments() {
-            guard document.state != .missing, !document.reasons.contains(.fileReplaced), !isFolderUnsettled(document),
+            guard document.state != .missing, !document.reasons.contains(.fileReplaced), !disk.isFolderUnsettled(document),
                   isNowhere(document), let file = stranger(at: document.location), !isIDOfAnother(file, than: document),
                   try await !isContentOfAnother(file, than: document)
             else { continue }
@@ -367,14 +262,14 @@ struct LibraryComparison {
     }
 
     private mutating func takeSameContentAnywhere() async throws {
-        guard isComplete else { return }
+        guard disk.isComplete else { return }
         for document in openDocuments() {
             // An ID that belongs to another document by now says nothing.
             if let file = fileElsewhere(of: document), try await !isContentOfAnother(file, than: document) { continue }
-            if moving.contains(document.fileID) || isScan(document) { continue }
+            if disk.moving.contains(document.fileID) || isScan(document) { continue }
             let name = place(of: document).flatMap { RelativePath($0)?.names.last }
             // The same name first, if there are several copies.
-            let candidates = filesBySize[document.size, default: []].filter { !taken.contains($0.entry.fileID) }
+            let candidates = disk.bySize[document.size, default: []].filter { !taken.contains($0.entry.fileID) }
                 .sorted { a, b in
                     let hasName = (a.path?.hasSuffix("/\(name ?? "")") == true, b.path?.hasSuffix("/\(name ?? "")") == true)
                     return hasName.0 == hasName.1 ? (a.path ?? "") < (b.path ?? "") : hasName.0
@@ -404,7 +299,7 @@ struct LibraryComparison {
     /// `Recovery` calls a document missing if it cannot tell whose files are at both places of its last
     /// move. If there is one that nobody else has, the user can say if it is the document.
     private mutating func offerReplacedFiles() async throws {
-        guard isComplete else { return }
+        guard disk.isComplete else { return }
         for document in openDocuments() where isNowhere(document) {
             for location in failedMoves[document.id, default: []] {
                 guard let file = stranger(at: location), !isIDOfAnother(file, than: document),
@@ -450,20 +345,20 @@ struct LibraryComparison {
     }
 
     /// Its file is in the inbox. A copy in the library is another document then.
-    private func isScan(_ document: Document) -> Bool { filesByID[document.fileID]?.contains(where: \.isScan) == true }
+    private func isScan(_ document: Document) -> Bool { disk.byID[document.fileID]?.contains(where: \.isScan) == true }
 
     /// No file has the ID, not even one that the user has thrown away.
     private func isNowhere(_ document: Document) -> Bool {
-        filesByID[document.fileID] == nil && !moving.contains(document.fileID)
+        disk.byID[document.fileID] == nil && !disk.moving.contains(document.fileID)
     }
 
     /// True only if no file can be the document.
     private mutating func isGone(_ document: Document) async throws -> Bool {
-        guard isComplete, !isFolderUnsettled(document), !moving.contains(document.fileID), fileElsewhere(of: document) == nil
+        guard disk.isComplete, !disk.isFolderUnsettled(document), !disk.moving.contains(document.fileID), fileElsewhere(of: document) == nil
         else { return false }
         if thrownAway.contains(document.id) { return true }
         if let file = stranger(at: document.location), try await !isCertainlyOfOthers(file) { return false }
-        for file in filesBySize[document.size, default: []] where !taken.contains(file.entry.fileID) {
+        for file in disk.bySize[document.size, default: []] where !taken.contains(file.entry.fileID) {
             switch try await content(of: file, comparedTo: document) {
             case .different: continue
             case .same, .probablySame, .unreadable:
@@ -520,7 +415,7 @@ struct LibraryComparison {
     /// Only in folders whose place is certain. The others can get another one.
     private func location(of file: File, for document: Document) -> Location {
         if file.path == place(of: document), case .folder = document.location { return document.location }
-        return roots.location(of: file.entry.url, folders: settledFolders) ?? document.location
+        return roots.location(of: file.entry.url, folders: disk.settledFolders) ?? document.location
     }
 
     /// Changes one document, if everything is still as it was found. Moves only wait for this.

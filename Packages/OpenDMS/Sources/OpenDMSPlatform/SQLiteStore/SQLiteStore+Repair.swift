@@ -20,7 +20,7 @@ extension SQLiteStore {
     /// `replacement` says what is lost.
     ///
     /// If only the search index is damaged, the new one gets everything else, and a new index. This
-    /// takes minutes for a large library. Otherwise it gets the folders that can still be read, and
+    /// takes about half a minute for 20,000 documents. Otherwise it gets the folders that can still be read, and
     /// `Librarian.rebuildIndex` adds the documents. Nothing else is taken over then. Most damage is in
     /// documents and texts, and whether a decision counts depends on the document and its whole journal:
     /// with a part of them, the app could learn from a decision that the user has undone, or file alone
