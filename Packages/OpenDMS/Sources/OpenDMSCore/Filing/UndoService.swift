@@ -101,13 +101,19 @@ public struct UndoService: Sendable {
             try document.requireConfirmed(file)
         }
         guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
+        var isSearchComplete = true
         for file in try finder.allFiles(folders)
         where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size {
-            // A file that cannot be read now is not found.
-            guard (try? await files.sha256(of: file.url)) == sha256 else { continue }
+            do {
+                guard try await files.sha256(of: file.url) == sha256 else { continue }
+            } catch {
+                // One that can be read later may be the document. Any other error is there to stay.
+                if error as? FileStoreError == .notLocal { isSearchComplete = false }
+                continue
+            }
             if try !finder.belongsToAnother(file, than: document.id, folders) { return file }
         }
-        throw FilingError.fileNotFound
+        throw isSearchComplete ? FilingError.fileNotFound : FileStoreError.notLocal
     }
 }
 

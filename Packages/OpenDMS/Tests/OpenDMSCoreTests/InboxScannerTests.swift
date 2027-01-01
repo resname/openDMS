@@ -180,6 +180,39 @@ private final class Gate: Sendable {
     }
 }
 
+/// The file was still being written a moment ago, and the outer scan does not know.
+@Test func aFileThatChangedDuringTheScanIsNotOpened() async throws {
+    let inbox = Inbox { inbox in
+        guard inbox.opened == ["a.pdf"] else { return }
+        inbox.files.grow(inbox["z.pdf"], modified: inbox.now)
+        _ = try await inbox.scan()
+    }
+    for name in ["a.pdf", "z.pdf"] { inbox.files.addFile(inbox[name]) }
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    #expect(try await inbox.scan() == Names(ready: ["a.pdf"], unsettled: ["z.pdf"], next: 10))
+    #expect(try await inbox.scan() == Names(ready: ["a.pdf"], unsettled: ["z.pdf"], next: 10))
+    #expect(inbox.opened == ["a.pdf"])
+}
+
+/// Also if the clock is set back, and also if no other scan notices it.
+@Test(arguments: [3600.0, -3600], [true, false])
+func afterSleepDuringTheScanTheFiveSecondsStartAgain(seconds: TimeInterval, hasInnerScan: Bool) async throws {
+    let inbox = Inbox { inbox in
+        guard inbox.opened == ["a.pdf"] else { return }
+        inbox.jump(seconds)
+        if hasInnerScan { _ = try await inbox.scan() }
+    }
+    for name in ["a.pdf", "z.pdf"] { inbox.files.addFile(inbox[name]) }
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    #expect(try await inbox.scan().ready.isEmpty)
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf", "z.pdf"], next: seconds + 10))
+    #expect(inbox.opened == ["a.pdf"])
+    inbox.wait(5)
+    #expect(try await inbox.scan().ready == ["a.pdf", "z.pdf"])
+}
+
 /// Another process can hold a file for as long as it likes.
 @Test func aFileThatCannotBeOpenedYetHoldsUpNoOther() async throws {
     let gate = Gate()
@@ -187,7 +220,10 @@ private final class Gate: Sendable {
     for name in ["a.pdf", "held.pdf", "z.pdf"] { inbox.files.addFile(inbox[name]) }
     _ = try await inbox.scan()
     inbox.wait(5)
+    // The next scan reads what this one had no time for. On a busy Mac, it can take some more.
+    for _ in 0..<100 where try await inbox.scan().ready.count < 2 || gate.visitors == 0 {}
     #expect(try await inbox.scan() == Names(ready: ["a.pdf", "z.pdf"], unsettled: ["held.pdf"], next: 10))
+    #expect(gate.visitors == 1 && !gate.isOpen)
     // Not opened a second time while the first attempt still runs, whatever happens to the file.
     inbox.files.addFile(inbox["held.pdf"], "another one")
     _ = try await inbox.scan()
@@ -200,6 +236,88 @@ private final class Gate: Sendable {
     for _ in 0..<500 where try await inbox.scan().ready.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
     #expect(try await inbox.scan().ready == ["a.pdf", "held.pdf", "z.pdf"])
     #expect(inbox.opened.count { $0 == "held.pdf" } == 2)
+}
+
+/// The time that a scan waits does not add up.
+@Test func aScanWaitsOnlyOnceForAllHeldFiles() async throws {
+    let gate = Gate(), inbox = Inbox(patience: .milliseconds(100)) { _ in await gate.wait() }
+    for name in ["a.pdf", "b.pdf", "c.pdf"] { inbox.files.addFile(inbox[name]) }
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    var scans = 0
+    while gate.visitors < 3, scans < 50 {
+        #expect(try await inbox.scan() == Names(unsettled: ["a.pdf", "b.pdf", "c.pdf"], next: 10))
+        scans += 1
+        // On a busy Mac it can be fewer, but never more than one new file for each scan.
+        #expect(gate.visitors <= scans)
+    }
+    #expect(gate.visitors == 3 && !gate.isOpen)
+    gate.open()
+}
+
+/// Every attempt with a held file ends some time and could begin again. The others come first.
+@Test func manyHeldFilesNeverKeepAnotherOneOut() async throws {
+    let inbox = Inbox(patience: .milliseconds(50)) { inbox in
+        guard inbox.opened.last != "z.pdf" else { return }
+        try await Task.sleep(for: .milliseconds(120))
+        throw FileStoreError.notLocal
+    }
+    for name in ["a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "f.pdf", "z.pdf"] { inbox.files.addFile(inbox[name]) }
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    var scans = 0
+    while try await inbox.scan().ready.isEmpty, scans < 30 { scans += 1 }
+    #expect(try await inbox.scan().ready == ["z.pdf"])
+}
+
+/// Otherwise the engine would scan again and again without a pause.
+@Test func theNextCheckIsNeverStuckInThePast() async throws {
+    let isHeld = Mutex(false)
+    let inbox = Inbox { _ in if isHeld.withLock({ $0 }) { throw FileStoreError.notLocal } }
+    inbox.files.addFile(inbox["a.pdf"])
+    inbox.setOpens(false, "a.pdf")
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    #expect(try await inbox.scan().next == 125)
+    isHeld.withLock { $0 = true }
+    inbox.wait(125)
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: 135))
+    isHeld.withLock { $0 = false }
+    #expect(try await inbox.scan() == Names(damaged: ["a.pdf"], next: 730))
+    isHeld.withLock { $0 = true }
+    inbox.wait(700)
+    #expect(try await inbox.scan() == Names(damaged: ["a.pdf"], next: 835))
+}
+
+/// A slow disk or network, which has nothing to do with sleep.
+@Test func aSlowListingIsNoJump() async throws {
+    let inbox = Inbox(), listings = Mutex(0)
+    inbox.files.beforeCalls { [unowned inbox] record in
+        guard record.call == .names else { return }
+        let isSlow = listings.withLock { $0 += 1; return $0.isMultiple(of: 2) }
+        if isSlow { inbox.wait(3) }
+    }
+    inbox.files.addFile(inbox["a.pdf"])
+    for _ in 0..<2 {
+        _ = try await inbox.scan()
+        inbox.wait(2)
+    }
+    #expect(try await inbox.scan().ready == ["a.pdf"])
+}
+
+/// The five seconds begin when the file was seen, not when the scan began.
+@Test func aSlowListingDoesNotCountAsHoldingStill() async throws {
+    let inbox = Inbox(), isSlow = Mutex(true)
+    inbox.files.beforeCalls { [unowned inbox] record in
+        if record.call == .names, isSlow.withLock({ $0 }) { inbox.wait(4) }
+    }
+    inbox.files.addFile(inbox["a.pdf"])
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: 9))
+    isSlow.withLock { $0 = false }
+    inbox.wait(1)
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf"], next: 9))
+    inbox.wait(4)
+    #expect(try await inbox.scan().ready == ["a.pdf"])
 }
 
 /// A large file can take longer than a scan waits.

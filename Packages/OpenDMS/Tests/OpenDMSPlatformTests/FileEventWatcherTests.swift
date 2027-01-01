@@ -44,8 +44,9 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         var iterator = triggers.makeAsyncIterator()
         #expect(await iterator.next() == .launch)
-        // And what comes during a scan leads to another one.
-        #expect(await iterator.next() == .timer)
+        // And what comes during a scan leads to another one. The new folder can also cause an event.
+        let second = await iterator.next()
+        #expect(second == .timer || second == .fileEvent)
     }
 
     /// Real file events. The temporary folder is below a symbolic link, like any path the user

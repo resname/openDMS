@@ -57,12 +57,17 @@ public actor InboxScanner {
         let since: Date
         var opens = false
         var failures: (first: Date, last: Date)?
+        /// The uptime when the probe was last asked.
+        var lastAttempt = -TimeInterval.infinity
 
         /// A single failure proves nothing, however long ago the last scan was.
         var isDamaged: Bool { failures.map { $0.last >= $0.first + timeUntilDamaged } ?? false }
 
         /// Stays so for this version, unless a damaged file opens later.
         var isDecided: Bool { opens || isDamaged }
+
+        /// False if the file changed or had to start again in between.
+        func isSame(as other: Observation) -> Bool { version == other.version && since == other.since }
 
         func heldStill(_ now: Date) -> Bool { isDecided || now >= since + settlingTime }
 
@@ -83,7 +88,7 @@ public actor InboxScanner {
     private var probing: Set<URL> = []
     /// When a download may be requested again, for files and for folders above the inbox.
     private var nextRequests: [URL: Date] = [:]
-    private var lastLook: (now: Date, uptime: TimeInterval)?
+    private var lastTime: (now: Date, uptime: TimeInterval)?
 
     /// - Parameters:
     ///   - clock: The clock on the wall.
@@ -97,7 +102,7 @@ public actor InboxScanner {
         self.init(files: files, probe: probe, clock: clock, uptime: uptime, patience: .seconds(2))
     }
 
-    /// - Parameter patience: How long a scan waits for the probe of one file.
+    /// - Parameter patience: How long a scan waits for the probe, for all files together.
     init(
         files: any FileStore, probe: any ReadabilityProbe, clock: @escaping @Sendable () -> Date,
         uptime: @escaping @Sendable () -> TimeInterval, patience: Duration
@@ -112,12 +117,13 @@ public actor InboxScanner {
     /// Throws `FileStoreError` if the inbox itself cannot be listed. With `.notLocal`, the
     /// download of the folder is requested. Single items never cause an error.
     public func scan(_ inbox: URL) async throws -> ScanResult {
-        let now = clock()
+        let now = currentTime(), deadline = ContinuousClock.now + patience
         var (result, held) = try look(at: inbox, now)
-        for (entry, kind) in held {
-            // Other scans can run meanwhile, and one of them may have opened the file.
-            if !probing.contains(entry.url), let seen = observations[entry.url], seen.mustBeOpened(now) {
-                await open(entry, as: kind, seen)
+        // Files that another app keeps must not come first every time.
+        held.sort { $0.seen.lastAttempt < $1.seen.lastAttempt }
+        for (entry, kind, seen) in held {
+            if ContinuousClock.now < deadline, mayOpen(entry.url, seen, now) {
+                await open(entry.url, as: kind, seen, until: deadline)
             }
             try Task.checkCancellation()
             sort(entry, now, into: &result)
@@ -131,10 +137,10 @@ public actor InboxScanner {
     // MARK: Looking
 
     /// Everything that can be said without opening a file, and the files that held still.
-    private func look(at inbox: URL, _ now: Date) throws -> (ScanResult, held: [(FileEntry, FileKind)]) {
-        var result = ScanResult(), held: [(FileEntry, FileKind)] = [], present: Set<URL> = []
+    private func look(at inbox: URL, _ now: Date) throws -> (ScanResult, held: [(entry: FileEntry, kind: FileKind, seen: Observation)]) {
+        var result = ScanResult(), held: [(entry: FileEntry, kind: FileKind, seen: Observation)] = []
+        var present: Set<URL> = []
         let names = try names(in: inbox, now).sorted()
-        startAgainAfterAJump(now)
         for name in names where !name.hasPrefix(".") && !name.hasSuffix(".icloud") {
             let url = inbox.appending(path: name, directoryHint: .notDirectory)
             let entry: FileEntry
@@ -154,7 +160,7 @@ public actor InboxScanner {
                 continue
             }
             present.insert(url)
-            let seen = observe(entry, now)
+            let seen = observe(entry)
             if !entry.isLocal {
                 requestDownload(of: url, now)
                 result.waitingForICloud.append(entry)
@@ -162,7 +168,7 @@ public actor InboxScanner {
                 let pause = now.timeIntervalSince(seen.since) / 10
                 result.check(at: now + min(max(pause, Self.timeBetweenLooks.lowerBound), Self.timeBetweenLooks.upperBound))
             } else if seen.heldStill(now) {
-                held.append((entry, kind))
+                held.append((entry, kind, seen))
             } else {
                 sort(entry, now, into: &result)
             }
@@ -181,23 +187,27 @@ public actor InboxScanner {
         }
     }
 
-    /// While the Mac sleeps, nobody writes, so a file that did not change says nothing. After the
-    /// clock was set, the old times are wrong. What was already decided about a file stays.
-    private func startAgainAfterAJump(_ now: Date) {
-        let uptime = uptime()
-        defer { lastLook = (now, uptime) }
-        guard let lastLook, abs(now.timeIntervalSince(lastLook.now) - (uptime - lastLook.uptime)) > 1 else { return }
-        observations = observations.mapValues {
-            $0.isDecided ? $0 : Observation(version: $0.version, since: now)
+    /// Reads both clocks, directly one after the other. If they do not go along, the Mac slept or
+    /// somebody set the clock, and all files have to hold still again: while the Mac sleeps, nobody
+    /// writes, so a file that did not change says nothing. What was already decided stays.
+    private func currentTime() -> Date {
+        let now = clock(), uptime = uptime()
+        if let lastTime, abs(now.timeIntervalSince(lastTime.now) - (uptime - lastTime.uptime)) > 1 {
+            observations = observations.mapValues {
+                $0.isDecided ? $0 : Observation(version: $0.version, since: now)
+            }
         }
+        lastTime = (now, uptime)
+        return now
     }
 
-    private func observe(_ entry: FileEntry, _ now: Date) -> Observation {
+    private func observe(_ entry: FileEntry) -> Observation {
         let version = Version(entry), known = observations[entry.url]
         // The next placeholder at this place is another download.
         if entry.isLocal || known?.version.fileID != version.fileID { nextRequests[entry.url] = nil }
         if let known, known.version == version { return known }
-        let new = Observation(version: version, since: now)
+        // The time of this look, not that of the scan: a slow disk can take longer than 5 seconds.
+        let new = Observation(version: version, since: clock())
         observations[entry.url] = new
         return new
     }
@@ -214,11 +224,19 @@ public actor InboxScanner {
 
     // MARK: Opening
 
+    /// - Parameter seen: What the scan saw when it began. Meanwhile, another scan
+    ///   can have seen a change, noticed that the Mac slept, or opened the file.
+    private func mayOpen(_ url: URL, _ seen: Observation, _ now: Date) -> Bool {
+        guard let known = observations[url], known.isSame(as: seen) else { return false }
+        return known.mustBeOpened(now) && !probing.contains(url)
+    }
+
     /// Returns when the probe is done or takes too long. In that case it goes on, and the next
     /// scan finds its answer.
-    private func open(_ entry: FileEntry, as kind: FileKind, _ seen: Observation) async {
-        let url = entry.url, (answers, end) = AsyncStream.makeStream(of: Never.self)
+    private func open(_ url: URL, as kind: FileKind, _ seen: Observation, until deadline: ContinuousClock.Instant) async {
+        let (answers, end) = AsyncStream.makeStream(of: Never.self)
         probing.insert(url)
+        observations[url]?.lastAttempt = uptime()
         let attempt = Task {
             let opens = try? await probe.opens(url, as: kind)
             probing.remove(url)
@@ -226,7 +244,7 @@ public actor InboxScanner {
             end.finish()
         }
         let limit = Task {
-            try? await Task.sleep(for: patience)
+            try? await Task.sleep(until: deadline, clock: .continuous)
             end.finish()
         }
         for await _ in answers {}
@@ -234,11 +252,11 @@ public actor InboxScanner {
         if Task.isCancelled { attempt.cancel() }
     }
 
-    /// - Parameter before: What the scanner knew when the probe began.
-    private func remember(_ opens: Bool, _ url: URL, _ before: Observation) {
-        // Not if the file changed or the Mac slept meanwhile.
-        guard let known = observations[url], known.version == before.version, known.since == before.since else { return }
-        let now = clock()
+    /// - Parameter seen: What the scanner knew when the probe began.
+    private func remember(_ opens: Bool, _ url: URL, _ seen: Observation) {
+        // Also notices if the Mac slept since the scan began. Then the answer does not count.
+        let now = currentTime()
+        guard let known = observations[url], known.isSame(as: seen) else { return }
         do {
             // The last look can be some time ago.
             guard let entry = try files.entry(at: url) else {
@@ -246,7 +264,7 @@ public actor InboxScanner {
                 return
             }
             guard Version(entry) == known.version else {
-                _ = observe(entry, now)
+                _ = observe(entry)
                 return
             }
         } catch {
@@ -261,18 +279,20 @@ public actor InboxScanner {
     private func sort(_ entry: FileEntry, _ now: Date, into result: inout ScanResult) {
         // It can be gone since the scan began.
         guard let seen = observations[entry.url] else { return }
+        /// Never in the past, for example if the probe was asked and could not answer.
+        func check(at date: Date) { result.check(at: date > now ? date : now + Self.settlingTime) }
         if seen.version != Version(entry) || !seen.heldStill(now) {
             result.unsettled.append(entry)
-            result.check(at: seen.since + Self.settlingTime)
+            check(at: seen.since + Self.settlingTime)
         } else if seen.opens {
             result.ready.append(entry)
         } else if seen.isDamaged, let last = seen.failures?.last {
             result.damaged.append(entry)
-            result.check(at: probing.contains(entry.url) ? now + Self.settlingTime : last + Self.timeBetweenReadsOfDamaged)
+            check(at: probing.contains(entry.url) ? now : last + Self.timeBetweenReadsOfDamaged)
         } else {
             result.unsettled.append(entry)
             let first = probing.contains(entry.url) ? nil : seen.failures?.first
-            result.check(at: first.map { $0 + Self.timeUntilDamaged } ?? now + Self.settlingTime)
+            check(at: first.map { $0 + Self.timeUntilDamaged } ?? now)
         }
     }
 }

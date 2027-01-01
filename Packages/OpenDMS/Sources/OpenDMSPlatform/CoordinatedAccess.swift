@@ -20,9 +20,9 @@ struct CoordinatedAccess: Sendable {
     /// coordinated read.
     ///
     /// Throws `FileStoreError.notLocal` for a placeholder, and also if another app keeps the file
-    /// for too long or the task is cancelled during the wait: everybody takes this error for "try
-    /// again later", and any other for a statement about the file. A read that has begun is
-    /// never interrupted.
+    /// for too long: everybody takes this error for "try again later", and any other for a
+    /// statement about the file. Throws `CancellationError` if the task is cancelled during the
+    /// wait. A read that has begun is never interrupted.
     func reduceContent<Result: Sendable>(
         of url: URL, into initial: Result,
         _ update: @escaping @Sendable (inout Result, UnsafeRawBufferPointer) -> Void
@@ -33,46 +33,50 @@ struct CoordinatedAccess: Sendable {
                 // The coordinator would download a placeholder, so it must not even be asked.
                 guard let status = try Self.status(of: Self.path(of: url)) else { throw FileStoreError.notFound }
                 try Self.checkReadable(status)
-                let limit = DispatchWorkItem { wait.giveUp() }
+                let limit = DispatchWorkItem { wait.giveUp(because: FileStoreError.notLocal) }
                 limits.asyncAfter(deadline: .now() + waitLimit, execute: limit)
                 defer { limit.cancel() }
                 do {
                     return try Self.coordinate(with: wait.coordinator) { coordinator, error, finish in
                         coordinator.coordinate(readingItemAt: url, options: [], error: error) { url in
                             finish(Swift.Result {
-                                guard wait.end() else { throw FileStoreError.notLocal }
+                                try wait.end()
                                 var result = initial
                                 try Self.readContent(ofFileAt: Self.path(of: url)) { update(&result, $0) }
                                 return result
                             })
                         }
                     }
-                } catch where wait.wasGivenUp {
-                    throw FileStoreError.notLocal
+                } catch {
+                    throw wait.reason ?? error
                 }
             }
         } onCancel: {
-            wait.giveUp()
+            wait.giveUp(because: CancellationError())
         }
     }
 
     /// The time until the coordinator grants access. Either the access begins or somebody gives
     /// up, never both.
     private final class Wait: Sendable {
-        private enum State { case waiting, over, givenUp }
+        private enum State { case waiting, over, givenUp(any Error) }
         private let state = Mutex(State.waiting)
         /// `cancel` may be called on any thread. It also ends a wait that begins later.
         nonisolated(unsafe) let coordinator = NSFileCoordinator()
 
-        var wasGivenUp: Bool { state.withLock { $0 == .givenUp } }
+        /// Why somebody gave up, or `nil`.
+        var reason: (any Error)? { state.withLock { if case .givenUp(let reason) = $0 { reason } else { nil } } }
 
-        /// False if somebody gave up before.
-        func end() -> Bool { change(to: .over) }
-        func giveUp() { if change(to: .givenUp) { coordinator.cancel() } }
+        /// Throws the reason if somebody gave up before.
+        func end() throws {
+            if !change(to: .over), let reason { throw reason }
+        }
+
+        func giveUp(because reason: any Error) { if change(to: .givenUp(reason)) { coordinator.cancel() } }
 
         private func change(to new: State) -> Bool {
             state.withLock {
-                guard $0 == .waiting else { return false }
+                guard case .waiting = $0 else { return false }
                 $0 = new
                 return true
             }

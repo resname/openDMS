@@ -14,6 +14,6 @@ public enum TextRecognitionError: Error, Equatable {
     /// Not a PDF or image, or not complete.
     case damaged
     case passwordProtected
-    /// The content is only in iCloud.
+    /// The content is only in iCloud, or another app keeps the file for now. Try again later.
     case notLocal
 }

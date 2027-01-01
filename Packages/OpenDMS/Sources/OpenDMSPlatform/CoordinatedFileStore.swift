@@ -114,8 +114,13 @@ public struct CoordinatedFileStore: FileStore {
     }
 
     public func sha256(of url: URL) async throws -> String {
-        try await access.reduceContent(of: url, into: SHA256()) { $0.update(bufferPointer: $1) }
-            .finalize().map { String(format: "%02x", $0) }.joined()
+        do {
+            return try await access.reduceContent(of: url, into: SHA256()) { $0.update(bufferPointer: $1) }
+                .finalize().map { String(format: "%02x", $0) }.joined()
+        } catch is CancellationError {
+            // Nothing is known about the file, so nobody may close a journal entry because of it.
+            throw FileStoreError.notLocal
+        }
     }
 
     // MARK: Changing

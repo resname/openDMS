@@ -17,9 +17,7 @@ public struct DocumentProbe: ReadabilityProbe {
         do {
             // A copy in memory, so that nothing can change or load the file while it is examined.
             data = try await access.reduceContent(of: url, into: Data()) { $0.append(contentsOf: $1) }
-        } catch FileStoreError.notLocal {
-            throw FileStoreError.notLocal
-        } catch {
+        } catch let error as FileStoreError where error != .notLocal {
             return false
         }
         return autoreleasepool {

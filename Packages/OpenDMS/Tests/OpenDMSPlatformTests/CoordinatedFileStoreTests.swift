@@ -337,6 +337,10 @@ func stopsWaitingWhenTheTaskIsCancelled(isCancelledBefore: Bool) async throws {
     if !isCancelledBefore { try await Task.sleep(for: .milliseconds(300)) }
     read.cancel()
     await #expect(throws: FileStoreError.notLocal) { try await read.value }
+    // Text recognition and the probe tell their callers what really happened.
+    let content = Task { try await CoordinatedAccess().reduceContent(of: file, into: 0) { $0 += $1.count } }
+    content.cancel()
+    await #expect(throws: CancellationError.self) { try await content.value }
     app.release()
     #expect(app.wasReleasedInTime)
 }

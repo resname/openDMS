@@ -35,6 +35,7 @@ final class FakeFileStore: FileStore {
         var failures: [Failure] = []
         var failingNumber: (number: Int, error: FileStoreError)?
         var calls: [Record] = []
+        var beforeCall: (@Sendable (Record) -> Void)?
     }
     private let state = Mutex(State())
 
@@ -98,6 +99,9 @@ final class FakeFileStore: FileStore {
     func failCall(number: Int, with error: FileStoreError) {
         state.withLock { $0.failingNumber = (number, error) }
     }
+
+    /// Runs before every call, for example to let time pass.
+    func beforeCalls(_ action: @escaping @Sendable (Record) -> Void) { state.withLock { $0.beforeCall = action } }
 
     func stopFailing() {
         state.withLock {
@@ -203,8 +207,9 @@ final class FakeFileStore: FileStore {
     private func perform<Value: Sendable>(
         _ call: Call, _ url: URL, _ work: (inout State, _ path: String) throws -> Value
     ) throws -> Value {
+        let path = Self.path(of: url)
+        state.withLock { $0.beforeCall }?(Record(call: call, path: path))
         let result: Result<Value, any Error> = state.withLock { state in
-            let path = Self.path(of: url)
             state.calls.append(Record(call: call, path: path))
             return Result {
                 if let error = state.scriptedError(for: call, at: path) { throw error }
