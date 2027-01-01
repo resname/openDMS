@@ -155,7 +155,7 @@ public final class SQLiteStore: Store {
         }
     }
 
-    private static func save(_ document: Document, _ db: Database) throws {
+    static func save(_ document: Document, _ db: Database) throws {
         let metadata = document.metadata
         var values: [String: (any DatabaseValueConvertible)?] = [
             "id": document.id.rawValue.uuidString, "state": document.state.rawValue,
@@ -246,7 +246,12 @@ public final class SQLiteStore: Store {
     }
 
     private static func save(_ document: Document?, _ folders: [Folder], _ db: Database) throws {
-        if let document { try save(document, db) }
+        if let document {
+            let known = try documents(db, "WHERE id = ?", [document.id.rawValue.uuidString]).first?.sha256
+            try save(document, db)
+            // The user has edited it before the move, and nobody has read it since.
+            if let known, known != document.sha256 { try saveText([], for: document.id, db) }
+        }
         guard !folders.isEmpty else { return }
         // All of them start from the old paths. One after the other, a folder could take along
         // what is in another one that had its new path.

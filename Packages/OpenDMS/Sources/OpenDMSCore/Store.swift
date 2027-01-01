@@ -52,6 +52,8 @@ public protocol Store: Sendable {
     func save(_ folder: Folder) throws
     func document(_ id: DocumentID) throws -> Document?
     func save(_ document: Document) throws
+    /// For a file with other content: also removes the text, so that no search finds the old one.
+    func saveWithoutText(_ document: Document) throws
     /// If several documents had this file ID, the newest that is not missing.
     func document(fileID: UInt64) throws -> Document?
     func documents(sha256: String) throws -> [Document]
@@ -67,6 +69,8 @@ public protocol Store: Sendable {
     ///
     /// If `folder` has a new path, everything inside moves along: see `FolderPathChange`. An
     /// entry that becomes `done` is noted for `entriesToCheck`.
+    ///
+    /// If the document has another checksum than before, its text is removed, see `saveWithoutText`.
     func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws
     /// Newest first: the moves that were `done` before the Mac was restarted. A power failure
     /// can have undone them on the disk. Each one is returned until `finishCheck` ends its check.
@@ -91,6 +95,10 @@ public protocol Store: Sendable {
     func saveText(_ pages: [PageText], for id: DocumentID) throws
     /// In the order of the pages. Empty if no text was saved.
     func text(of id: DocumentID) throws -> [PageText]
+    /// Documents in the library, filed or in review, for which no text was saved. Always in the same order.
+    ///
+    /// - Parameter last: Only those behind this one.
+    func documentsWithoutText(after last: DocumentID?, limit: Int) throws -> [Document]
     /// Documents in any state that contain every word of the query, or a longer one that starts
     /// with it, in text, title, sender, type or tags. Best first. Case, diacritics and all other
     /// characters of the query make no difference. Only the first 20 words count.

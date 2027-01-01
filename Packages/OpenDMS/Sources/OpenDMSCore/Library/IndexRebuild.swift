@@ -12,12 +12,18 @@ public struct RebuildReport: Equatable, Sendable {
     public internal(set) var unsettledFolders: [FolderID] = []
     /// False if a folder could not be read. Another run adds what is in it.
     public internal(set) var isComplete = true
-    /// Whether the index knows earlier moves. It does not if it is new, and then none of them can be
-    /// undone: tell the user.
-    public internal(set) var hasUndoHistory = false
-    /// Whether the index knows what the user has confirmed. It does not if it is new, and then the app
-    /// files nothing alone until enough documents are confirmed again: tell the user.
-    public internal(set) var hasConfirmedFilings = false
+    /// What `compare` has found before anything was added.
+    public internal(set) var comparison = ComparisonReport()
+    /// What the user has to know about the new database, see `Store.replacement`. Call
+    /// `confirmReplacement` after they have read it.
+    public internal(set) var replacement: DatabaseReplacement?
+
+    /// Whether the moves from before the replacement are known. If not, none of them can be undone.
+    public var hasUndoHistory: Bool { !isHistoryLost }
+    /// Whether it is known what the user had confirmed before the replacement. If not, the app files
+    /// nothing alone until enough documents are confirmed again.
+    public var hasConfirmedFilings: Bool { !isHistoryLost }
+    private var isHistoryLost: Bool { replacement.map { $0.cause != .damagedSearchIndex } ?? false }
 }
 
 /// One run of `Librarian.rebuildIndex`.
@@ -26,43 +32,61 @@ struct IndexRebuild {
     private let store: any Store
     private let roots: Roots
     private let filer: Filer
-    private let recognizer: any TextRecognizer
+    private let texts: TextReading
     private let finder: FileFinder
-    private var report = RebuildReport()
+    private var report: RebuildReport
+    /// File IDs of files whose content is only in iCloud.
+    private var placeholders: Set<UInt64> = []
 
-    /// Names are added in a moment, compared with reading.
-    private static let shareOfNames = 0.1
+    /// How long it takes to read a text, compared with adding a name.
+    private static let workOfText = 50.0
 
-    init(files: any FileStore, store: any Store, roots: Roots, filer: Filer, recognizer: any TextRecognizer) {
+    /// - Parameter comparison: Made just before. Otherwise a file that was moved could get a second document.
+    init(
+        files: any FileStore, store: any Store, roots: Roots, filer: Filer, texts: TextReading, comparison: ComparisonReport
+    ) {
         self.files = files
         self.store = store
         self.roots = roots
         self.filer = filer
-        self.recognizer = recognizer
+        self.texts = texts
+        report = RebuildReport(comparison: comparison)
         finder = FileFinder(files: files, store: store, roots: roots)
     }
 
     mutating func run(progress: @Sendable (Double) -> Void) async throws -> RebuildReport {
         try finder.checkRoots()
-        progress(0)
         // All names first: after an interruption, every document can at least be found by its name.
         let found = try newFiles()
+        let expected = try found.count { $0.item.isLocal } + readable(store.documentsWithoutText(after: nil, limit: .max)).count
+        let work = Double(found.count) + Self.workOfText * Double(expected)
         for (index, file) in found.enumerated() {
             try Task.checkCancellation()
             if try await add(file) { report.added += 1 }
-            progress(Self.shareOfNames * Double(index + 1) / Double(found.count))
+            progress(Double(index + 1) / work)
         }
-        let unread = try store.documents(in: [.filed, .review]).filter { try !$0.location.isInInbox && store.text(of: $0.id).isEmpty }
-        for (index, document) in unread.enumerated() {
+        let unread = try store.documentsWithoutText(after: nil, limit: .max), count = readable(unread).count
+        // Without any work, a document can still have come from the inbox meanwhile.
+        let names = work == 0 ? 0 : Double(found.count) / work
+        var done = 0
+        for document in unread {
             try Task.checkCancellation()
-            if try await !read(document) { report.withoutText += 1 }
-            progress(Self.shareOfNames + (1 - Self.shareOfNames) * Double(index + 1) / Double(unread.count))
+            if try await !texts.read(document) { report.withoutText += 1 }
+            guard !placeholders.contains(document.fileID) else { continue }
+            done += 1
+            progress(names + (1 - names) * Double(done) / Double(count))
         }
-        report.hasUndoHistory = try !store.journal(before: nil, limit: 1).isEmpty
-        report.hasConfirmedFilings = try !store.confirmedFilings().isEmpty
+        // Without folders, there was nothing to go through.
+        if report.isComplete, report.unsettledFolders.isEmpty, try store.folders().contains(where: \.isActive) {
+            try store.finishRebuild()
+        }
+        report.replacement = try store.replacement()
         progress(1)
         return report
     }
+
+    /// The others take no time.
+    private func readable(_ documents: [Document]) -> [Document] { documents.filter { !placeholders.contains($0.fileID) } }
 
     // MARK: Names
 
@@ -73,6 +97,7 @@ struct IndexRebuild {
         var (found, problem) = try search()
         for _ in 1..<FileFinder.maximumSearches where problem == FileFinder.changed { (found, problem) = try search() }
         report.isComplete = problem == nil
+        placeholders = Set(found.filter { !$0.item.isLocal }.map(\.item.fileID))
 
         let folders = try store.folders(), library = RelativePath(absolute: roots.library)
         func path(_ item: FileEntry) -> RelativePath? { library.flatMap { RelativePath(absolute: item.url)?.rest(after: $0) } }
@@ -128,38 +153,5 @@ struct IndexRebuild {
         return DocumentMetadata(
             documentType: "", sender: parts.sender.isEmpty ? nil : parts.sender, date: parts.date, referenceYear: nil,
             title: parts.title, tags: [])
-    }
-
-    // MARK: Text
-
-    /// Reads the text and the checksum of a file that is on the Mac.
-    private func read(_ document: Document) async throws -> Bool {
-        guard let url = roots.url(for: document.location, folders: try store.folders()) else { return false }
-        let item: FileEntry, sha256: String, pages: [PageText]
-        do {
-            guard let entry = try files.entry(at: url), entry.fileID == document.fileID, entry.isLocal, entry.kind != nil
-            else { return false }
-            item = entry
-            sha256 = try await files.sha256(of: url)
-            pages = try await recognizer.recognize(url)
-            // Otherwise the text could be the one of another file.
-            guard try files.entry(at: url) == item else { return false }
-        } catch is TextRecognitionError {
-            return false
-        } catch is FileStoreError {
-            try Task.checkCancellation()
-            try finder.checkRoots()
-            return false
-        }
-        return try await filer.exclusively {
-            guard var current = try store.document(document.id), current.fileID == item.fileID else { return false }
-            if current.sha256 == nil || current.size != item.size {
-                current.sha256 = sha256
-                current.size = item.size
-                try store.save(current)
-            }
-            try store.saveText(pages, for: document.id)
-            return true
-        }
     }
 }

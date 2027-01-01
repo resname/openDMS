@@ -119,7 +119,7 @@ func followsADocument(path: String) async throws {
     let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf")
     try library.edit("A/x.pdf", atomically: false)
     try library.moveByHand("A/x.pdf", to: "B/y.pdf")
-    #expect(try await scene.compare() == ComparisonReport(moved: [id]))
+    #expect(try await scene.compare() == ComparisonReport(moved: [id], changed: [id]))
     try library.expectConsistentIndex(scene.store, [id])
 }
 
@@ -127,7 +127,7 @@ func followsADocument(path: String) async throws {
 @Test(arguments: [false, true]) func followsADocumentAfterItGotANewFile(isEdited: Bool) async throws {
     let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf")
     if isEdited { try library.edit("A/x.pdf", atomically: true) } else { try scene.renewID("A/x.pdf") }
-    #expect(try await scene.compare() == ComparisonReport())
+    #expect(try await scene.compare() == ComparisonReport(changed: isEdited ? [id] : []))
     try library.expectConsistentIndex(scene.store, [id])
     #expect(try scene.document(id).state == .filed)
     try library.moveByHand("A/x.pdf", to: "B/y.pdf")
@@ -184,6 +184,18 @@ func followsADocument(path: String) async throws {
     #expect(try await scene.compare() == ComparisonReport(returned: [id]))
 }
 
+/// The user is asked about it, but the file is gone.
+@Test(arguments: [ReviewReason.fileReplaced, .moveFailed, .bothCopiesFound])
+func aDocumentInReviewCanBeMissing(reason: ReviewReason) async throws {
+    let scene = try Scene(), id = try await scene.add("x.pdf")
+    var document = try scene.document(id)
+    document.state = .review
+    document.reasons = [reason]
+    try scene.store.save(document)
+    try scene.takeOut("A/x.pdf")
+    #expect(try await scene.compare() == ComparisonReport(missing: [id]))
+}
+
 /// What the user still has to decide is not forgotten.
 @Test func aDocumentInReviewReturnsToReview() async throws {
     let scene = try Scene(), id = try await scene.add("x.pdf")
@@ -229,6 +241,18 @@ func changesNothingWithoutTheLibrary(isDuringTheSearch: Bool, vanishing: String)
     #expect(library.files.state.withLock { Set($0.downloads.map(\.lastPathComponent)) } == (isInICloud ? ["Closed"] : []))
     library.files.state.withLock { $0.unreadable = []; $0.placeholders = [] }
     #expect(try await scene.compare() == ComparisonReport(missing: [gone]))
+}
+
+/// The search does not need a hidden folder. Only this one document could be in there.
+@Test func goesOnAfterAHiddenFolderThatCannotBeRead() async throws {
+    let scene = try Scene(), library = scene.library
+    try library.addFolder("A/.Closed")
+    let hidden = try await scene.add(".Closed/x.pdf", "1"), ids = [try await scene.add("y.pdf", "22"), try await scene.add("z.pdf", "333")]
+    try library.files.makePlaceholder(library.url.appending(path: "A/.Closed"))
+    try library.moveByHand("A/y.pdf", to: "B/y.pdf")
+    try scene.takeOut("A/z.pdf")
+    #expect(try await scene.compare() == ComparisonReport(moved: [ids[0]], missing: [ids[1]], unchecked: [hidden]))
+    #expect(try scene.document(hidden).state == .filed)
 }
 
 /// The document moves from a folder that was not read yet into one that was.
@@ -349,12 +373,53 @@ func changesNothingWithoutTheLibrary(isDuringTheSearch: Bool, vanishing: String)
 @Test func learnsTheContentOfAnEditedDocument() async throws {
     let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf")
     try library.edit("A/x.pdf", atomically: false)
-    #expect(try await scene.compare() == ComparisonReport())
+    #expect(try await scene.compare() == ComparisonReport(changed: [id]))
     #expect(try scene.document(id).size == scene.entry("A/x.pdf").size)
     try library.moveByHand("A/x.pdf", to: "B/y.pdf")
     try scene.renewID("B/y.pdf")
     #expect(try await scene.compare() == ComparisonReport(moved: [id]))
     #expect(try scene.path(of: id) == "B/y.pdf")
+}
+
+/// Nobody finds a document by words that are not in it anymore. What the user knows about it stays.
+@Test(arguments: ["in place", "new file", "moved", "only in iCloud"])
+func forgetsTheTextOfAnEditedDocument(change: String) async throws {
+    let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf"), other = try await scene.add("other.pdf", "2")
+    var document = try scene.document(id)
+    document.metadata = DocumentMetadata(documentType: "T", sender: "Sender", date: nil, referenceYear: nil, title: "t", tags: [])
+    try scene.store.save(document)
+    for id in [id, other] { try scene.store.saveText([PageText(page: 1, text: "before", source: .ocr)], for: id) }
+
+    try library.edit("A/x.pdf", atomically: change == "new file")
+    if change == "moved" { try library.moveByHand("A/x.pdf", to: "B/y.pdf") }
+    if change == "only in iCloud" { try library.files.makePlaceholder(library.url.appending(path: "A/x.pdf")) }
+    #expect(try await scene.compare() == ComparisonReport(moved: change == "moved" ? [id] : [], changed: [id]))
+    #expect(try scene.store.text(of: id).isEmpty && scene.document(id).metadata == document.metadata)
+    #expect(try await scene.store.search("before", limit: 5).map(\.documentID) == [other])
+    #expect(try await scene.store.search("sender", limit: 5).map(\.documentID) == [id])
+    if change == "only in iCloud" { #expect(try scene.document(id).sha256 == nil) }
+    #expect(try await scene.compare() == ComparisonReport())
+}
+
+/// The move notices the edit before a comparison does, and learns the new checksum.
+@Test(arguments: [false, true]) func aMoveForgetsTheTextOfAnEditedDocument(isEdited: Bool) async throws {
+    let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf")
+    try scene.store.saveText([PageText(page: 1, text: "before", source: .ocr)], for: id)
+    if isEdited { try library.edit("A/x.pdf", atomically: false) }
+    _ = try await scene.services.filer.move(id, to: library.b.id, subfolder: nil, name: "y.pdf", kind: .correction, trigger: .user)
+    #expect(try scene.store.text(of: id).isEmpty == isEdited)
+    #expect(try await scene.store.search("before", limit: 5).isEmpty == isEdited)
+    #expect(try await scene.compare() == ComparisonReport())
+}
+
+/// The same content in a new file has the same text.
+@Test func keepsTheTextOfAnUnchangedDocument() async throws {
+    let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf")
+    try scene.store.saveText([PageText(page: 1, text: "text", source: .ocr)], for: id)
+    try library.moveByHand("A/x.pdf", to: "B/y.pdf")
+    try scene.renewID("B/y.pdf")
+    #expect(try await scene.compare() == ComparisonReport(moved: [id]))
+    #expect(try scene.store.text(of: id).count == 1)
 }
 
 /// Something else has its place, and nobody knows that file either.
@@ -364,7 +429,7 @@ func changesNothingWithoutTheLibrary(isDuringTheSearch: Bool, vanishing: String)
     try library.moveByHand("A/x.pdf", to: ".Trash/x.pdf")
     try library.edit("A/y.pdf", atomically: false)
     try library.moveByHand("A/y.pdf", to: "A/x.pdf")
-    #expect(try await scene.compare() == ComparisonReport(moved: [other], missing: [id]))
+    #expect(try await scene.compare() == ComparisonReport(moved: [other], changed: [other], missing: [id]))
 }
 
 /// The user put it back into the inbox. The copy in the library is not the document.
@@ -415,6 +480,21 @@ func changesNothingWithoutTheLibrary(isDuringTheSearch: Bool, vanishing: String)
     try scene.bringBack(to: "_Inbox/x.pdf")
     #expect(try await scene.compare() == ComparisonReport(inInbox: [id]))
     #expect(try scene.document(id) == before)
+}
+
+/// The scanner of the inbox never looks there, and a place for it does not exist in the index.
+@Test(arguments: [false, true], [false, true])
+func aDocumentBelowTheInboxIsMissing(isInboxInLibrary: Bool, hasOtherFileInPlace: Bool) async throws {
+    let scene = try Scene(TestLibrary(inboxInside: isInboxInLibrary)), library = scene.library
+    for folder in [library.a, library.b] { try scene.learnID(of: folder) }
+    let id = try await scene.add("x.pdf"), folder = library.inbox.appending(path: "Sub")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try FileManager.default.moveItem(at: library.url.appending(path: "A/x.pdf"), to: folder.appending(path: "x.pdf"))
+    if hasOtherFileInPlace { try library.addFile("A/x.pdf", "something else") }
+    #expect(try await scene.compare() == ComparisonReport(missing: [id]))
+    #expect(try await scene.compare() == ComparisonReport())
+    try FileManager.default.moveItem(at: folder.appending(path: "x.pdf"), to: library.url.appending(path: "B/x.pdf"))
+    #expect(try await scene.compare() == ComparisonReport(returned: [id]))
 }
 
 // MARK: After a crash
@@ -503,6 +583,19 @@ func changesNothingWithoutTheLibrary(isDuringTheSearch: Bool, vanishing: String)
     #expect(try await scene.compare() == ComparisonReport())
     #expect(try scene.document(id) == before)
     #expect(try await scene.services.recovery.run() == [.completed(entry.id)])
+}
+
+/// `Recovery` will find the file. Nobody else gets it, even with the same content.
+@Test func leavesTheFileOfAMissingDocumentWithAnInterruptedMoveAlone() async throws {
+    let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf", "same"), other = try await scene.add("y.pdf", "same")
+    _ = try library.plan(id, to: .folder(library.b.id, path: "y.pdf"), kind: .correction)
+    var document = try scene.document(id)
+    document.state = .missing
+    try scene.store.save(document)
+    try library.moveByHand("A/x.pdf", to: "B/y.pdf")
+    try scene.takeOut("A/y.pdf")
+    #expect(try await scene.compare() == ComparisonReport(missing: [other]))
+    #expect(try scene.document(id) == document)
 }
 
 // MARK: Folders that are not settled

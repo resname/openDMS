@@ -4,6 +4,13 @@ import Foundation
 import Testing
 @testable import OpenDMSPlatform
 
+/// "Reads" the checksum, so that a text belongs to exactly one content.
+private struct ChecksumReader: TextRecognizer {
+    func recognize(_ file: URL) async throws -> [PageText] {
+        [PageText(page: 1, text: try await CoordinatedFileStore().sha256(of: file), source: .ocr)]
+    }
+}
+
 /// Plays the user in Finder and in the app, and remembers which file really belongs to which document.
 private final class Play {
     let library = try! TestLibrary()
@@ -26,9 +33,9 @@ private final class Play {
         services = library.services()
         folders = FolderService(files: library.files, store: library.store, roots: library.roots, filer: services.filer)
         librarian = Librarian(
-            files: library.files, store: library.store, roots: library.roots, filer: services.filer, recognizer: NoReader(),
+            files: library.files, store: library.store, roots: library.roots, filer: services.filer, recognizer: ChecksumReader(),
             clock: library.tick)
-        for path in ["A/N", "Free", "Free/Sub", ".Trash"] { try library.addFolder(path) }
+        for path in ["A/N", "Free", "Free/Sub", ".Trash", "_Inbox/Deep"] { try library.addFolder(path) }
         try manager.createDirectory(at: outside, withIntermediateDirectories: false)
         for path in ["A", "B", "A/N"] {
             let id = try library.store.folders().first { $0.path == path }?.id ?? FolderID()
@@ -53,7 +60,8 @@ private final class Play {
             try CoordinatedFileStore().entry(at: url(path)).map { (path.precomposedStringWithCanonicalMapping, $0) }
         })
     }
-    func isHidden(_ path: String) -> Bool { path.hasPrefix(".") }
+    /// Nobody looks for a document there.
+    func isHidden(_ path: String) -> Bool { path.hasPrefix(".") || path.hasPrefix("_Inbox/Deep/") }
     func isInInbox(_ path: String) -> Bool { path.hasPrefix("_Inbox") }
     func document(_ id: DocumentID) throws -> Document { try #require(try library.store.document(id)) }
     func place(of document: Document) throws -> String? {
@@ -206,6 +214,7 @@ private final class Play {
         let inbox = "New \(count).pdf", id = try await library.addDocument(at: .inbox(name: inbox))
         ids.append(id)
         truth[id] = try document(id).fileID
+        try library.store.saveText([PageText(page: 1, text: try document(id).sha256 ?? "", source: .ocr)], for: id)
         _ = try? await services.filer.move(
             id, to: folder.id, subfolder: nil, name: names[count % 3], kind: .filing, trigger: .user)
         log.append("file \(inbox) in \(folder.path)")
@@ -227,6 +236,9 @@ private final class Play {
         for old in before where !old.location.isInInbox {
             let id = old.id, new = try document(id), isSettled = try isSettled(new)
             let real = items.first { $0.value.fileID == truth[id] }?.key, place = try place(of: new)
+            // The app would show words that are not in the file anymore.
+            let text = try library.store.text(of: id).first?.text
+            #expect(text == nil || text == new.sha256, "old text: \(log)")
             let description = "\(new.state) at \(place ?? "-"), really at \(real ?? "-"): \(log)"
             if report.unchecked.contains(id) || report.inInbox.contains(id) {
                 #expect(new == old, "\(description)")
@@ -245,6 +257,11 @@ private final class Play {
                 let isEdited = sha256(url(real)) != old.sha256
                 if old.state == .missing, new == old, isInPlaceOfAnother, isEdited { continue }
                 #expect(new.state != .missing || (old.state == .missing && !isEverythingVisible), "not missing: \(description)")
+                // A new file in its place could not be read, and elsewhere was a copy of the old content.
+                if !isEverythingVisible, let place, place != real, let item = items[place], owner(of: item) == nil,
+                   new.sha256 == old.sha256, sha256(item.url) == old.sha256 {
+                    truth[id] = item.fileID
+                }
                 guard isSettled, isEverythingVisible else { continue }
                 // Of two files with the same content and new IDs, nobody can tell which one it was.
                 if let place, place != real, let item = items[place], sha256(item.url) == sha256(url(real)) {
@@ -252,10 +269,22 @@ private final class Play {
                     continue
                 }
                 #expect(place == real, "\(description)")
-            } else if real.map(isInInbox) != true, isSettled, isEverythingVisible, new.state != .missing {
+            } else if real.map({ isInInbox($0) && !isHidden($0) }) != true, isSettled, isEverythingVisible, new.state != .missing {
                 let item = place.flatMap { items[$0] }
                 #expect(item.map { sha256($0.url) } == new.sha256, "gone: \(description)")
                 truth[id] = item?.fileID
+            }
+        }
+        if isEverythingVisible {
+            // As the engine does.
+            var last: DocumentID?
+            repeat { last = try await librarian.readTexts(after: last, atMost: 2).last } while last != nil
+            for document in try ids.map(document) where document.state != .missing && !document.location.isInInbox {
+                let item = try place(of: document).flatMap { items[$0] }
+                guard item?.fileID == document.fileID, !document.reasons.contains(.fileReplaced) else { continue }
+                let text = try library.store.text(of: document.id).first?.text
+                // By design, an edit in place that keeps the size goes unnoticed.
+                #expect(text != nil && text == document.sha256, "not read: \(log)")
             }
         }
         let after = try ids.map(document), again = try await librarian.compare()

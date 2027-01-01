@@ -358,6 +358,7 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 | `decision` | What the user confirmed or changed |
 | `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
 | `finished_move` | The moves that have to be checked after the next restart of the Mac, with the boot session in which they were finished. A row disappears with its check |
+| `replacement` | That this database took the place of another one, why, whether folders are missing, whether the index was built again, and whether the user has read it |
 
 Settings such as the chosen folders, model and switches are in the app's preferences.
 
@@ -365,15 +366,19 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 **Building a new index. [Call]** This is a repair function, not an import. It goes through the configured folders and adds every supported file. Date, sender and title come from the file name if it has the app's format. Text is read again from files that are already on the Mac, for the search only. The AI is not used and nothing is moved, renamed or downloaded. Files that exist only in iCloud are added by name. This is the one case in which files placed by hand become searchable.
 
-- **The damaged database is kept** next to the new one, as `openDMS-damaged-<date>.sqlite`. The app looks for damage whenever it opens the database.
-- **Saved from it** are the folders with their descriptions, as far as they can be read. Decisions are not: whether one counts depends on its document and the whole journal. With a part of them, the app could learn from a decision that the user has undone.
-- **The app says what is gone.** Earlier moves cannot be undone. Nothing is filed alone until the user has confirmed documents again.
+- **Every start looks at the database first**, before anything is written. It is damaged if SQLite finds an error, if its list of migrations is gone, or if only its log is left. A damaged log is the one thing that nobody notices: SQLite takes it only as far as it is intact, so the newest changes can be missing without a message. The comparison below finds such documents again.
+- **The damaged database is kept** next to the new one, as `openDMS-damaged-<date>.sqlite`, with its log. At every moment of the replacement, a complete copy of both is on the disk. If the database cannot be reached or the disk is full, nothing is replaced.
+- **A database of a newer app version** is not damaged. An older version refuses it and changes nothing. The user has to start the newer one.
+- **If only the search index is damaged**, nothing is lost. The new database gets everything else, and a new search index from the stored texts.
+- **Otherwise, only the folders are saved** with their descriptions, as far as they can be read. Decisions are not: whether one counts depends on its document and the whole journal. With a part of them, the app could learn from a decision that the user has undone.
+- **The app says what is gone.** Earlier moves cannot be undone. Nothing is filed alone until the user has confirmed documents again. If folders are missing, the user adds them first. The new database remembers this until the user has read it and the index is complete, also if the app ends in between. If the file was empty, the app says so too, unless nobody has chosen a library yet: then only the first start was interrupted.
 - It can be repeated, and then adds only what is still missing: files that were in iCloud only, or in a folder whose place the user had to settle first.
 
 **Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files. If a folder is only in iCloud, it asks for the names in it, not for their content.
 
 - **Recognized** means: the file ID at the place in the index, then the file ID with the same content, then the same content at that place, then a new file at that place if the old one is nowhere, then the same content anywhere, then the file ID alone. An edited file that was moved and has a new ID as well cannot be recognized.
-- **Missing** means: two complete searches found nothing that could be the document. The trash counts as missing. If a folder cannot be read, or if the user has not settled where a folder is, its documents keep their state.
+- **Edited** documents keep their place, date, sender and title. Their text is removed in the same step, so that no search shows words that are gone, and read again from files that are on the Mac. The same happens if a move finds the edit first. An edit in place that keeps the size goes unnoticed, because nobody reads the whole library every hour.
+- **Missing** means: two complete searches found nothing that could be the document. The trash counts as missing, and so does a subfolder of the inbox, because nobody looks for documents there. If the file comes back, its ID brings the document back. If a folder cannot be read, or if the user has not settled where a folder is, its documents keep their state.
 - **In doubt, nothing changes.** This is the case if two files could be the document, or if two documents have a claim to one file. The next comparison looks again.
 - A document whose file is back in the inbox is left to the inbox.
 
@@ -414,7 +419,9 @@ Principle: when in doubt, leave the file where it is and say so.
 | Target folder missing | Stop filing into it, ask in settings |
 | Library or inbox not accessible | Pause completely and ask for access again |
 | Disk full or move fails | File stays in the inbox, entry is marked as failed |
-| Database damaged | Keep the damaged database, pause filing, offer to build a new index (section 8) |
+| Database damaged, empty or only its log left | Keep what is there, pause filing, offer to build a new index, and say what is lost (section 8) |
+| Database of a newer app version | Change nothing, and ask the user to start the newer version |
+| Database cannot be reached, or the disk is full | Change nothing, pause filing, try again |
 | Not enough iCloud storage | iCloud does not deliver files. The app cannot see this. The user guide mentions it |
 
 Logs contain document IDs and states, never document text, senders or file names.

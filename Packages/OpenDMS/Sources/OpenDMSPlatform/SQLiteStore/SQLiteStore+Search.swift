@@ -6,16 +6,33 @@ import OpenDMSCore
 extension SQLiteStore {
     // MARK: Text and search
 
-    public func saveText(_ pages: [PageText], for id: DocumentID) throws {
+    public func saveText(_ pages: [PageText], for id: DocumentID) throws { try write { try Self.saveText(pages, for: id, $0) } }
+
+    static func saveText(_ pages: [PageText], for id: DocumentID, _ db: Database) throws {
+        try db.execute(sql: "DELETE FROM document_text WHERE document_id = ?", arguments: [id.rawValue.uuidString])
+        for page in pages {
+            try insert(into: "document_text", [
+                "document_id": id.rawValue.uuidString, "page": page.page, "text": page.text, "source": page.source.rawValue,
+            ], db)
+        }
+        try index(id, db)
+    }
+
+    public func saveWithoutText(_ document: Document) throws {
         try write { db in
-            try db.execute(sql: "DELETE FROM document_text WHERE document_id = ?", arguments: [id.rawValue.uuidString])
-            for page in pages {
-                try Self.insert(into: "document_text", [
-                    "document_id": id.rawValue.uuidString, "page": page.page, "text": page.text,
-                    "source": page.source.rawValue,
-                ], db)
-            }
-            try Self.index(id, db)
+            try Self.save(document, db)
+            try Self.saveText([], for: document.id, db)
+        }
+    }
+
+    public func documentsWithoutText(after last: DocumentID?, limit: Int) throws -> [Document] {
+        try read { db in
+            try Self.documents(db, """
+                WHERE state IN ('filed', 'review') AND location_kind != 'inbox'
+                    AND id NOT IN (SELECT document_id FROM document_text)
+                    AND number > ifnull((SELECT number FROM document WHERE id = ?), 0)
+                ORDER BY number LIMIT ?
+                """, [last?.rawValue.uuidString, limit])
         }
     }
 

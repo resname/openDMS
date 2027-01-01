@@ -320,6 +320,7 @@ struct PoweredStore: Store {
     func save(_ folder: Folder) throws { try power.use(); try base.save(folder) }
     func document(_ id: DocumentID) throws -> Document? { try power.use(); return try base.document(id) }
     func save(_ document: Document) throws { try power.use(); try base.save(document) }
+    func saveWithoutText(_ document: Document) throws { try power.use(); try base.saveWithoutText(document) }
     func document(fileID: UInt64) throws -> Document? { try power.use(); return try base.document(fileID: fileID) }
     func documents(sha256: String) throws -> [Document] { try power.use(); return try base.documents(sha256: sha256) }
     func documents(in states: Set<DocumentState>) throws -> [Document] { try power.use(); return try base.documents(in: states) }
@@ -344,6 +345,10 @@ struct PoweredStore: Store {
     }
     func saveText(_ pages: [PageText], for id: DocumentID) throws { try power.use(); try base.saveText(pages, for: id) }
     func text(of id: DocumentID) throws -> [PageText] { try power.use(); return try base.text(of: id) }
+    func documentsWithoutText(after last: DocumentID?, limit: Int) throws -> [Document] {
+        try power.use()
+        return try base.documentsWithoutText(after: last, limit: limit)
+    }
     func search(_ query: String, limit: Int) async throws -> [SearchHit] {
         try power.use()
         return try await base.search(query, limit: limit)

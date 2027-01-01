@@ -19,9 +19,13 @@ struct LibraryComparison {
         /// Below the library. `nil` in an inbox that is somewhere else.
         let path: String?
         let isHidden, isInInbox: Bool
+        /// The scanner of the inbox finds it.
+        let isScan: Bool
 
         /// Nobody would look for a filed document in the trash or in the inbox.
         var canBeFiled: Bool { !isHidden && !isInInbox && path != nil }
+        /// In the trash, or in a subfolder of the inbox, where nobody looks for anything.
+        var isThrownAway: Bool { isHidden || (isInInbox && !isScan) }
     }
 
     private enum Content {
@@ -48,7 +52,7 @@ struct LibraryComparison {
 
     /// Those that are compared, in the order of the index.
     private var documents: [Document] = []
-    /// The others that are not missing, by their file ID. Their files cannot belong to one that is compared.
+    /// The others, by their file ID. Their files cannot belong to one that is compared.
     private var others: [UInt64: [Document]] = [:]
     private var folders: [Folder] = []
     /// The file ID of every document, as the index had it, and the other way round.
@@ -72,7 +76,7 @@ struct LibraryComparison {
     private var documentsBySize: [Int64: [Document]] = [:], documentsByPlace: [String: [Document]] = [:]
     /// File IDs of files that have their document.
     private var taken: Set<UInt64> = []
-    /// Their own files are in the trash, unchanged. So whatever is in their places is something else.
+    /// Their own files are thrown away, unchanged. So whatever is in their places is something else.
     private var thrownAway: Set<DocumentID> = []
     private var checksums: [UInt64: String?] = [:]
     private var report = ComparisonReport()
@@ -111,7 +115,7 @@ struct LibraryComparison {
         try await closeTheRest()
 
         let order = Dictionary(uniqueKeysWithValues: documents.enumerated().map { ($1.id, $0) })
-        for list in [\ComparisonReport.moved, \.missing, \.returned, \.inInbox, \.unchecked] {
+        for list in [\ComparisonReport.moved, \.changed, \.missing, \.returned, \.inInbox, \.unchecked] {
             report[keyPath: list].sort { order[$0, default: 0] < order[$1, default: 0] }
         }
         return report
@@ -127,7 +131,7 @@ struct LibraryComparison {
             owners[document.fileID, default: []].append(document.id)
             if !unsettled.contains(document.id), !document.location.isInInbox || document.state == .missing {
                 documents.append(document)
-            } else if document.state != .missing {
+            } else {
                 others[document.fileID, default: []].append(document)
             }
         }
@@ -184,7 +188,8 @@ struct LibraryComparison {
                 if let path, !isHidden, !isInInbox { directories.append((item.fileID, path)) }
                 continue
             }
-            let file = File(entry: item, path: path?.text, isHidden: isHidden, isInInbox: isInInbox)
+            let isScan = !isHidden && roots.location(of: item.url, folders: [])?.isInInbox == true
+            let file = File(entry: item, path: path?.text, isHidden: isHidden, isInInbox: isInInbox, isScan: isScan)
             filesByID[item.fileID, default: []].append(file)
             if let path { filesByPath[path.text] = file }
             if file.canBeFiled, item.kind != nil { filesBySize[item.size, default: []].append(file) }
@@ -303,9 +308,15 @@ struct LibraryComparison {
             guard let file = fileInPlace(of: document) else { continue }
             // Edited in place. With its new content it can be recognized later. An edit that keeps the
             // size goes unnoticed, because nobody reads the whole library every hour.
-            if file.entry.size != document.size, let sha256 = try await checksum(of: file) {
+            guard file.entry.size != document.size else {
+                try await take(file, for: document)
+                continue
+            }
+            let sha256 = try await checksum(of: file)
+            if sha256 != nil || !file.entry.isLocal {
                 try await take(file, for: document, sha256: sha256)
             } else {
+                // It can be read later.
                 try await take(file, for: document)
             }
         }
@@ -320,7 +331,7 @@ struct LibraryComparison {
 
     private mutating func findThrownAwayFiles() async throws {
         for document in openDocuments() {
-            guard let file = filesByID[document.fileID]?.first(where: \.isHidden),
+            guard let file = filesByID[document.fileID]?.first(where: \.isThrownAway),
                   try await content(of: file, comparedTo: document) == .same
             else { continue }
             thrownAway.insert(document.id)
@@ -360,7 +371,7 @@ struct LibraryComparison {
         for document in openDocuments() {
             // An ID that belongs to another document by now says nothing.
             if let file = fileElsewhere(of: document), try await !isContentOfAnother(file, than: document) { continue }
-            if moving.contains(document.fileID) || isInInbox(document) { continue }
+            if moving.contains(document.fileID) || isScan(document) { continue }
             let name = place(of: document).flatMap { RelativePath($0)?.names.last }
             // The same name first, if there are several copies.
             let candidates = filesBySize[document.size, default: []].filter { !taken.contains($0.entry.fileID) }
@@ -405,7 +416,8 @@ struct LibraryComparison {
                 if !found.reasons.contains(.fileReplaced) { found.reasons.append(.fileReplaced) }
                 taken.insert(file.entry.fileID)
                 open.remove(document.id)
-                if try await save(found, insteadOf: document, file) { report.returned.append(document.id) }
+                // Nobody knows yet whether the text is the one of this file.
+                if try await save(found, insteadOf: document, file, forgetsText: true) { report.returned.append(document.id) }
                 break
             }
         }
@@ -416,7 +428,7 @@ struct LibraryComparison {
         if !open.isEmpty { try finder.checkRoots() }
         for document in openDocuments() {
             open.remove(document.id)
-            if isInInbox(document) {
+            if isScan(document) {
                 report.inInbox.append(document.id)
                 continue
             }
@@ -437,10 +449,8 @@ struct LibraryComparison {
         }
     }
 
-    /// By its ID. A copy in the library is another document then.
-    private func isInInbox(_ document: Document) -> Bool {
-        filesByID[document.fileID]?.contains { $0.isInInbox && !$0.isHidden } == true
-    }
+    /// Its file is in the inbox. A copy in the library is another document then.
+    private func isScan(_ document: Document) -> Bool { filesByID[document.fileID]?.contains(where: \.isScan) == true }
 
     /// No file has the ID, not even one that the user has thrown away.
     private func isNowhere(_ document: Document) -> Bool {
@@ -494,10 +504,12 @@ struct LibraryComparison {
             if found.filedAt == nil { found.filedAt = clock() }
         }
         guard found != document else { return }
-        guard try await save(found, insteadOf: document, file) else {
+        let isChanged = found.size != document.size || found.sha256 != document.sha256
+        guard try await save(found, insteadOf: document, file, forgetsText: isChanged) else {
             report.unchecked.append(document.id)
             return
         }
+        if isChanged { report.changed.append(document.id) }
         if document.state == .missing {
             report.returned.append(document.id)
         } else if file.path != place(of: document) {
@@ -514,7 +526,9 @@ struct LibraryComparison {
     /// Changes one document, if everything is still as it was found. Moves only wait for this.
     ///
     /// - Parameter file: `nil` if there is none.
-    private func save(_ found: Document, insteadOf document: Document, _ file: File?) async throws -> Bool {
+    private func save(
+        _ found: Document, insteadOf document: Document, _ file: File?, forgetsText: Bool = false
+    ) async throws -> Bool {
         try await filer.exclusively { [files, store, roots, knownIDs] in
             guard try store.document(document.id) == document,
                   try !store.plannedEntries().contains(where: { $0.documentID == nil || $0.documentID == document.id })
@@ -532,10 +546,15 @@ struct LibraryComparison {
                 }
             } else {
                 try roots.check(in: files)
-                if let url = roots.url(for: document.location, folders: folders),
-                   try files.entry(at: url)?.fileID == document.fileID { return false }
+                do {
+                    if let url = roots.url(for: document.location, folders: folders),
+                       try files.entry(at: url)?.fileID == document.fileID { return false }
+                } catch is FileStoreError {
+                    // For example in a hidden folder that cannot be read.
+                    return false
+                }
             }
-            try store.save(found)
+            if forgetsText { try store.saveWithoutText(found) } else { try store.save(found) }
             return true
         }
     }
@@ -545,7 +564,8 @@ struct LibraryComparison {
     /// An undo was interrupted, and iCloud has given the file another ID. Everything else in the inbox is
     /// up to those who scan it.
     private func settleReplacedFilesInInbox() async throws {
-        for document in others.values.joined() where document.location.isInInbox && document.reasons.contains(.fileReplaced) {
+        for document in others.values.joined()
+        where document.state != .missing && document.location.isInInbox && document.reasons.contains(.fileReplaced) {
             guard let url = roots.url(for: document.location, folders: folders), let item = try? files.entry(at: url),
                   item.fileID != document.fileID, item.size == document.size, item.isLocal, item.kind != nil,
                   let sha256 = try? await files.sha256(of: url), sha256 == document.sha256
@@ -554,7 +574,7 @@ struct LibraryComparison {
             found.fileID = item.fileID
             found.state = .review
             found.reasons = [.returnedByUndo]
-            _ = try await save(found, insteadOf: document, File(entry: item, path: nil, isHidden: false, isInInbox: true))
+            _ = try await save(found, insteadOf: document, File(entry: item, path: nil, isHidden: false, isInInbox: true, isScan: true))
         }
     }
 }

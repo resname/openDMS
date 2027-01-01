@@ -112,6 +112,136 @@ private struct Repair {
     #expect(try repair.document(named: "cloud.pdf").sha256 != nil && repair.store.text(of: cloud.id).count == 1)
 }
 
+/// In small portions, so that the engine can do something else in between.
+@Test func readsTheTextsThatAreMissing() async throws {
+    let repair = try Repair(), library = repair.library
+    var ids: [DocumentID] = []
+    for number in 1...5 {
+        ids.append(try await library.addDocument(at: .folder(library.a.id, path: "\(number).pdf"), content: "text \(number)", state: .filed))
+    }
+    try repair.store.saveText([PageText(page: 1, text: "known", source: .ocr)], for: ids[1])
+    try library.files.makePlaceholder(library.url.appending(path: "A/3.pdf"))
+    let inInbox = try await library.addDocument()
+
+    let first = try await repair.librarian.readTexts(after: nil, atMost: 2)
+    #expect(first == TextPortion(read: 1, unread: 1, last: ids[2]))
+    #expect(repair.reader.read.withLock { $0 } == ["1.pdf"])
+    #expect(try await repair.librarian.readTexts(after: first.last, atMost: 2) == TextPortion(read: 2, unread: 0, last: ids[4]))
+    #expect(try await repair.librarian.readTexts(after: ids[4], atMost: 2) == TextPortion())
+    library.files.state.withLock { $0.placeholders = [] }
+    #expect(try await repair.librarian.readTexts(after: nil, atMost: 9) == TextPortion(read: 1, unread: 0, last: ids[2]))
+    #expect(try ids.allSatisfy { try repair.store.text(of: $0).count == 1 } && repair.store.text(of: inInbox).isEmpty)
+    #expect(try await repair.store.search("text 3", limit: 5).map(\.documentID) == [ids[2]])
+}
+
+/// Its text was of the old content, see `ComparisonReport.changed`.
+@Test func readsTheNewTextOfAnEditedDocument() async throws {
+    let repair = try Repair(), library = repair.library
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: "old", state: .filed)
+    try repair.store.saveText([PageText(page: 1, text: "old", source: .ocr)], for: id)
+    try Data("another one".utf8).write(to: library.url.appending(path: "A/x.pdf"))
+    #expect(try await repair.librarian.compare() == ComparisonReport(changed: [id]))
+    #expect(try await repair.librarian.readTexts(after: nil, atMost: 9) == TextPortion(read: 1, unread: 0, last: id))
+    #expect(try await repair.store.search("another", limit: 5).map(\.documentID) == [id])
+    try library.expectConsistentIndex(repair.store, [id])
+}
+
+/// Without waiting for the model, so nobody has read the document.
+@Test func readsADocumentThatTheUserFiledAtOnce() async throws {
+    let repair = try Repair(), library = repair.library, id = try await library.addDocument(content: "invoice")
+    _ = try await repair.services.filer.move(id, to: library.a.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+    #expect(try await repair.librarian.readTexts(after: nil, atMost: 9) == TextPortion(read: 1, unread: 0, last: id))
+    #expect(try await repair.store.search("invoice", limit: 5).map(\.documentID) == [id])
+}
+
+@Test(.timeLimit(.minutes(1))) func readingTextsCanBeCancelled() async throws {
+    let (started, signal) = AsyncStream.makeStream(of: Void.self)
+    let repair = try Repair(Reader { _ in
+        signal.yield()
+        try await Task.sleep(for: .seconds(60))
+    })
+    let id = try await repair.library.addDocument(at: .folder(repair.library.a.id, path: "x.pdf"), state: .filed)
+    let task = Task.detached { [librarian = repair.librarian] in try await librarian.readTexts(after: nil, atMost: 9) }
+    for await _ in started { break }
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(try repair.store.text(of: id).isEmpty)
+}
+
+// MARK: After a replacement
+
+/// What is known about the time before it does not come back with the first new document.
+@Test func saysWhatIsLostUntilTheUserKnows() async throws {
+    let repair = try Repair(), library = repair.library, date = library.tick()
+    try repair.store.write { db in
+        try db.execute(
+            sql: "INSERT INTO replacement (replaced_at, cause, has_all_folders, is_rebuilt, is_confirmed) VALUES (?, 'damaged', 1, 0, 0)",
+            arguments: [date.timeIntervalSinceReferenceDate])
+    }
+    func replacement(isRebuilt: Bool) -> DatabaseReplacement {
+        DatabaseReplacement(date: date, cause: .damaged, hasAllFolders: true, isRebuilt: isRebuilt)
+    }
+    let id = try await library.addDocument()
+    _ = try await repair.services.filer.move(id, to: library.a.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+    try library.addFolder("A/Closed")
+    library.files.state.withLock { $0.unreadable = ["Closed"] }
+    var report = try await repair.rebuild()
+    #expect(report.replacement == replacement(isRebuilt: false) && !report.hasUndoHistory && !report.hasConfirmedFilings)
+
+    library.files.state.withLock { $0.unreadable = [] }
+    for _ in 0..<2 {
+        report = try await repair.rebuild()
+        #expect(report.replacement == replacement(isRebuilt: true) && !report.hasUndoHistory && !report.hasConfirmedFilings)
+    }
+    try repair.store.confirmReplacement()
+    report = try await repair.rebuild()
+    #expect(report.replacement == nil && report.hasUndoHistory && report.hasConfirmedFilings)
+}
+
+/// The user has to add them first.
+@Test func isNotRebuiltWithoutFolders() async throws {
+    let repair = try Repair()
+    try repair.store.write {
+        try $0.execute(sql: "INSERT INTO replacement (replaced_at, cause, has_all_folders, is_rebuilt, is_confirmed) VALUES (0, 'damaged', 0, 0, 0)")
+    }
+    for var folder in try repair.store.folders() {
+        folder.isActive = false
+        try repair.store.save(folder)
+    }
+    #expect(try await repair.rebuild().replacement?.isRebuilt == false)
+}
+
+/// Otherwise the moved file would be a second document.
+@Test func comparesBeforeItAddsAnything() async throws {
+    let repair = try Repair(), library = repair.library
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: "1", state: .filed)
+    try library.moveByHand("A/x.pdf", to: "B/y.pdf")
+    let file = library.url.appending(path: "B/y.pdf")
+    try Data(contentsOf: file).write(to: file, options: .atomic)
+    let report = try await repair.rebuild()
+    #expect(report.added == 0 && report.comparison == ComparisonReport(moved: [id]))
+    #expect(try repair.documents().map(\.id) == [id])
+}
+
+/// Names take a moment, texts take long, and a file that is only in iCloud takes nothing.
+@Test func theProgressFollowsTheWork() async throws {
+    func shares(local: Int, inICloud: Int) async throws -> [Double] {
+        let repair = try Repair(), shares = Mutex<[Double]>([])
+        for number in 0..<local { try repair.library.addFile("A/\(number).pdf") }
+        for number in 0..<inICloud {
+            try repair.library.addFile("B/\(number).pdf")
+            try repair.library.files.makePlaceholder(repair.library.url.appending(path: "B/\(number).pdf"))
+        }
+        _ = try await repair.librarian.rebuildIndex { share in shares.withLock { $0.append(share) } }
+        return shares.withLock { $0 }
+    }
+    func contains(_ shares: [Double], _ share: Double) -> Bool { shares.contains { abs($0 - share) < 0.02 } }
+    let onlyNames = try await shares(local: 0, inICloud: 4)
+    #expect(contains(onlyNames, 0.25) && contains(onlyNames, 0.5) && contains(onlyNames, 0.75))
+    let both = try await shares(local: 2, inICloud: 2)
+    #expect(both[4] < 0.1 && contains(both, 0.5))
+}
+
 @Test func aFileThatCannotBeReadDoesNotStopTheOthers() async throws {
     let reader = Reader { file in
         if file.lastPathComponent == "1.pdf" { throw TextRecognitionError.damaged }
@@ -163,7 +293,7 @@ private struct Repair {
         decidedAt: library.tick()))
     let filed = try await repair.services.filer.move(id, to: library.a.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
     try library.addFile("A/y.pdf")
-    #expect(try await repair.rebuild() == RebuildReport(added: 1, hasUndoHistory: true, hasConfirmedFilings: true))
+    #expect(try await repair.rebuild() == RebuildReport(added: 1))
     #expect(try repair.store.document(id) == filed && repair.documents().count == 2)
 }
 
