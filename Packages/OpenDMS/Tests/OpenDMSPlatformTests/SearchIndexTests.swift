@@ -232,8 +232,9 @@ func findsOtherWaysToWriteIt(written: String, query: String, found: String) asyn
     #expect(throws: StoreError.damaged) { try store.latestSuggestion(for: id) }
 }
 
-/// Everything stays, and what was saved before the search existed is found.
-@Test func opensADatabaseOfVersion2() async throws {
+/// Everything stays, and what was saved before the search existed is found. The app uses `open(at:)`, which looks
+/// for damage first and must not take an old database for a damaged one.
+@Test(arguments: [false, true]) func opensADatabaseOfVersion2(asTheApp: Bool) async throws {
     let url = URL.temporaryDirectory.appending(path: "SearchIndexTests-\(UUID().uuidString).sqlite")
     defer { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path() + end) } }
     let old = try DatabasePool(path: url.path()), id = DocumentID(), plain = DocumentID(), folder = FolderID()
@@ -255,8 +256,9 @@ func findsOtherWaysToWriteIt(written: String, query: String, found: String) asyn
             """)
     }
     try old.close()
-    let store = try SQLiteStore(url: url, bootSession: "now")
+    let store = try asTheApp ? SQLiteStore.open(at: url) : SQLiteStore(url: url, bootSession: "now")
     defer { try? store.close() }
+    #expect(try store.replacement() == nil)
     for query in ["muller", "mueller", "strasse", "rechnung", "garten", "weg vorne hinten", "finanzamt", "versicherung"] {
         #expect(try await store.search(query, limit: 9).map(\.documentID) == [id], "\(query)")
     }
