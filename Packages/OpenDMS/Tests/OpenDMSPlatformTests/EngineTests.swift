@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import OpenDMSPlatform
 
-private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
 
 // MARK: From the inbox to the folder
 
