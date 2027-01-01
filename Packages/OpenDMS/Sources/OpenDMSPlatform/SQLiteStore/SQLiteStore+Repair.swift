@@ -22,9 +22,9 @@ extension SQLiteStore {
     /// If only the search index or the texts are damaged, the new one gets everything else, and a new
     /// index. `Librarian.readTexts` reads texts again that are missing then. This takes about half a
     /// minute for 20,000 documents. Otherwise it gets the folders that can still be read, and
-    /// `Librarian.rebuildIndex` adds the documents. Nothing else is taken over then: whether a decision counts depends on the document and its whole journal:
-    /// with a part of them, the app could learn from a decision that the user has undone, or file alone
-    /// without a reason.
+    /// `Librarian.rebuildIndex` adds the documents. Nothing else is taken over then: whether a decision
+    /// counts depends on the document and its whole journal. With a part of them, the app could learn
+    /// from a decision that the user has undone, or file alone without a reason.
     ///
     /// - Parameter url: Nobody may use this database anymore, see `close`. If it turns out to be fine, it
     ///   is only opened. If this is interrupted, `open` finds the damaged or the new one.
