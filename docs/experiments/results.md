@@ -252,7 +252,8 @@ words, which is closest to a bad scan.
 - Known limits of the date check: it accepts `Elternabend, Dienstag, 14.04.2026` or a date after
   `Angebotsdatum` if the letter's own date is missing, only after a weekday, or older and only in a
   sentence, and the date of a table at the top if no other date is clearly marked. An invitation
-  with town and date goes to review if it is scanned after the event.
+  with town and date goes to review if it is scanned after the event. A reminder with
+  `Rechnungsdatum` whose own date stands only in a sentence gets the date of the invoice.
 - The date check was changed once more after these runs: a newer date with a weaker mark makes a
   clearly marked one doubtful, as in a reminder that names the `Rechnungsdatum` of the invoice.
   This change is only covered by unit tests so far.
@@ -260,8 +261,9 @@ words, which is closest to a bad scan.
   with the values beside them. Since then a document also goes to review if a part of a page could
   not be read. Neither has been measured with the models yet.
 - Known limits of joining labels and values: it also joins the rows of a payment table without
-  amounts. It does not join a label that is broken over two lines, or values that stand half a row
-  lower than their labels. `Datum` with an empty value can get a date from a column beside it. Two
+  amounts. Of a label that is broken over two lines, it joins the second half, as in `datum
+  28.01.2026`, which can make the right date doubtful. Values that stand half a row lower than their
+  labels are not joined. `Datum` with an empty value can get a date from a column beside it. Two
   narrow columns whose lines begin with dates can be joined too, which only leads to doubt.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
