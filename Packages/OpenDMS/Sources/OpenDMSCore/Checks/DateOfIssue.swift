@@ -31,7 +31,7 @@ public enum DateOfIssue {
         func isNewerDate(_ places: [Mention.Place]) -> Bool { dates(places).contains { $0 > date && $0 <= today } }
 
         let marked = dates([.marked])
-        if !marked.isEmpty { return marked != [date] || isNewerDate([.weaklyMarked, .top]) }
+        if !marked.isEmpty { return marked != [date] || isNewerDate([.weaklyMarked, .top, .alone]) }
         // Either this is the date of issue or a date of birth. Nothing weaker can settle it.
         if !dates([.townOrName]).isEmpty { return true }
         if !dates([.weaklyMarked]).isEmpty {

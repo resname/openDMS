@@ -81,6 +81,16 @@ func doubtsAClearMarkIfAnotherDateIsNewer(lines: String) {
     #expect(!isDoubtful("2026-02-10", today: "2026-02-15", text))
 }
 
+/// Below the letterhead, too.
+@Test func doubtsTheInvoiceDateOfAReminderIfTheDateOfTheLetterStandsAlone() {
+    let lines = String(repeating: "Muster\n", count: 10)
+    let reminder = "Muster GmbH\nRechnungsdatum: 12.01.2026\n\(lines)12.02.2026\nMahnung\nBitte zahlen Sie."
+    #expect(isDoubtful("2026-01-12", reminder) && isDoubtful("2026-02-12", reminder))
+    // An ordinary invoice with the last day to pay, which is still to come.
+    let invoice = "Muster GmbH\nRechnungsdatum: 12.01.2026\n\(lines)Zahlungsziel\n26.01.2026\nVielen Dank"
+    #expect(!isDoubtful("2026-01-12", today: "2026-01-14", invoice) && isDoubtful("2026-01-26", today: "2026-01-14", invoice))
+}
+
 @Test(arguments: ["Angebotsdatum: 10.02.2026", "Abrechnungsdatum: 10.02.2026", "10.02.2026"])
 func takesAClearMarkIfTheOtherDateIsOlder(line: String) {
     expectOnly("2026-03-12", others: ["2026-02-10"], in: "Muster GmbH\nRechnungsdatum: 12.03.2026\n\(line)\nBitte zahlen Sie.")
