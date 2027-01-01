@@ -225,6 +225,7 @@ Files are read through `NSFileCoordinator`, so the app does not read while iClou
 
 - A file that was renamed in the inbox keeps its entry. So does one that an app has saved into a new file with the same name.
 - A document in review is read again if its content has changed. What only the user can settle, for example that it was returned by undo, stays, and it is never filed automatically.
+- A document that the user has left in the inbox stays as it is when an app saves it with the same content. If its content has changed, it is read again and goes to review, like one that was returned.
 - A filed document that the user moves back into the inbox by hand goes to review, like after an undo.
 - If a file has two names (a hard link), only one of them is processed. The app names the other one.
 - A file that waited for its turn and is gone is marked as missing, without a message. If the user has moved it into the library, it counts as filed there.
