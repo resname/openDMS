@@ -33,13 +33,12 @@ public struct AnalysisContext: Sendable {
     public let today: CalendarDate
     public let duplicateOf: DocumentID?
     public let hasConflict: Bool
-    /// Where the user filed earlier documents of a sender and type, one entry per document. Without
-    /// decisions that were undone, and without documents that the app filed alone.
-    public let sameSenderAndType: @Sendable (_ sender: String, _ type: String) -> [FolderID]
+    /// Where the user filed earlier documents of a sender and type.
+    public let sameSenderAndType: @Sendable (_ sender: String, _ type: String) -> EarlierFilings
 
     public init(
         today: CalendarDate, duplicateOf: DocumentID?, hasConflict: Bool,
-        sameSenderAndType: @escaping @Sendable (_ sender: String, _ type: String) -> [FolderID]
+        sameSenderAndType: @escaping @Sendable (_ sender: String, _ type: String) -> EarlierFilings
     ) {
         self.today = today
         self.duplicateOf = duplicateOf
@@ -105,7 +104,7 @@ public struct DocumentAnalyzer: Sendable {
         }
         let metadata = suggestion.metadata
         let folder = active.first { $0.path == suggestion.folderName }
-        let decisions = metadata.sender.map { context.sameSenderAndType($0, metadata.documentType) } ?? []
+        let decisions = metadata.sender.map { context.sameSenderAndType($0, metadata.documentType) } ?? .none
         let reasons = checker.reasons(for: CheckInput(
             suggestion: suggestion, folder: folder, text: text, today: context.today, sameSenderAndType: decisions,
             duplicateOf: context.duplicateOf, hasConflict: context.hasConflict))

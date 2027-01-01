@@ -226,17 +226,21 @@ private func cells(_ text: String, below title: String = "If the checks alone de
 @Test func theSimulatedUserDecidesRightly() throws {
     var user = SimulatedUser()
     user.decide(result(), folders: folders)
-    #expect(user.folders(sender: "autohaus müller", type: "Geheimtyp") == [folders[0].id])
-    #expect(user.folders(sender: "Autohaus Müller", type: "Brief") == [])
+    #expect(user.folders(sender: "autohaus müller", type: "Geheimtyp").confirming == [folders[0].id])
+    #expect(user.folders(sender: "Autohaus Müller", type: "Brief") == .none)
     // Wrong folder and sender: both are corrected.
     user.decide(result(folder: "Behörden", sender: "Müller"), folders: folders)
-    #expect(user.folders(sender: "Autohaus Müller", type: "Geheimtyp") == [folders[0].id, folders[0].id])
-    #expect(user.folders(sender: "Müller", type: "Geheimtyp") == [])
+    #expect(user.folders(sender: "Autohaus Müller", type: "Geheimtyp").confirming == [folders[0].id, folders[0].id])
+    #expect(user.folders(sender: "Müller", type: "Geheimtyp") == .none)
+
+    // A lost umlaut can only speak against filing alone.
+    #expect(user.folders(sender: "Autohaus Muller", type: "Geheimtyp")
+        == EarlierFilings(confirming: [], possible: [folders[0].id, folders[0].id]))
 
     // Any accepted folder is left as it is.
     let either = ExpectedFiling(folders: ["Auto", "Behörden"], senders: ["Amt"], dates: [day], years: [])
     user.decide(result(either, folder: "Behörden", sender: "Amt"), folders: folders)
-    #expect(user.folders(sender: "Amt", type: "Geheimtyp") == [folders[1].id])
+    #expect(user.folders(sender: "Amt", type: "Geheimtyp").confirming == [folders[1].id])
 }
 
 /// Otherwise a mistake would confirm itself.

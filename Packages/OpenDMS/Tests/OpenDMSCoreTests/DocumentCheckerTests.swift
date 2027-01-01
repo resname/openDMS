@@ -17,13 +17,14 @@ private func day(_ iso: String) -> CalendarDate { CalendarDate(iso: iso)! }
 private func input(
     sender: String? = "Musterhaus Versicherung AG", date: CalendarDate? = day("2026-03-14"), referenceYear: Int? = 2025,
     folder: Folder? = insurance, text: String = letter, today: CalendarDate = day("2026-12-31"),
-    earlier: [FolderID] = [], duplicateOf: DocumentID? = nil, hasConflict: Bool = false
+    earlier: [FolderID] = [], similar: [FolderID] = [], duplicateOf: DocumentID? = nil, hasConflict: Bool = false
 ) -> CheckInput {
     let metadata = DocumentMetadata(
         documentType: "Rechnung", sender: sender, date: date, referenceYear: referenceYear, title: "Titel", tags: [])
     return CheckInput(
         suggestion: Suggestion(metadata: metadata, folderName: folder?.path, suggestedFolder: nil),
-        folder: folder, text: text, today: today, sameSenderAndType: earlier, duplicateOf: duplicateOf, hasConflict: hasConflict)
+        folder: folder, text: text, today: today,
+        sameSenderAndType: EarlierFilings(confirming: earlier, possible: earlier + similar), duplicateOf: duplicateOf, hasConflict: hasConflict)
 }
 
 private func reasons(_ input: CheckInput) -> [ReviewReason] { DocumentChecker().reasons(for: input) }
@@ -120,6 +121,9 @@ func tellsStateAndFederalOfficesApart(state: String, federal: String) {
     #expect(reasons(input(earlier: [a, a])) == [.contradictsPastFiling(usualFolder: a)])
     #expect(reasons(input(earlier: [a, b, b])) == [.contradictsPastFiling(usualFolder: b)])
     #expect(reasons(input(earlier: [a, insurance.id])) == [])
+    // Also if the sender was read a little differently.
+    #expect(reasons(input(similar: [a, a])) == [.contradictsPastFiling(usualFolder: a)])
+    #expect(reasons(input(earlier: [a, a], similar: [insurance.id])) == [])
     #expect(reasons(input(earlier: [a, a, a, insurance.id])) == [])
     #expect(reasons(input(earlier: [insurance.id, insurance.id])) == [])
 }

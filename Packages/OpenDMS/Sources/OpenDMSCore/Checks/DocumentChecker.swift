@@ -22,13 +22,12 @@ public struct CheckInput: Sendable {
     /// The whole recognized text, not only the excerpt that the model saw.
     public let text: String
     public let today: CalendarDate
-    /// Where the user filed earlier documents of the same sender and type, one entry per document.
-    public let sameSenderAndType: [FolderID]
+    public let sameSenderAndType: EarlierFilings
     public let duplicateOf: DocumentID?
     public let hasConflict: Bool
 
     public init(
-        suggestion: Suggestion, folder: Folder?, text: String, today: CalendarDate, sameSenderAndType: [FolderID],
+        suggestion: Suggestion, folder: Folder?, text: String, today: CalendarDate, sameSenderAndType: EarlierFilings,
         duplicateOf: DocumentID?, hasConflict: Bool
     ) {
         self.suggestion = suggestion
@@ -110,7 +109,7 @@ public struct DocumentChecker: Sendable {
     /// The folder that the user prefers, if the suggested one was never used. The most common
     /// one, or the first of several equally common ones.
     private func usualFolder(_ input: CheckInput) -> FolderID? {
-        let earlier = input.sameSenderAndType
+        let earlier = input.sameSenderAndType.possible
         guard let folder = input.folder, earlier.count >= thresholds.contradictingFilings, !earlier.contains(folder.id)
         else { return nil }
         let counts = Dictionary(earlier.map { ($0, 1) }, uniquingKeysWith: +)

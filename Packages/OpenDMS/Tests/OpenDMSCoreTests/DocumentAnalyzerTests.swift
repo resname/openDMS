@@ -36,7 +36,7 @@ private func answer(
 
 private func context(
     today: String = "2026-12-31", duplicateOf: DocumentID? = nil, hasConflict: Bool = false,
-    sameSenderAndType: @escaping @Sendable (String, String) -> [FolderID] = { _, _ in [] }
+    sameSenderAndType: @escaping @Sendable (String, String) -> EarlierFilings = { _, _ in .none }
 ) -> AnalysisContext {
     AnalysisContext(
         today: CalendarDate(iso: today)!, duplicateOf: duplicateOf, hasConflict: hasConflict,
@@ -82,8 +82,9 @@ private func analyze(
 
 @Test func passesTheFactsToTheChecks() async throws {
     let other = DocumentID(), usual = FolderID()
-    let habit: @Sendable (String, String) -> [FolderID] = { sender, type in
-        sender == "Musterhaus Versicherung AG" && type == "Rechnung" ? [usual, usual] : []
+    let habit: @Sendable (String, String) -> EarlierFilings = { sender, type in
+        sender == "Musterhaus Versicherung AG" && type == "Rechnung"
+            ? EarlierFilings(confirming: [usual, usual], possible: [usual, usual]) : .none
     }
     let analysis = try await analyze(
         with: ScriptedClassifier(answers: [answer(year: "", folder: "Steuern")]),
@@ -232,13 +233,15 @@ func leavesAnUnreadableFileForReview(error: TextRecognitionError, reason: Review
 }
 
 @Test func knowsWhatTheUserConfirmedBefore() async throws {
-    func isConfirmedKind(_ earlier: [FolderID], folder: String = "Versicherungen") async throws -> Bool {
+    func isConfirmedKind(_ earlier: [FolderID], similar: [FolderID] = [], folder: String = "Versicherungen") async throws -> Bool {
         try await analyze(
-            with: ScriptedClassifier(answers: [answer(folder: folder)]), context: context(sameSenderAndType: { _, _ in earlier })
+            with: ScriptedClassifier(answers: [answer(folder: folder)]),
+            context: context(sameSenderAndType: { _, _ in EarlierFilings(confirming: earlier, possible: earlier + similar) })
         ).isConfirmedKind
     }
     #expect(try await isConfirmedKind([insurance.id, insurance.id]))
     #expect(try await !isConfirmedKind([insurance.id]))
+    #expect(try await !isConfirmedKind([insurance.id, insurance.id], similar: [taxes.id]))
     #expect(try await !isConfirmedKind([insurance.id, insurance.id], folder: "Steuern"))
     #expect(try await !isConfirmedKind([insurance.id, insurance.id], folder: "NONE"))
 }

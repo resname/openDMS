@@ -135,10 +135,14 @@ struct SimulatedUser {
         decisions.append(Decision(metadata: metadata, folder: folder))
     }
 
-    func folders(sender: String, type: String) -> [FolderID] {
+    func folders(sender: String, type: String) -> EarlierFilings {
         let wanted = DocumentMetadata(
             documentType: type, sender: sender, date: nil, referenceYear: nil, title: "", tags: [])
-        return decisions.filter { AutomaticFiling.isSameKind($0.metadata, wanted) }.map(\.folder.id)
+        func folders(_ matches: (DocumentMetadata, DocumentMetadata) -> Bool) -> [FolderID] {
+            decisions.filter { matches($0.metadata, wanted) }.map(\.folder.id)
+        }
+        return EarlierFilings(
+            confirming: folders(AutomaticFiling.isSameKind), possible: folders(AutomaticFiling.isPossiblySameKind))
     }
 
     /// The latest decisions about a sender that the text names. The app will also look for similar
