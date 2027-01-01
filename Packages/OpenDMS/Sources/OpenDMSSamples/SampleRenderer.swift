@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// Draws a text as an A4 page at 2480 × 3508 pixels, like a phone scan.
 ///
-/// The same input always gives the same pixels. Nothing is written to disk.
+/// The same input always gives the same file. Nothing is written to disk.
 public struct SampleRenderer: Sendable {
     public enum Quality: Sendable {
         case clean
@@ -38,8 +38,7 @@ public struct SampleRenderer: Sendable {
         return try Self.jpeg(image, properties: [kCGImagePropertyOrientation: exifOrientation])
     }
 
-    /// Every page is one image, like in a scanned document. The file also contains the time
-    /// of its creation, so only the pages are always the same, not the bytes.
+    /// Every page is one image, like in a scanned document.
     ///
     /// - Parameter textLayer: Invisible text that is put on every page, as scan apps do.
     public func pdf(_ pages: [String], quality: Quality, textLayer: String?) throws -> Data {
@@ -64,7 +63,28 @@ public struct SampleRenderer: Sendable {
             context.endPDFPage()
         }
         context.closePDF()
-        return data as Data
+        return Self.withFixedTime(data as Data)
+    }
+
+    /// Replaces the time of creation and the identifier that is made from it. Both are at the
+    /// end of the file and keep their length.
+    private static func withFixedTime(_ data: Data) -> Data {
+        var data = data
+        guard let dates = data.range(of: Data("/CreationDate".utf8), options: .backwards),
+              let identifier = data.range(of: Data("/ID".utf8), options: .backwards)
+        else { return data }
+        for date in data.ranges(of: Data("(D:".utf8)) where date.lowerBound > dates.lowerBound {
+            data.replaceSubrange(date.upperBound..<date.upperBound + 14, with: Data("20260101000000".utf8))
+        }
+        var isInside = false
+        for index in identifier.upperBound..<data.endIndex {
+            switch data[index] {
+            case UInt8(ascii: "<"): isInside = true
+            case UInt8(ascii: ">"): isInside = false
+            default: if isInside { data[index] = UInt8(ascii: "0") }
+            }
+        }
+        return data
     }
 
     // MARK: Drawing
