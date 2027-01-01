@@ -15,20 +15,23 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     /// What the user has chosen. However it is set, only documents for which there is no reason to ask
     /// are filed alone, see `Analysis.reasonsToAsk`.
     public var filingAlone: FilingAlone
-    /// Whether the measurement showed that the model in use makes few enough mistakes.
-    public var modelPassedMeasurement: Bool
+    /// `ModelDescriptor.id` of all models that made few enough mistakes in the measurement. All of them,
+    /// not only the one in use: the user can choose another model while one answers.
+    public var modelsThatPassed: Set<String>
 
-    public init(filingAlone: FilingAlone = .automatic, modelPassedMeasurement: Bool = false) {
+    public init(filingAlone: FilingAlone = .automatic, modelsThatPassed: Set<String> = []) {
         self.filingAlone = filingAlone
-        self.modelPassedMeasurement = modelPassedMeasurement
+        self.modelsThatPassed = modelsThatPassed
     }
 
-    /// - Parameter confirmedDocuments: See `Store.confirmedFilings`.
-    public func mayFileAlone(confirmedDocuments: Int) -> Bool {
+    /// - Parameters:
+    ///   - confirmedDocuments: See `Store.confirmedFilings`.
+    ///   - modelID: Of the model that has answered.
+    public func mayFileAlone(confirmedDocuments: Int, modelID: String) -> Bool {
         switch filingAlone {
         case .on: true
         case .off: false
-        case .automatic: modelPassedMeasurement && confirmedDocuments >= Self.neededDocuments
+        case .automatic: modelsThatPassed.contains(modelID) && confirmedDocuments >= Self.neededDocuments
         }
     }
 }

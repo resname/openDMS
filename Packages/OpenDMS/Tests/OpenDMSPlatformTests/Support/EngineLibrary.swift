@@ -41,7 +41,7 @@ final class PlainTextRecognizer: TextRecognizer {
 
 /// A model that always answers what the test says.
 final class ModelStub: DocumentClassifier {
-    let descriptor = ModelDescriptor(id: "stub", displayName: "Stub", contextTokens: 4096)
+    let descriptor: ModelDescriptor
     private let answer: @Sendable (ClassificationRequest) async throws -> ClassificationAnswer
     private let problem = Mutex<ClassifierProblem?>(nil)
     private let state = Mutex((requests: [ClassificationRequest](), checks: 0, unloads: 0))
@@ -49,7 +49,11 @@ final class ModelStub: DocumentClassifier {
     var checks: Int { state.withLock { $0.checks } }
     var unloads: Int { state.withLock { $0.unloads } }
 
-    init(_ answer: @escaping @Sendable (ClassificationRequest) async throws -> ClassificationAnswer = { _ in letterAnswer() }) {
+    init(
+        id: String = "stub",
+        _ answer: @escaping @Sendable (ClassificationRequest) async throws -> ClassificationAnswer = { _ in letterAnswer() }
+    ) {
+        descriptor = ModelDescriptor(id: id, displayName: "Stub", contextTokens: 4096)
         self.answer = answer
     }
 

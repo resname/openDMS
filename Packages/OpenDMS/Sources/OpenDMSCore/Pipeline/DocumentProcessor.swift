@@ -64,6 +64,8 @@ public struct DocumentProcessor: Sendable {
         guard let file = try files.entry(at: url), file.fileID == document.fileID || document.reasons.contains(.fileReplaced)
         else { return .changed }
         guard file.isLocal else { return .onlyInICloud }
+        // The user can choose another model at any time, and `ModelManager` stays the same then.
+        let model = classifier.descriptor
         if case .unavailable(let problem) = try await classifier.availability() { return .modelProblem(problem) }
 
         let sha256 = try await files.sha256(of: url)
@@ -81,6 +83,8 @@ public struct DocumentProcessor: Sendable {
         // All of that took time, and it is worth something only for this content.
         guard try files.entry(at: url) == file, try await files.sha256(of: url) == sha256, try files.entry(at: url) == file
         else { return .changed }
+        // Otherwise nobody can say which one has answered.
+        guard classifier.descriptor.id == model.id else { return .changed }
 
         var analyzed = document
         // With `fileReplaced`, it says that the user has not confirmed the file.
@@ -92,18 +96,20 @@ public struct DocumentProcessor: Sendable {
         // The model has seen these paths. The user can rename a folder at any time, so from here on only
         // its ID counts.
         let folder = folders.first { $0.isActive && $0.path == analysis.suggestion?.folderName }?.id
-        analyzed.reasons = kept + (kept.isEmpty ? try reasonsToAsk(analysis, analyzed, folder) : analysis.reasons)
+        analyzed.reasons = kept + (kept.isEmpty ? try reasonsToAsk(analysis, by: model, analyzed, folder) : analysis.reasons)
         analyzed.state = analyzed.reasons.isEmpty ? .pending : .review
-        guard try await save(analyzed, replacing: document, analysis, by: classifier.descriptor) else { return .changed }
+        guard try await save(analyzed, replacing: document, analysis, by: model) else { return .changed }
         guard analyzed.reasons.isEmpty, let folder else { return .review }
-        return try await fileAlone(analyzed, analysis, into: folder)
+        return try await fileAlone(analyzed, analysis, by: model, into: folder)
     }
 
     /// The setting, the decisions of the user and the other documents count as they are now.
-    private func reasonsToAsk(_ analysis: Analysis, _ document: Document, _ folder: FolderID?) throws -> [ReviewReason] {
+    private func reasonsToAsk(
+        _ analysis: Analysis, by model: ModelDescriptor, _ document: Document, _ folder: FolderID?
+    ) throws -> [ReviewReason] {
         let decisions = try earlierDecisions()
         let reasons = analysis.reasonsToAsk(
-            automaticFiling: parts.settings().mayFileAlone(confirmedDocuments: decisions.count))
+            automaticFiling: parts.settings().mayFileAlone(confirmedDocuments: decisions.count, modelID: model.id))
         guard reasons.isEmpty else { return reasons }
         if let known = try knownDocument(like: document.sha256, than: document.id) { return [.duplicate(of: known)] }
         guard let folder, let metadata = document.metadata, let sender = metadata.sender,
@@ -130,7 +136,9 @@ public struct DocumentProcessor: Sendable {
 
     /// The check whether the user has to be asked is repeated in the same step as the move. Between the
     /// answer of the model and the move, the app can wait for other moves, for the file and for the folder.
-    private func fileAlone(_ document: Document, _ analysis: Analysis, into id: FolderID) async throws -> Outcome {
+    private func fileAlone(
+        _ document: Document, _ analysis: Analysis, by model: ModelDescriptor, into id: FolderID
+    ) async throws -> Outcome {
         @Sendable func folder() throws -> Folder? { try store.folders().first { $0.id == id && $0.isActive } }
         let year = document.metadata?.referenceYear.map(String.init)
         @Sendable func move() async throws {
@@ -144,7 +152,7 @@ public struct DocumentProcessor: Sendable {
                 _ = try await parts.filer.perform(document.id, to: target, kind: .filing, trigger: .automatic, undoes: nil) {
                     guard try store.document(document.id) == document, try folder() == current
                     else { throw FilingError.contentChanged }
-                    let reasons = try reasonsToAsk(analysis, document, id)
+                    let reasons = try reasonsToAsk(analysis, by: model, document, id)
                     if !reasons.isEmpty { throw HasToAsk(reasons: reasons) }
                 }
             }
