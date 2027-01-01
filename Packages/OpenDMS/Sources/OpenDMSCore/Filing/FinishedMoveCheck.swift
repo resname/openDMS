@@ -292,7 +292,7 @@ extension JournalEntry {
 
 extension Location {
     /// `nil` if it is not in the library, or not plainly.
-    fileprivate var lastName: String? {
+    var lastName: String? {
         guard case .library(let path) = self else { return nil }
         return RelativePath(path)?.names.last
     }

@@ -41,9 +41,14 @@ private struct Folders {
     }
 
     /// Filing into this folder is refused, and nothing moves.
-    func expectNoFiling(into id: FolderID, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    ///
+    /// - Parameter unconfirmed: There is a folder in its place, but nobody knows if it is this one.
+    func expectNoFiling(
+        into id: FolderID, unconfirmed: Bool = false, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        let error = unconfirmed ? FilingError.folderNotConfirmed(id) : .folderMissing(id)
         let name = "\(UUID()).pdf", document = try await library.addDocument(at: .inbox(name: name)), paths = library.paths()
-        await #expect(throws: FilingError.folderMissing(id), sourceLocation: sourceLocation) {
+        await #expect(throws: error, sourceLocation: sourceLocation) {
             try await services.filer.move(document, to: id, subfolder: nil, name: "y.pdf", kind: .filing, trigger: .user)
         }
         #expect(library.paths() == paths, sourceLocation: sourceLocation)
@@ -55,6 +60,12 @@ private struct Folders {
         _ = try await services.filer.move(document, to: id, subfolder: nil, name: name, kind: .filing, trigger: .user)
         #expect(library.paths().contains("\(path)/\(name)"), sourceLocation: sourceLocation)
     }
+}
+
+extension FolderCheck {
+    fileprivate static let allFound = FolderCheck(missing: [], unchecked: [])
+    fileprivate static func missing(_ ids: FolderID...) -> FolderCheck { FolderCheck(missing: ids, unchecked: []) }
+    fileprivate static func unchecked(_ ids: FolderID...) -> FolderCheck { FolderCheck(missing: [], unchecked: ids) }
 }
 
 private let invalidName = FilingError.store(.other(EINVAL))
@@ -70,7 +81,7 @@ private let invalidName = FilingError.store(.other(EINVAL))
     let file = try library.addFile("Auto/old.pdf"), content = try Data(contentsOf: file)
     let authorities = try folders.id("Behörden")
 
-    try await folders.service.createStarterSet(.german)
+    #expect(try await folders.service.createStarterSet(.german) == [])
 
     let created = Array(try folders.store.folders().dropFirst(2)), starters = StarterSet.folders(.german)
     #expect(created.map(\.path) == starters.map(\.name) && created.map(\.details) == starters.map(\.details))
@@ -80,18 +91,52 @@ private let invalidName = FilingError.store(.other(EINVAL))
     #expect(try library.files.list(library.url).count == 2 + 1 + 9)
     #expect(try folders.id("Behörden") == authorities && Data(contentsOf: file) == content)
     #expect(created.contains { $0.path.unicodeScalars.elementsEqual("Beh\u{F6}rden".unicodeScalars) })
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .allFound)
 
     // A second time, for example after an interruption, adds nothing.
     let before = try folders.store.folders()
-    try await folders.service.createStarterSet(.german)
+    #expect(try await folders.service.createStarterSet(.german) == [])
     #expect(try folders.store.folders() == before)
+}
+
+/// It completes a set that was interrupted, and repairs nothing that the user has changed since.
+@Test func aSecondStarterSetRespectsTheUser() async throws {
+    let folders = try Folders(), library = folders.library
+    _ = try await folders.service.createStarterSet(.german)
+    let removed = try #require(try folders.store.folders().first { $0.path == "Auto" })
+    let deleted = try #require(try folders.store.folders().first { $0.path == "Wohnen" })
+    try await folders.service.deactivate(removed.id)
+    try FileManager.default.removeItem(at: library.url.appending(path: "Wohnen"))
+    let before = try folders.store.folders()
+    #expect(try await folders.service.createStarterSet(.german) == [])
+    #expect(try folders.store.folders() == before)
+    #expect(try library.files.entry(at: library.url.appending(path: "Wohnen")) == nil)
+    #expect(try await folders.service.refresh() == .missing(deleted.id))
+
+    // Another folder has the place of the one that is gone.
+    try library.moveByHand("B", to: "Wohnen")
+    try await folders.service.deactivate(library.a.id)
+    #expect(try await folders.service.refresh() == .missing(deleted.id))
+    try library.moveByHand("Wohnen", to: "B")
+    #expect(try await folders.service.refresh() == .missing(deleted.id))
+    #expect(try await folders.service.createStarterSet(.german) == [])
+    #expect(try library.files.entry(at: library.url.appending(path: "Wohnen")) == nil)
+}
+
+@Test func aFileDoesNotStopTheStarterSet() async throws {
+    let folders = try Folders(), library = folders.library
+    let file = try library.addFile("Bank & Finanzen"), content = try Data(contentsOf: file)
+    for _ in 1...2 {
+        #expect(try await folders.service.createStarterSet(.german) == ["Bank & Finanzen"])
+        #expect(try folders.store.folders().count == 2 + 8)
+    }
+    #expect(try Data(contentsOf: file) == content)
 }
 
 @Test func createsNothingWithoutTheLibrary() async throws {
     let folders = try Folders(), library = folders.library
     try FileManager.default.moveItem(at: library.url, to: library.root.appending(path: "gone"))
-    await #expect(throws: FilingError.store(.notFound)) { try await folders.service.createStarterSet(.english) }
+    await #expect(throws: FilingError.store(.notFound)) { _ = try await folders.service.createStarterSet(.english) }
     await #expect(throws: FilingError.store(.notFound)) { try await folders.service.refresh() }
     #expect(!FileManager.default.fileExists(atPath: library.url.path(percentEncoded: false)))
     #expect(try folders.paths() == ["A", "B"])
@@ -148,7 +193,7 @@ private let invalidName = FilingError.store(.other(EINVAL))
     #expect(library.paths() == ["A/x.pdf"] && library.checksums() == before)
     #expect(try !folders.folder(library.a.id).isActive)
     try await folders.expectNoFiling(into: library.a.id)
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .allFound)
     #expect(try !folders.folder(library.a.id).isActive)
 
     // Added again, it is the same folder, so its documents and what the app has learned stay with it.
@@ -179,7 +224,7 @@ private let invalidName = FilingError.store(.other(EINVAL))
     try library.moveByHand("A", to: path)
     if path != "a" { try await folders.expectNoFiling(into: library.a.id) }
     let after = library.paths()
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .allFound)
     #expect(try folders.paths() == [path, "B", "\(path)/N"])
     #expect(try folders.folder(library.a.id).path.unicodeScalars.elementsEqual(path.precomposedStringWithCanonicalMapping.unicodeScalars))
     try library.expectConsistentIndex(folders.store, ids)
@@ -187,17 +232,62 @@ private let invalidName = FilingError.store(.other(EINVAL))
     try await folders.expectFiling(into: library.a.id, at: path.precomposedStringWithCanonicalMapping)
 }
 
-/// The user renamed the folder and made another one with the old name. Until the app has noticed,
-/// nothing goes into the new one, and it is not renamed.
+/// The user renamed the folder and made another one with the old name. That looks the same as a
+/// restored library, in which an old file ID belongs to another folder. So the user decides.
 @Test func neverTakesANewFolderForTheRenamedOne() async throws {
     let folders = try Folders(), library = folders.library
     try library.moveByHand("A", to: "C")
     try library.addFolder("A")
-    try await folders.expectNoFiling(into: library.a.id)
-    await #expect(throws: FilingError.folderMissing(library.a.id)) { try await folders.service.renameFolder(library.a.id, to: "D") }
-    #expect(try await folders.service.refresh() == [])
-    #expect(try folders.paths() == ["C", "B"])
+    for _ in 1...2 {
+        try await folders.expectNoFiling(into: library.a.id, unconfirmed: true)
+        await #expect(throws: FilingError.folderNotConfirmed(library.a.id)) {
+            try await folders.service.renameFolder(library.a.id, to: "D")
+        }
+        #expect(try await folders.service.refresh() == .unchecked(library.a.id))
+        #expect(try folders.paths() == ["A", "B"])
+    }
+    #expect(try await folders.service.relocate(library.a.id, to: library.url.appending(path: "C")).lost == [])
+    #expect(try await folders.service.refresh() == .allFound)
     try await folders.expectFiling(into: library.a.id, at: "C")
+}
+
+/// A restored library has new file IDs, and an old one can belong to another folder now.
+@Test func doesNotFollowAReusedID() async throws {
+    let folders = try Folders(), library = folders.library
+    try library.addFolder("Holiday")
+    var a = try folders.folder(library.a.id)
+    a.fileID = try folders.id("Holiday")
+    try folders.store.save(a)
+    #expect(try await folders.service.refresh() == .unchecked(a.id))
+    #expect(try folders.folder(a.id) == a)
+    try await folders.expectNoFiling(into: a.id, unconfirmed: true)
+    #expect(try await folders.service.relocate(a.id, to: library.url.appending(path: "A")).folder.fileID == folders.id("A"))
+    #expect(try await folders.service.refresh() == .allFound)
+    try await folders.expectFiling(into: a.id, at: "A")
+}
+
+/// All IDs have shifted by one, so most directories have the old ID of another folder in the list.
+@Test(arguments: [false, true]) func confirmsARestoredLibrary(isReversed: Bool) async throws {
+    let folders = try Folders(), library = folders.library, c = try folders.addFolder("C")
+    let ids = [library.a.id, library.b.id, c.id], new = [4711, try folders.id("A"), try folders.id("B")]
+    for (id, fileID) in zip(ids, new) {
+        var folder = try folders.folder(id)
+        folder.fileID = fileID
+        try folders.store.save(folder)
+    }
+    let before = try folders.store.folders()
+    #expect(try await folders.service.refresh() == FolderCheck(missing: [], unchecked: ids))
+    #expect(try folders.store.folders() == before)
+    var confirmed: [FolderID] = []
+    for id in isReversed ? ids.reversed() : ids {
+        let path = try folders.folder(id).path
+        #expect(try await folders.service.relocate(id, to: library.url.appending(path: path)).lost == [])
+        confirmed.append(id)
+        // The ID of `A` exists nowhere. As soon as no other folder claims what is in its place, that is `A`.
+        if confirmed.contains(library.b.id) { confirmed.append(library.a.id) }
+        #expect(try await folders.service.refresh() == FolderCheck(missing: [], unchecked: ids.filter { !confirmed.contains($0) }))
+    }
+    for (id, path) in zip(ids, ["A", "B", "C"]) { try await folders.expectFiling(into: id, at: path) }
 }
 
 /// Each path leads to the directory of the other one until both are corrected in one step.
@@ -228,6 +318,25 @@ private let invalidName = FilingError.store(.other(EINVAL))
     try await folders.expectFiling(into: library.a.id, at: "B")
 }
 
+/// The user has confirmed `A`, so its ID does not belong to `B` anymore, although `B` has it in the
+/// index, and `C` has the place of `B` now.
+@Test func neverPutsTwoFoldersIntoOneDirectory() async throws {
+    let folders = try Folders(), library = folders.library, c = try folders.addFolder("C")
+    var b = try folders.folder(library.b.id)
+    b.fileID = try folders.id("A")
+    try folders.store.save(b)
+    try FileManager.default.removeItem(at: library.url.appending(path: "B"))
+    try library.moveByHand("C", to: "B")
+    #expect(try await folders.service.refresh() == .unchecked(b.id, c.id))
+    #expect(try folders.paths() == ["A", "B", "C"])
+    try await folders.expectFiling(into: library.a.id, at: "A")
+    try await folders.expectNoFiling(into: b.id)
+    // The user says that `B` is gone.
+    try await folders.service.deactivate(b.id)
+    #expect(try await folders.service.refresh() == .allFound)
+    try await folders.expectFiling(into: c.id, at: "B")
+}
+
 /// The folder inside went its own way, and a new one has its old place.
 @Test func followsANestedFolderOnItsOwn() async throws {
     let folders = try Folders(), library = folders.library, nested = try folders.addFolder("A/N")
@@ -236,7 +345,8 @@ private let invalidName = FilingError.store(.other(EINVAL))
     try library.moveByHand("A", to: "C")
     try library.addFolder("A")
     try library.moveByHand("C/N", to: "A/N")
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .unchecked(library.a.id))
+    #expect(try await folders.service.relocate(library.a.id, to: library.url.appending(path: "C")).lost == [])
     #expect(try folders.paths() == ["C", "B", "A/N", "A/N/M"])
     try library.expectConsistentIndex(folders.store, ids)
 }
@@ -254,12 +364,11 @@ private let invalidName = FilingError.store(.other(EINVAL))
     ]
     try library.moveByHand("A/N", to: "D")
     try library.moveByHand("A", to: "C")
-    #expect(try await folders.service.refresh() == [inner.id])
+    // It is where it was expected.
+    #expect(try await folders.service.refresh() == .allFound)
     #expect(try folders.paths() == ["C", "B", "D", "D/M"])
     #expect(try folders.store.document(ids[0])?.location == .folder(nested.id, path: "x.pdf"))
     try library.expectConsistentIndex(folders.store, ids)
-    // It is where it was expected.
-    #expect(try await folders.service.refresh() == [])
     #expect(try folders.folder(inner.id).fileID == folders.id("D/M"))
 }
 
@@ -278,7 +387,7 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     case .inbox: try library.moveByHand("A", to: "_Inbox/A")
     }
     let before = try folders.store.folders()
-    #expect(try await folders.service.refresh() == [library.a.id])
+    #expect(try await folders.service.refresh() == .missing(library.a.id))
     #expect(try folders.store.folders() == before)
     try await folders.expectNoFiling(into: library.a.id)
     #expect(try folders.store.document(id)?.location == .folder(library.a.id, path: "x.pdf"))
@@ -291,7 +400,7 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     let lost = try await folders.document(in: library.a), kept = try await folders.document(in: library.b, "y.pdf")
     try FileManager.default.moveItem(at: library.url.appending(path: "A"), to: library.root.appending(path: "A"))
     try library.moveByHand("B", to: "A")
-    for _ in 1...2 { #expect(try await folders.service.refresh() == [library.a.id]) }
+    for _ in 1...2 { #expect(try await folders.service.refresh() == .missing(library.a.id)) }
     let gone = try folders.folder(library.a.id)
     #expect(gone.path == "" && !gone.isActive && gone.lostPath == "A")
     #expect(try folders.folder(library.b.id).path == "A")
@@ -300,10 +409,10 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
 
     // It is back, but the app never adds a folder to the list on its own.
     try FileManager.default.moveItem(at: library.root.appending(path: "A"), to: library.url.appending(path: "C"))
-    #expect(try await folders.service.refresh() == [library.a.id])
-    let located = try await folders.service.relocate(library.a.id, to: library.url.appending(path: "C"))
+    #expect(try await folders.service.refresh() == .missing(library.a.id))
+    let located = try await folders.service.relocate(library.a.id, to: library.url.appending(path: "C")).folder
     #expect(try located == folders.folder(library.a.id) && located.path == "C" && located.isActive && located.lostPath == nil)
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .allFound)
     try library.expectConsistentIndex(folders.store, [lost, kept])
 }
 
@@ -315,11 +424,11 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     try library.moveByHand("C", to: "A")
     let d = try folders.addFolder("D")
     try library.moveByHand("D", to: "B")
-    #expect(try await folders.service.refresh() == [library.b.id])
+    #expect(try await folders.service.refresh() == .missing(library.b.id))
     #expect(try folders.folder(c.id).path == "A" && folders.folder(d.id).path == "B")
     #expect(try folders.folder(library.a.id).lostPath == nil && folders.folder(library.b.id).lostPath == "B")
     try await folders.service.deactivate(library.b.id)
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .allFound)
 }
 
 /// iCloud can give a folder a new ID, and the user can create it again. What has the same name and
@@ -329,27 +438,154 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     var a = library.a
     a.fileID = isKnown ? 4711 : nil
     try folders.store.save(a)
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .allFound)
     #expect(try folders.folder(a.id).fileID == folders.id("A"))
     try library.moveByHand("A", to: "C")
-    #expect(try await folders.service.refresh() == [])
+    #expect(try await folders.service.refresh() == .allFound)
     #expect(try folders.paths() == ["C", "B"])
 }
 
-/// Nobody can say if the folder is gone. The others are not held up as long as all are found.
-@Test func changesNothingIfTheSearchIsIncomplete() async throws {
-    let folders = try Folders(), library = folders.library
-    try library.addFolder("Closed")
-    let before = try folders.store.folders()
-    try await library.withoutAccess(to: "Closed") { () async throws in
-        try library.moveByHand("A", to: "B/A")
-        try FileManager.default.moveItem(at: library.url.appending(path: "B"), to: library.root.appending(path: "B"))
-        await #expect(throws: FilingError.store(.accessLost)) { try await folders.service.refresh() }
-        #expect(try folders.store.folders() == before)
-        try FileManager.default.moveItem(at: library.root.appending(path: "B"), to: library.url.appending(path: "B"))
-        #expect(try await folders.service.refresh() == [])
-        #expect(try folders.paths() == ["B/A", "B"])
+// MARK: Folders that cannot be searched
+
+/// What keeps the app from searching everything.
+enum Closed: CaseIterable, Sendable {
+    case withoutAccess, onlyInICloud
+
+    /// Two more folders, which have nothing to do with those in the list.
+    fileprivate func around(_ library: TestLibrary, _ work: () async throws -> Void) async throws {
+        for name in ["Closed", "Closed 2"] { try library.addFolder(name) }
+        switch self {
+        case .withoutAccess: try await library.withoutAccess(to: "Closed", work)
+        case .onlyInICloud:
+            for name in ["Closed", "Closed 2"] { try library.files.makePlaceholder(library.url.appending(path: name)) }
+            try await work()
+            library.files.state.withLock { $0.placeholders = [] }
+        }
     }
+}
+
+/// Nobody can say if the folder is gone, but that does not matter for the others.
+@Test(arguments: Closed.allCases) func takesOverWhatItFoundInAnIncompleteSearch(closed: Closed) async throws {
+    let folders = try Folders(), library = folders.library, a = library.a.id
+    try await closed.around(library) { () async throws in
+        try FileManager.default.removeItem(at: library.url.appending(path: "A"))
+        try library.moveByHand("B", to: "C")
+        for _ in 1...2 {
+            #expect(try await folders.service.refresh() == .unchecked(a))
+            #expect(try folders.paths() == ["A", "C"] && folders.folder(a).isActive)
+        }
+        try await folders.expectFiling(into: library.b.id, at: "C")
+        try await folders.expectNoFiling(into: a)
+    }
+    #expect(try await folders.service.refresh() == .missing(a))
+}
+
+/// The folder is in its place, but with another ID. The own one could be where nobody can look, so
+/// only the user can say that this is the right folder.
+@Test(arguments: Closed.allCases) func confirmsAFolderWithAnotherID(closed: Closed) async throws {
+    let folders = try Folders(), library = folders.library
+    var a = try folders.folder(library.a.id)
+    a.fileID = 4711
+    try folders.store.save(a)
+    try await closed.around(library) { () async throws in
+        #expect(try await folders.service.refresh() == .unchecked(a.id))
+        try await folders.expectNoFiling(into: a.id, unconfirmed: true)
+        await #expect(throws: FilingError.folderNotConfirmed(a.id)) { try await folders.service.renameFolder(a.id, to: "D") }
+        try await folders.expectFiling(into: library.b.id, at: "B")
+        #expect(try folders.folder(a.id) == a)
+
+        let (folder, lost) = try await folders.service.relocate(a.id, to: library.url.appending(path: "A"))
+        #expect(try folder.path == "A" && folder.fileID == folders.id("A") && lost == [])
+        #expect(try await folders.service.refresh() == .allFound)
+        try await folders.expectFiling(into: a.id, at: "A")
+    }
+}
+
+/// The answer of the user is needed, and an open entry would block it. So recovery does not wait, not
+/// even for iCloud.
+@Test(arguments: Closed.allCases) func recoveryDoesNotWaitForAnUnconfirmedFolder(closed: Closed) async throws {
+    let folders = try Folders(), library = folders.library, id = try await library.addDocument()
+    var a = try folders.folder(library.a.id)
+    a.fileID = 4711
+    try folders.store.save(a)
+    try await closed.around(library) { () async throws in
+        let move = try library.plan(id, to: .folder(a.id, path: "x.pdf"))
+        #expect(try await folders.services.recovery.run() == [.leftInPlace(move.id)])
+        #expect(try folders.store.document(id)?.state == .review && library.paths() == ["_Inbox/Scan 1.pdf"])
+        let rename = try folders.store.append(JournalEntry(
+            id: JournalID(), sequence: 0, kind: .folderRename, trigger: .user, documentID: nil, folderID: a.id,
+            source: .library(path: "A"), target: .library(path: "D"), fileID: try folders.id("A"), size: 0, sha256: nil,
+            undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
+        #expect(try await folders.services.recovery.run() == [.leftInPlace(rename.id)])
+        _ = try await folders.service.relocate(a.id, to: library.url.appending(path: "A"))
+        try await folders.expectFiling(into: a.id, at: "A")
+    }
+}
+
+/// `B` has the place of a folder that nobody can look for, and `C` the one of `B`.
+@Test func leavesAFolderThatOthersAreInTheWayOf() async throws {
+    let folders = try Folders(), library = folders.library
+    let c = try folders.addFolder("C"), d = try folders.addFolder("D"), nested = try folders.addFolder("D/N")
+    try library.addFolder("Closed")
+    try await library.withoutAccess(to: "Closed") { () async throws in
+        for name in ["A", "D/N"] { try FileManager.default.removeItem(at: library.url.appending(path: name)) }
+        for (old, new) in [("B", "A"), ("C", "B"), ("D", "E")] { try library.moveByHand(old, to: new) }
+        #expect(try await folders.service.refresh() == .unchecked(library.a.id, library.b.id, c.id, nested.id))
+        #expect(try folders.paths() == ["A", "B", "C", "E", "E/N"])
+        try await folders.expectFiling(into: d.id, at: "E")
+        for id in [library.a.id, library.b.id] { try await folders.expectNoFiling(into: id) }
+        // The error names the folder that has to be settled first.
+        await #expect(throws: FilingError.folderNotConfirmed(library.a.id)) {
+            try await folders.service.relocate(library.b.id, to: library.url.appending(path: "A"))
+        }
+    }
+    #expect(try await folders.service.refresh() == .missing(library.a.id, nested.id))
+    #expect(try folders.paths() == ["", "A", "B", "E", "E/N"])
+}
+
+@Test func namesTheFolderThatIsInTheWay() async throws {
+    let folders = try Folders(), library = folders.library
+    try library.addFolder("P")
+    let nested = try folders.addFolder("P/N")
+    try library.addFolder("Closed")
+    try await library.withoutAccess(to: "Closed") { () async throws in
+        try FileManager.default.removeItem(at: library.url.appending(path: "P"))
+        try library.moveByHand("A", to: "P")
+        #expect(try await folders.service.refresh() == .unchecked(library.a.id, nested.id))
+        await #expect(throws: FilingError.folderNotConfirmed(nested.id)) {
+            try await folders.service.relocate(library.a.id, to: library.url.appending(path: "P"))
+        }
+        #expect(try folders.paths() == ["A", "B", "P/N"])
+        try await folders.service.deactivate(nested.id)
+        #expect(try await folders.service.refresh() == .allFound)
+        #expect(try folders.folder(library.a.id).path == "P")
+    }
+}
+
+/// The folder in the list is itself where nobody can look.
+@Test func refreshesNextToAFolderInsideAClosedOne() async throws {
+    let folders = try Folders(), library = folders.library
+    try library.addFolder("P")
+    let nested = try folders.addFolder("P/N")
+    try library.moveByHand("B", to: "C")
+    try await library.withoutAccess(to: "P") { () async throws in
+        #expect(try await folders.service.refresh() == .unchecked(nested.id))
+        #expect(try folders.paths() == ["A", "C", "P/N"])
+        try await folders.expectFiling(into: library.b.id, at: "C")
+    }
+    #expect(try await folders.service.refresh() == .allFound)
+}
+
+/// Nobody would look for documents in a hidden folder, so the app does not ask iCloud for one.
+@Test func doesNotAskForHiddenFolders() async throws {
+    let folders = try Folders(), library = folders.library
+    for name in [".Trash", "Cloud"] {
+        try library.addFolder(name)
+        try library.files.makePlaceholder(library.url.appending(path: name))
+    }
+    try FileManager.default.removeItem(at: library.url.appending(path: "A"))
+    #expect(try await folders.service.refresh() == .unchecked(library.a.id))
+    #expect(library.files.state.withLock { Set($0.downloads.map(\.lastPathComponent)) } == ["Cloud"])
 }
 
 /// Looking at the whole library takes time and asks iCloud for folders.
@@ -359,30 +595,73 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     try library.files.makePlaceholder(library.url.appending(path: "Other"))
     let power = Power()
     let service = try Folders(library, store: PoweredStore(base: folders.store, power: power)).service
-    #expect(try await service.refresh() == [])
+    #expect(try await service.refresh() == .allFound)
     #expect(library.files.state.withLock { $0.downloads.isEmpty })
     #expect(!power.calls.contains { $0.hasPrefix("finishCheck") })
 }
 
-/// Until recovery has settled a rename of the app, nobody knows which name counts.
-@Test func waitsForRecovery() async throws {
-    let folders = try Folders(), library = folders.library
+/// Until recovery has looked at a rename of the app, nobody knows which name counts. That matters
+/// only for this folder and for what is inside.
+@Test func aRenameThatIsNotCheckedHoldsUpOnlyItsFolder() async throws {
+    let folders = try Folders(), library = folders.library, nested = try folders.addFolder("A/N")
     _ = try await folders.service.renameFolder(library.a.id, to: "C")
     let rename = try #require(try folders.store.entries(after: 0).first)
-    try library.moveByHand("C", to: "A")
-    let restarted = try library.restartedStore(), after = try Folders(library, store: restarted)
-    await #expect(throws: FilingError.unfinished(rename.id)) { try await after.service.refresh() }
-    #expect(try folders.paths() == ["C", "B"])
-    #expect(try await after.services.recovery.run() == [.foundAtOldPlace(rename.id)])
-    #expect(try await after.service.refresh() == [])
+    let after = try Folders(library, store: try library.restartedStore())
+    for (old, new) in [("C", "A"), ("B", "D")] { try library.moveByHand(old, to: new) }
+    await #expect(throws: FilingError.unfinished(rename.id)) {
+        try await after.service.add(name: "A", details: "", subfolderPerYear: false)
+    }
+    #expect(try await after.service.add(name: "New", details: "", subfolderPerYear: false).path == "New")
+    await #expect(throws: FilingError.unfinished(rename.id)) {
+        try await after.service.relocate(library.b.id, to: library.url.appending(path: "A/N"))
+    }
+    #expect(try await after.service.refresh() == .unchecked(library.a.id, nested.id))
+    #expect(try folders.paths() == ["C", "D", "C/N", "New"])
+    try await folders.expectFiling(into: library.b.id, at: "D")
 
+    #expect(try await after.services.recovery.run() == [.foundAtOldPlace(rename.id)])
+    #expect(try await after.service.refresh() == .allFound)
+    #expect(try folders.paths() == ["A", "D", "A/N", "New"])
+}
+
+/// The user knows where the folder is, so recovery does not have to look anymore.
+@Test func locatingAFolderSettlesItsRename() async throws {
+    let folders = try Folders(), library = folders.library
+    _ = try await folders.service.renameFolder(library.a.id, to: "C")
+    let store = try library.restartedStore(), after = try Folders(library, store: store)
+    try library.moveByHand("C", to: "A")
+    #expect(try await after.service.relocate(library.a.id, to: library.url.appending(path: "A")).folder.path == "A")
+    #expect(try store.entriesToCheck().isEmpty)
+    #expect(try await after.services.recovery.run() == [])
+    #expect(try await after.service.refresh() == .allFound)
+}
+
+/// The folder around it cannot be read, so recovery has to leave the rename open.
+@Test func worksNextToARenameThatCannotBeChecked() async throws {
+    let folders = try Folders(), library = folders.library
+    try library.addFolder("P")
+    let nested = try folders.addFolder("P/N")
+    _ = try await folders.service.renameFolder(nested.id, to: "M")
+    let after = try Folders(library, store: try library.restartedStore())
+    try await library.withoutAccess(to: "P") { () async throws in
+        #expect(try await after.services.recovery.run() == [])
+        _ = try await after.service.add(name: "New", details: "", subfolderPerYear: false)
+        _ = try await after.service.relocate(library.a.id, to: library.url.appending(path: "A"))
+        #expect(try await after.service.refresh() == .unchecked(nested.id))
+    }
+    #expect(try await after.services.recovery.run() == [])
+    #expect(try await after.service.refresh() == .allFound)
+}
+
+@Test func waitsForAnInterruptedRename() async throws {
+    let folders = try Folders(), library = folders.library
     let open = try folders.store.append(JournalEntry(
         id: JournalID(), sequence: 0, kind: .folderRename, trigger: .user, documentID: nil, folderID: library.a.id,
         source: .library(path: "A"), target: .library(path: "D"), fileID: try folders.id("A"), size: 0, sha256: nil,
         undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
     await #expect(throws: FilingError.unfinished(open.id)) { try await folders.service.refresh() }
     await #expect(throws: FilingError.unfinished(open.id)) {
-        try await folders.service.add(name: "D", details: "", subfolderPerYear: false)
+        try await folders.service.add(name: "E", details: "", subfolderPerYear: false)
     }
 }
 
@@ -402,7 +681,7 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     try await Task.sleep(for: .milliseconds(50))
     release.yield()
     _ = try await (renamed, updated)
-    #expect(try await missing == [])
+    #expect(try await missing == .allFound)
     #expect(try folders.folder(library.a.id).path == "C" && folders.folder(library.a.id).details == "new")
 }
 
@@ -413,6 +692,7 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     try library.addFolder("_Inbox/Inside")
     try library.addFolder(".hidden")
     try library.addFolder("Invisible")
+    try library.addFolder("Invisible/Inside")
     #expect(chflags(library.url.path(percentEncoded: false) + "Invisible", UInt32(UF_HIDDEN)) == 0)
     try library.addFolder("NONE")
     try library.addFile("File")
@@ -424,6 +704,7 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
         (library.root.appending(path: "Outside"), invalidName), (root, invalidName), (root.appending(path: "../Outside"), invalidName),
         (library.inbox, invalidName), (root.appending(path: "_inbox/Inside"), invalidName),
         (root.appending(path: ".hidden"), invalidName), (root.appending(path: "Invisible"), invalidName),
+        (root.appending(path: "Invisible/Inside"), invalidName),
         (root.appending(path: "NONE"), invalidName),
         (root.appending(path: "File"), .folderMissing(library.a.id)), (root.appending(path: "Link"), .folderMissing(library.a.id)),
         (root.appending(path: "Link/Outside"), .folderMissing(library.a.id)), (root.appending(path: "gone"), .folderMissing(library.a.id)),
@@ -449,7 +730,7 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
     try library.moveByHand("A", to: "C")
     try library.addFolder("A")
     try library.moveByHand("C/M", to: "A/M")
-    #expect(try await folders.service.relocate(library.a.id, to: library.url.appending(path: "C")).path == "C")
+    #expect(try await folders.service.relocate(library.a.id, to: library.url.appending(path: "C")).folder.path == "C")
     #expect(try folders.paths() == ["C", "B", "C/N", "A/M"])
     #expect(try folders.folder(other.id).isActive && folders.folder(library.a.id).fileID == folders.id("C"))
     try library.expectConsistentIndex(folders.store, ids)
@@ -459,7 +740,55 @@ enum Disappearance: CaseIterable, Sendable { case deleted, outside, trash, inbox
 @Test func bringsBackARemovedFolder() async throws {
     let folders = try Folders(), library = folders.library
     try await folders.service.deactivate(library.a.id)
-    #expect(try await folders.service.relocate(library.a.id, to: library.url.appending(path: "a")).path == "A")
+    #expect(try await folders.service.relocate(library.a.id, to: library.url.appending(path: "a")).folder.path == "A")
     #expect(try folders.folder(library.a.id).isActive)
     try await folders.expectFiling(into: library.a.id, at: "A")
+}
+
+/// Folders inside the chosen one, as iCloud leaves them: with new IDs.
+@Test func locatingKeepsTheFoldersInside() async throws {
+    let folders = try Folders(), library = folders.library
+    try library.addFolder("P")
+    let kept = try folders.addFolder("P/N"), gone = try folders.addFolder("P/M"), other = try folders.addFolder("P/O")
+    for (index, var folder) in [kept, gone].enumerated() {
+        folder.fileID = UInt64(4711 + index)
+        try folders.store.save(folder)
+    }
+    let id = try await folders.document(in: kept)
+    try FileManager.default.removeItem(at: library.url.appending(path: "P/M"))
+    try library.moveByHand("P/O", to: "O")
+    let (folder, lost) = try await folders.service.relocate(library.a.id, to: library.url.appending(path: "P"))
+    #expect(folder.path == "P" && lost == [gone.id])
+    #expect(try folders.paths() == ["P", "B", "P/N", "", "O"])
+    #expect(try folders.folder(kept.id).isActive && folders.folder(other.id).isActive && folders.folder(gone.id).lostPath == "P/M")
+    try library.expectConsistentIndex(folders.store, [id], folders: [kept])
+    #expect(try await folders.service.refresh() == .missing(gone.id))
+}
+
+/// Both the old and the new place have a folder with this name, and no ID tells which one is right.
+@Test func locatingTakesUnknownFoldersAlong() async throws {
+    let folders = try Folders(), library = folders.library
+    var nested = try folders.addFolder("A/N")
+    nested.fileID = 4711
+    try folders.store.save(nested)
+    try library.moveByHand("A", to: "C")
+    for path in ["A", "A/N"] { try library.addFolder(path) }
+    #expect(try await folders.service.relocate(library.a.id, to: library.url.appending(path: "C")).lost == [])
+    #expect(try folders.paths() == ["C", "B", "C/N"])
+}
+
+/// The model sees names on one line, so it could not tell these two apart.
+@Test func refusesNamesThatLookTheSame() async throws {
+    let folders = try Folders(), library = folders.library
+    try library.moveByHand("A", to: "My  car ")
+    #expect(try await folders.service.refresh() == .allFound)
+    await #expect(throws: FilingError.nameTaken) { try await folders.service.renameFolder(library.b.id, to: "my car") }
+    try library.addFolder("My CAR")
+    await #expect(throws: FilingError.nameTaken) {
+        try await folders.service.relocate(library.b.id, to: library.url.appending(path: "My CAR"))
+    }
+    #expect(try folders.paths() == ["My  car ", "B"])
+    // The folder itself can get the better name.
+    try FileManager.default.removeItem(at: library.url.appending(path: "My CAR"))
+    #expect(try await folders.service.renameFolder(library.a.id, to: "My car").path == "My car")
 }

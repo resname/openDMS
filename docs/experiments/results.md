@@ -9,7 +9,7 @@ The experiments are described in section 13 of the
 | # | Question | Guide | Status | Date | Result |
 |---|---|---|---|---|---|
 | E1 | Are all scans in iCloud Drive found in time and read completely? | [E1](E1-icloud-inbox.md) | simulated in the VM without iCloud, open with real iCloud | 2026-12-31 | see below |
-| E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,847 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
+| E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,792 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
 | E5 | Does the app keep its folder access after an update? | [E5](E5-folder-access.md) | simulated in the VM, open on the owner's Mac | 2026-12-31 | see below |
 | E7 | Does Qwen run reliably inside the app? | [E7](E7-qwen-in-app.md) | passed in the VM, open on the owner's Mac | 2026-12-31 | see below |
 
@@ -21,23 +21,23 @@ downloads were too slow, the owner and the developer decide together.
 ### E4 in the development VM
 
 `opendms-crashtest` files, corrects, undoes and renames at random with 200 invented files
-in a temporary folder, while the process is killed with `SIGKILL`. Release build, all five
-seeds at the same time, on a virtual M1 Max with 8 cores that also did other work. Repeated
+in a temporary folder, while the process is killed with `SIGKILL`. Release build, one
+seed after the other, on a virtual M1 Max with 8 cores that also did other work. Repeated
 after the last changes to moves, folders and the check of finished moves.
 
 | Seed | Operations | Kills | With an open entry | Lost | Duplicated | Unresolved | Checks | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 1000 | 320 | 269 | 0 | 0 | 0 | 600 | 137 |
-| 2 | 1000 | 363 | 313 | 0 | 0 | 0 | 673 | 148 |
-| 3 | 1000 | 395 | 326 | 0 | 0 | 0 | 741 | 156 |
-| 4 | 1000 | 393 | 329 | 0 | 0 | 0 | 717 | 167 |
-| 5 | 1000 | 376 | 314 | 0 | 0 | 0 | 703 | 152 |
+| 1 | 1000 | 341 | 281 | 0 | 0 | 0 | 644 | 104 |
+| 2 | 1000 | 363 | 306 | 0 | 0 | 0 | 670 | 109 |
+| 3 | 1000 | 391 | 308 | 0 | 0 | 0 | 739 | 115 |
+| 4 | 1000 | 385 | 336 | 0 | 0 | 0 | 707 | 133 |
+| 5 | 1000 | 312 | 253 | 0 | 0 | 0 | 588 | 97 |
 
-Seed 4 is a second run. The first one, with the other four, found nothing wrong either, but it
-had only 206 kills and never interrupted the undo of a folder rename before `done`, so it proved
-too little. The same seed does not kill at the same places twice.
+The same seed does not kill at the same places twice, because that depends on the load of the
+Mac as well. An earlier run of seed 4 had only 206 kills and never interrupted the undo of a
+folder rename before `done`. The test reported that as not proven, and the run was repeated.
 
-"With an open entry" counts the kills that left recovery something to do, 1,551 of 1,847.
+"With an open entry" counts the kills that left recovery something to do, 1,484 of 1,792.
 The others came before the journal entry, after `done`, between two operations, or in
 recovery after it had closed the entry in another way, for example as not moved.
 
@@ -46,18 +46,18 @@ recovery, and while every document is finally undone step by step back to the in
 result of an operation is compared with what was asked for, and everything that recovery
 does and reports with the table in section 6.6 of the design.
 
-**Where the process was killed**, all seeds together. 921 kills came exactly at a fault
-point, 926 after a random time of 0 to 40 ms:
+**Where the process was killed**, all seeds together. 893 kills came exactly at a fault
+point, 899 after a random time of 0 to 40 ms:
 
 | Interrupted | Operations started | After the entry | After a new suffix | After the move | Before `done` | Timed |
 |---|---|---|---|---|---|---|
-| Filing | 1750 | 63 | 116 | 75 | 71 | 230 |
-| Correction | 1356 | 55 | 93 | 59 | 68 | 156 |
-| Undo of a move | 1050 | 43 | 16 | 45 | 49 | 158 |
-| Folder rename | 668 | 24 | – | 14 | 18 | 85 |
-| Undo of a folder rename | 176 | 9 | – | 7 | 14 | 26 |
-| Recovery | – | 27 | – | 26 | 29 | 227 |
-| Between two operations | – | – | – | – | – | 44 |
+| Filing | 1732 | 65 | 106 | 70 | 74 | 222 |
+| Correction | 1355 | 51 | 79 | 55 | 68 | 149 |
+| Undo of a move | 1077 | 43 | 27 | 45 | 44 | 161 |
+| Folder rename | 654 | 25 | – | 13 | 17 | 73 |
+| Undo of a folder rename | 182 | 8 | – | 7 | 12 | 20 |
+| Recovery | – | 25 | – | 33 | 26 | 199 |
+| Between two operations | – | – | – | – | – | 75 |
 
 Every seed interrupted every fault point in every kind of operation at least once. Folders
 never get a suffix. Recovery repeats a move only if its target is free, so it never needed

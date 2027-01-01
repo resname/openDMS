@@ -47,9 +47,11 @@ public protocol Store: Sendable {
 extension Store {
     /// Saves folders with their real paths, all or nothing, and everything inside moves along.
     ///
-    /// - Parameter before: All folders with their old paths.
-    func saveAll(_ folders: [Folder], before: [Folder]) throws {
-        try finishCheck(of: [], notMoved: [], document: nil, folders: folders.innermostFirst(in: before))
+    /// - Parameters:
+    ///   - before: All folders with their old paths.
+    ///   - checked: Finished renames that nobody has to look at anymore.
+    func saveAll(_ folders: [Folder], before: [Folder], checked: [JournalID] = []) throws {
+        try finishCheck(of: checked, notMoved: [], document: nil, folders: folders.innermostFirst(in: before))
     }
 
     /// Goes through the whole journal, newest first.

@@ -510,3 +510,34 @@ func computesTheChecksum(size: Int) async throws {
     // Not in iCloud Drive.
     #expect(throws: FileStoreError.self) { try store.requestDownload(folder.add("a.pdf")) }
 }
+
+/// Only its names are needed, and nobody knows how much iCloud loads if it is asked for a folder. So
+/// the system gets no request, which it would refuse here as it does for the file above.
+@Test func neverRequestsAWholeFolder() throws {
+    let folder = try TestFolder()
+    try store.requestDownload(folder.url)
+}
+
+/// Loading is allowed for the thread that reads the names, and for no other one.
+@Test(.timeLimit(.minutes(1))) func loadsTheNamesInAFolderOnItsOwnThread() async throws {
+    let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+    let (calls, call) = AsyncStream.makeStream(of: (path: String, policy: Int32).self)
+    let (released, release) = AsyncStream.makeStream(of: Void.self), isReleased = DispatchSemaphore(value: 0)
+    let loader = FolderLoader { path in
+        call.yield((path, getiopolicy_np(type, IOPOL_SCOPE_THREAD)))
+        isReleased.wait()
+        release.yield()
+    }
+    let before = getiopolicy_np(type, IOPOL_SCOPE_THREAD)
+    // The same folder waits only once, however often a search asks for it.
+    for _ in 1...3 { loader.load("/a") }
+    var seen = calls.makeAsyncIterator(), done = released.makeAsyncIterator()
+    let first = try #require(await seen.next())
+    #expect(first.path == "/a" && first.policy == IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+    isReleased.signal()
+    await done.next()
+    loader.load("/b")
+    #expect(await seen.next()?.path == "/b")
+    isReleased.signal()
+    #expect(getiopolicy_np(type, IOPOL_SCOPE_THREAD) == before)
+}

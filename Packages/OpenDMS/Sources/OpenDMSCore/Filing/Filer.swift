@@ -11,6 +11,11 @@ public enum FilingError: Error, Equatable {
     /// The document has `ReviewReason.fileReplaced`, and only the user can say that this file is
     /// the document: by filing or correcting it. Nothing was changed.
     case fileNotConfirmed
+    /// There is a folder at the place of this one, but with another file ID. The own one is
+    /// somewhere else, or the library cannot be searched completely. Also if this folder is in the
+    /// way of another one and cannot be looked for. Only the user can say where it is: with
+    /// `FolderService.relocate`, also to the same place. Nothing was changed.
+    case folderNotConfirmed(FolderID)
 }
 
 /// Moments at which a crash test ends the process.
@@ -214,7 +219,8 @@ public actor Filer {
         if new == old { return folder }
         // Also one that is missing on the disk: its documents would seem to be in this folder.
         let isTaken = folders.contains {
-            $0.id != id && RelativePath($0.path) != old && $0.path.lowercased() == new.text.lowercased()
+            $0.id != id && RelativePath($0.path) != old
+                && ($0.path.lowercased() == new.text.lowercased() || ($0.isActive && $0.looksLike(new.text)))
         }
         if isTaken { throw FilingError.nameTaken }
 
@@ -239,12 +245,14 @@ public actor Filer {
         return folder
     }
 
-    /// `nil` if there is no folder at this path, or another one than this.
+    /// `nil` if there is no folder at this path, or the one of another folder in the list.
     private func directory(of folder: Folder, at path: RelativePath, _ folders: [Folder]) throws -> FileEntry? {
         guard let item = try finder.directory(of: folder, at: path, folders) else { return nil }
+        guard let id = folder.fileID, id != item.fileID else { return item }
         // The ID can be new. But if the folder is somewhere else, the user has renamed it and made
         // another one with the old name.
-        if let id = folder.fileID, id != item.fileID, try finder.path(ofFolderWithID: id) != nil { return nil }
+        let (paths, problem) = try finder.paths(ofFoldersWithIDs: [id])
+        guard paths.isEmpty, problem == nil else { throw FilingError.folderNotConfirmed(folder.id) }
         return item
     }
 

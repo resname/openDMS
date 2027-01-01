@@ -108,14 +108,6 @@ struct FileFinder: Sendable {
         return nil
     }
 
-    /// Below the library. As for files, `nil` only after a complete search.
-    func path(ofFolderWithID id: UInt64) throws -> RelativePath? {
-        let (paths, problem) = try paths(ofFoldersWithIDs: [id])
-        if let path = paths[id] { return path }
-        if let problem { throw problem }
-        return nil
-    }
-
     /// Where folders are below the library. One that is hidden, for example in the trash of iCloud
     /// Drive, or in the inbox counts as gone: nobody would look for filed documents there.
     ///
@@ -159,7 +151,8 @@ struct FileFinder: Sendable {
         var problems: [FileStoreError] = []
         var open: [(url: URL, isHidden: Bool)] = []
         func read(_ folder: URL, isHidden: Bool) throws {
-            for item in try list(folder) {
+            // Nobody misses what is in a hidden folder, so that is no reason to load it.
+            for item in try isHidden ? files.list(folder) : list(folder) {
                 found.append((item, isHidden || item.isHidden))
                 if item.isDirectory { open.append((item.url, isHidden || item.isHidden)) }
             }
@@ -228,37 +221,71 @@ struct FileFinder: Sendable {
         return real
     }
 
+    /// True if the folder or one around it is invisible in Finder.
+    func isHidden(_ path: RelativePath) throws -> Bool {
+        try (1...max(path.names.count, 1)).contains { try entry(at: path.prefix($0).url(in: roots.library))?.isHidden == true }
+    }
+
+    /// A folder that is not corrected, with the path where it would be.
+    private typealias Other = (folder: Folder, path: RelativePath, outer: CorrectedFolder?)
+
+    /// - Returns: `outer` is the corrected folder that takes the other one along.
+    private func others(than corrected: [CorrectedFolder], _ folders: [Folder]) -> [Other] {
+        folders.compactMap { folder in
+            guard !corrected.contains(where: { $0.folder.id == folder.id }), let path = RelativePath(folder.path)
+            else { return nil }
+            let outer = corrected.filter { path.rest(after: $0.wrongPath) != nil }
+                .max { $0.wrongPath.names.count < $1.wrongPath.names.count }
+            guard let outer, let rest = path.rest(after: outer.wrongPath) else { return (folder, path, nil) }
+            return (folder, outer.path.appending(rest), outer)
+        }
+    }
+
+    /// The corrected folder that would be at or closest around the place of another one.
+    private func closest(to other: Other, _ corrected: [CorrectedFolder]) -> CorrectedFolder? {
+        corrected.filter { other.path.lowercased.rest(after: $0.path.lowercased) != nil }
+            .max { $0.path.names.count < $1.path.names.count }
+    }
+
+    /// A corrected folder that cannot be saved, because it would displace one of these. `nil` if
+    /// there is none. Moving along with the folder around it displaces nobody.
+    func folder(displacing ids: Set<FolderID>, _ corrected: [CorrectedFolder], _ folders: [Folder]) -> FolderID? {
+        for other in others(than: corrected, folders) where ids.contains(other.folder.id) {
+            let closest = closest(to: other, corrected)
+            if closest?.path.lowercased == other.outer?.path.lowercased { continue }
+            // One of the two is not where the index has it.
+            if let closest, closest.wrongPath != closest.path { return closest.folder.id }
+            return other.outer?.folder.id
+        }
+        return nil
+    }
+
     /// What becomes of the other folders when some get their real paths. The disk shows whose
     /// directory is at a path. Folders inside a corrected one move along. Others that the index has
     /// at or inside a path that belongs to a corrected folder get the path at which their own
     /// directory is. Without one, they leave the list and have no path, because two folders with one
     /// path would mix up their documents.
     ///
-    /// - Throws: If the search for a folder in the list is not complete.
+    /// - Throws: `FilingError.folderNotConfirmed` with a folder in the list that is not at its path
+    ///   anymore, but cannot be looked for everywhere.
     func otherFolders(
         than corrected: [CorrectedFolder], _ folders: [Folder]
     ) throws -> (movedAlong: [Folder], displaced: [Folder]) {
         var certain = corrected.map { (fileID: $0.folder.fileID, path: $0.path) }, displaced: [Folder] = []
-        // Where they would be, and the real path of the folder that takes them along.
-        var others = folders.compactMap { folder -> (folder: Folder, path: RelativePath, outer: RelativePath?)? in
-            guard !corrected.contains(where: { $0.folder.id == folder.id }), let path = RelativePath(folder.path)
-            else { return nil }
-            let outer = corrected.filter { path.rest(after: $0.wrongPath) != nil }
-                .max { $0.wrongPath.names.count < $1.wrongPath.names.count }
-            guard let outer, let rest = path.rest(after: outer.wrongPath) else { return (folder, path, nil) }
-            return (folder, outer.path.appending(rest), outer.path)
+        var others = others(than: corrected, folders)
+        func isDisplaced(_ other: Other) -> Bool {
+            let path = other.path.lowercased, outer = other.outer?.path.lowercased
+            return closest(to: other, corrected)?.path.lowercased != outer
+                || (path != outer && certain.contains { $0.path.lowercased == path })
         }
-        func isDisplaced(_ path: RelativePath, _ outer: RelativePath?) -> Bool {
-            let path = path.lowercased, outer = outer?.lowercased
-            let closest = corrected.map(\.path.lowercased).filter { path.rest(after: $0) != nil }
-                .max { $0.names.count < $1.names.count }
-            return closest != outer || (path != outer && certain.contains { $0.path.lowercased == path })
-        }
-        while let index = others.firstIndex(where: { isDisplaced($0.path, $0.outer) }) {
+        while let index = others.firstIndex(where: isDisplaced) {
             var folder = others.remove(at: index).folder
-            // One that the user removed never holds the others up.
-            let path = try folder.fileID.flatMap { id in
-                folder.isActive ? try self.path(ofFolderWithID: id) : try? self.path(ofFolderWithID: id)
+            var path: RelativePath?
+            if let id = folder.fileID {
+                let (paths, problem) = try paths(ofFoldersWithIDs: [id])
+                path = paths[id]
+                // One that the user removed never holds the others up.
+                if path == nil, problem != nil, folder.isActive { throw FilingError.folderNotConfirmed(folder.id) }
             }
             // The same directory can be in the list twice.
             if let path, !certain.contains(where: { $0.path == path && $0.fileID != folder.fileID }) {

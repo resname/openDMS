@@ -25,4 +25,7 @@ public struct Folder: Codable, Equatable, Sendable {
         self.isActive = isActive
         self.lostPath = lostPath
     }
+
+    /// The model sees names on one line, and most volumes do not distinguish upper and lower case.
+    func looksLike(_ path: String) -> Bool { self.path.onOneLine.lowercased() == path.onOneLine.lowercased() }
 }

@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// `DocumentSafetyTests` makes sure of that.
 public struct CoordinatedFileStore: FileStore {
     private let access = CoordinatedAccess()
+    private let folders = FolderLoader()
     private let renameExclusively: @Sendable (_ source: String, _ target: String) -> Int32
 
     public init() {
@@ -101,7 +102,8 @@ public struct CoordinatedFileStore: FileStore {
     // MARK: Reading
 
     public func requestDownload(_ url: URL) throws {
-        guard try entry(at: url) != nil else { throw FileStoreError.notFound }
+        guard let item = try entry(at: url) else { throw FileStoreError.notFound }
+        if item.isDirectory { return folders.load(try CoordinatedAccess.path(of: url)) }
         do {
             try FileManager.default.startDownloadingUbiquitousItem(at: url)
         } catch {
