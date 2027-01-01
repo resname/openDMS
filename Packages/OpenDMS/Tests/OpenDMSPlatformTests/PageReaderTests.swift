@@ -1,4 +1,6 @@
 import CoreGraphics
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import CoreText
 import CoreVideo
 import Foundation
@@ -11,11 +13,21 @@ import Testing
 private struct Sheet {
     let context: CGContext, size: CGSize
 
-    func write(_ text: String, size type: Double, x: Double, y: Double) {
-        let font = CTFontCreateWithName("Helvetica" as CFString, type, nil)
+    private func line(_ text: String, _ type: Double, _ font: String) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            .init(kCTFontAttributeName as String): CTFontCreateWithName(font as CFString, type, nil),
+        ]))
+    }
+    func width(_ text: String, size type: Double, font: String = "Helvetica") -> Double {
+        CTLineGetTypographicBounds(line(text, type, font), nil, nil, nil)
+    }
+    func write(_ text: String, size type: Double, x: Double, y: Double, font: String = "Helvetica") {
         context.textPosition = CGPoint(x: x, y: size.height - y - type)
-        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(
-            string: text, attributes: [.init(kCTFontAttributeName as String): font])), context)
+        CTLineDraw(line(text, type, font), context)
+    }
+    /// Ends at `right`, like an amount.
+    func write(_ text: String, size type: Double, right: Double, y: Double) {
+        write(text, size: type, x: right - width(text, size: type), y: y)
     }
     func fill(_ rect: CGRect, gray: Double = 0) {
         context.setFillColor(CGColor(gray: gray, alpha: 1))
@@ -108,6 +120,38 @@ func keepsTheRowsOfATable(degrees: Double) async throws {
     #expect(pairs >= 54)
 }
 
+/// At this size, Vision misses only some lines at first. The rest of the table is read again
+/// with them, or its rows fall apart.
+@Test(arguments: [0, 1.2])
+func readsAWholeTableAgain(degrees: Double) async throws {
+    let image = try page(degrees: degrees) { sheet in
+        for row in 0..<50 {
+            let y = 420 + Double(row) * 56
+            sheet.write("\(10 + row % 18).02.2026", size: 38, x: 200, y: y)
+            sheet.write("Kartenzahlung Supermarkt Ref\(100 + row)", size: 38, x: 520, y: y)
+            sheet.write("\(row % 7 + 1).\(200 + row),50", size: 38, right: 2250, y: y)
+        }
+    }
+    let read = try await PageReader().read(image).text
+    let rows = (0..<50).count { read.contains("Ref\(100 + $0)\n\($0 % 7 + 1).\(200 + $0),50") }
+    #expect(rows >= 48, "\(rows) of 50")
+}
+
+/// The points and commas of large amounts look like a broken line.
+@Test func readsALongReceiptInRows() async throws {
+    let image = try page(CGSize(width: 2000, height: 8000)) { sheet in
+        for row in 0..<79 {
+            let y = 100 + Double(row) * 96
+            sheet.write("Ref\(100 + row)", size: 71, x: 40, y: y, font: "Menlo")
+            let amount = "\(row % 7 + 1).\(200 + row * 7),\(10 + row)"
+            sheet.write(amount, size: 71, x: 1960 - sheet.width(amount, size: 71, font: "Menlo"), y: y, font: "Menlo")
+        }
+    }
+    let read = try await PageReader().read(image).text
+    let rows = (0..<79).count { read.contains("Ref\(100 + $0)\n\($0 % 7 + 1).\(200 + $0 * 7),\(10 + $0)") }
+    #expect(rows >= 75, "\(rows) of 79")
+}
+
 private final class Parts: Sendable {
     private let all = Mutex<[CGRect]>([])
     var areas: [CGRect] { all.withLock { $0 } }
@@ -142,6 +186,80 @@ private let letter = (1...30).map { "Dies ist die Zeile \($0) eines ganz gewöhn
     #expect(parts.areas.count > 1 && parts.areas.dropFirst().allSatisfy { $0.minY > 2400 })
 }
 
+private let words = """
+    Die Versicherung beginnt mit dem im Vertrag genannten Zeitpunkt und endet mit Ablauf des Jahres sofern der Beitrag \
+    rechtzeitig gezahlt wurde und keine andere Vereinbarung getroffen worden ist Der Kunde kann den Vertrag innerhalb von \
+    vierzehn Tagen ohne Angabe von Gründen widerrufen Bei Verzug werden Zinsen in gesetzlicher Höhe berechnet und die \
+    Leistung ruht bis zur Zahlung Änderungen der Anschrift sind dem Unternehmen unverzüglich in Textform mitzuteilen
+    """.split(separator: " ").map(String.init)
+
+/// A full page of prose with normal margins.
+private func prose(points: Double, font: String = "Helvetica") throws -> (image: CVPixelBuffer, lines: [String]) {
+    let type = points * 300 / 72
+    var lines: [String] = [], next = 0
+    let image = try page { sheet in
+        for row in 0..<Int(2600 / type / 1.25) {
+            var line = row % 6 == 0 ? "Am \(10 + row % 20).01.2026 \(row % 7 + 1).\(111 + row * 13),\(10 + row) Euro" : ""
+            while sheet.width(line + " " + words[next % words.count], size: type, font: font) < 1950 {
+                line += (line.isEmpty ? "" : " ") + words[next % words.count]
+                next += 1
+            }
+            lines.append(line)
+            sheet.write(line, size: type, x: 250, y: 400 + Double(row) * type * 1.25, font: font)
+        }
+    }
+    return (image, lines)
+}
+
+/// This type is at the limit: Vision reads some of its lines right and garbles others.
+@Test(arguments: [(9, "Helvetica"), (9, "Times New Roman"), (9.36, "Times New Roman")])
+func leavesNoGarbledLinesInABlock(points: Double, font: String) async throws {
+    let (image, lines) = try prose(points: points, font: font)
+    let read = try await PageReader().read(image)
+    let found = Set(read.text.split(separator: "\n").map(String.init))
+    #expect(read.isComplete)
+    let right = lines.count { found.contains($0) }
+    #expect(right * 10 >= lines.count * 9, "\(right) of \(lines.count)")
+}
+
+@Test(arguments: [10, 11, 12], ["Helvetica", "Verdana"])
+func readsAFullPageOfNormalTypeOnlyOnce(points: Double, font: String) async throws {
+    let parts = Parts()
+    let (image, _) = try prose(points: points, font: font)
+    #expect(try await parts.reader().read(image).isComplete)
+    #expect(parts.areas.count == 1)
+}
+
+/// Amounts can be as narrow as a single word.
+@Test(arguments: [(32, 1), (32, 2), (36, 1)], [0, 13, 26])
+func readsColumnsOfShortAmounts(type: (size: Double, digits: Int), offset: Double) async throws {
+    let amounts = (0..<55).map { row in
+        "\(type.digits == 1 ? row % 9 + 1 : (row * 7) % 90 + 10),\(10 + (row * 29) % 90)"
+    }
+    let image = try page { sheet in
+        for (row, amount) in amounts.enumerated() {
+            let y = 250 + Double(row) * type.size * 1.5
+            sheet.write("Artikel Nummer \(1000 + row * 7)", size: type.size, x: 200, y: y)
+            sheet.write(amount, size: type.size, right: 2250 + offset, y: y)
+        }
+    }
+    var found = try await PageReader().read(image).text.split(whereSeparator: \.isWhitespace).map(String.init)
+    let hits = amounts.count { amount in found.firstIndex(of: amount).map { found.remove(at: $0) } != nil }
+    #expect(hits * 10 >= amounts.count * 9, "\(hits) of \(amounts.count)")
+}
+
+/// The general terms beside a letter must not run into its sentences.
+@Test func keepsSmallPrintBesideALetterTogether() async throws {
+    let image = try page { sheet in
+        for row in 0..<13 { sheet.write("Zeile \(100 + row) des Briefes an Sie", size: 44, x: 200, y: 400 + Double(row) * 75) }
+        for row in 0..<30 { sheet.write("Absatz \(200 + row) der allgemeinen Bedingungen", size: 22, x: 1560, y: 400 + Double(row) * 30) }
+    }
+    let read = try await PageReader().read(image)
+    let isLetter = read.text.split(separator: "\n").map { $0.contains("Briefes") }
+    #expect(isLetter.count { $0 } == 13 && isLetter.count { !$0 } >= 29)
+    #expect(zip(isLetter, isLetter.dropFirst()).count { $0 != $1 } == 1, "\(read.text)")
+}
+
 // MARK: What cannot be read
 
 @Test func saysThatAnEmptyPageIsComplete() async throws {
@@ -150,19 +268,108 @@ private let letter = (1...30).map { "Dies ist die Zeile \($0) eines ganz gewöhn
 }
 
 /// Looks like writing, but has no letters.
-@Test(arguments: [1, 2, 20])
-func saysThatWritingWasNotRead(lines: Int) async throws {
-    let image = try page { sheet in
-        for line in 0..<lines {
-            for x in stride(from: 300.0, to: 2000, by: 9) {
-                let height = 6 + (x * 7).truncatingRemainder(dividingBy: 11)
-                sheet.fill(CGRect(x: x, y: 400 + Double(line) * 60, width: 4, height: height + 8))
-            }
+private func drawUnreadable(_ sheet: Sheet, lines: Int, y: Double = 400) {
+    var number: UInt32 = 1
+    for line in 0..<lines {
+        for x in stride(from: 300.0, to: 2000, by: 7) {
+            number = number &* 1_664_525 &+ 1_013_904_223
+            let height = Double(number >> 24) / 20 + 5, top = Double(number >> 16 & 255) / 20
+            sheet.fill(CGRect(x: x, y: y + Double(line) * 60 + top, width: 4, height: height))
         }
     }
-    let written = WrittenLines.find(in: image)
-    #expect(written.count == lines)
+}
+
+@Test(arguments: [1, 2, 20])
+func saysThatWritingWasNotRead(lines: Int) async throws {
+    let image = try page { drawUnreadable($0, lines: lines) }
+    #expect(WrittenLines.find(in: image).count == lines)
     #expect(try await !PageReader().read(image).isComplete)
+}
+
+private func drawLetter(_ sheet: Sheet) {
+    for row in 0..<13 { sheet.write("Zeile \(100 + row) eines gewöhnlichen Briefes", size: 46, x: 250, y: 300 + Double(row) * 80) }
+}
+
+/// Two unread lines do not make a letter unreadable, but a whole block does.
+@Test(arguments: [(2, true), (10, false)])
+func reportsAnUnreadBlock(lines: Int, isComplete: Bool) async throws {
+    let image = try page { sheet in
+        drawLetter(sheet)
+        drawUnreadable(sheet, lines: lines, y: 1800)
+    }
+    #expect(try await PageReader().read(image).isComplete == isComplete)
+}
+
+/// What else is on letters, and looks a little like writing.
+@Test(arguments: ["signature and stamp", "boxes for letters", "comb fields", "picture", "QR code", "checkered paper"])
+func givesNoAlarmFor(name: String) async throws {
+    var number: UInt32 = 7
+    func random(_ range: ClosedRange<Double>) -> Double {
+        number = number &* 1_664_525 &+ 1_013_904_223
+        return range.lowerBound + Double(number >> 12) / Double(UInt32.max >> 12) * (range.upperBound - range.lowerBound)
+    }
+    let image = try page { sheet in
+        let context = sheet.context
+        context.setStrokeColor(CGColor(red: 0.1, green: 0.1, blue: 0.5, alpha: 1))
+        context.setLineWidth(7)
+        switch name {
+        case "signature and stamp":
+            var x = 300.0
+            context.move(to: CGPoint(x: x, y: 1858))
+            while x < 1000 {
+                x += random(15...60)
+                context.addCurve(
+                    to: CGPoint(x: x, y: random(1778...1938)),
+                    control1: CGPoint(x: x + random(-40...40), y: random(1778...1938)),
+                    control2: CGPoint(x: x + random(-40...40), y: random(1778...1938)))
+            }
+            context.strokePath()
+            for inset in [0.0, 60] { context.strokeEllipse(in: CGRect(x: 1500, y: 1500, width: 420, height: 420).insetBy(dx: inset, dy: inset)) }
+            for (index, letter) in "STADTBEISPIELBEHÖRDE".enumerated() {
+                context.saveGState()
+                context.translateBy(x: 1710, y: 1710)
+                context.rotate(by: Double(index) * 0.314)
+                context.translateBy(x: 0, y: 160 - sheet.size.height + 40)
+                sheet.write(String(letter), size: 40, x: 0, y: 0)
+                context.restoreGState()
+            }
+        case "boxes for letters":
+            for row in 0..<12 {
+                let y = 1700 + Double(row) * 110
+                sheet.write("Name", size: 36, x: 250, y: y)
+                for x in stride(from: 600.0, to: 1800, by: 60) {
+                    for edge in [0.0, 55] { sheet.fill(CGRect(x: x, y: y - 10 + edge, width: 53, height: 3)) }
+                    for edge in [0.0, 50] { sheet.fill(CGRect(x: x + edge, y: y - 10, width: 3, height: 55)) }
+                }
+            }
+        case "comb fields":
+            for row in 0..<6 {
+                let y = 2300 + Double(row) * 140
+                sheet.fill(CGRect(x: 250, y: y + 60, width: 1600, height: 3))
+                for x in stride(from: 250.0, to: 1870, by: 58) { sheet.fill(CGRect(x: x, y: y + 35, width: 3, height: 25)) }
+            }
+        case "picture":
+            for _ in 0..<20_000 {
+                sheet.fill(
+                    CGRect(x: random(250...2100), y: random(1500...2700), width: random(4...40), height: random(4...40)),
+                    gray: random(0...1))
+            }
+        case "QR code":
+            let filter = CIFilter.qrCodeGenerator()
+            filter.message = Data(String(repeating: "abcdef0123456789", count: 12).utf8)
+            context.interpolationQuality = .none
+            if let code = filter.outputImage.flatMap({ CIContext().createCGImage($0, from: $0.extent) }) {
+                context.draw(code, in: CGRect(x: 500, y: 300, width: 1400, height: 1400))
+            }
+        default:
+            for y in stride(from: 30.0, to: 3500, by: 59) { sheet.fill(CGRect(x: 0, y: y, width: 2480, height: 3), gray: 0.55) }
+            for x in stride(from: 30.0, to: 2480, by: 59) { sheet.fill(CGRect(x: x, y: 0, width: 3, height: 3508), gray: 0.55) }
+        }
+        drawLetter(sheet)
+    }
+    let read = try await PageReader().read(image)
+    #expect(read.isComplete)
+    #expect(read.text.split(separator: "\n").count { $0.contains("gewöhnlichen") } >= 12)
 }
 
 // MARK: Written lines

@@ -12,7 +12,7 @@ import Vision
 struct PageReader {
     /// As shares of the long side: type that Vision misreads on a whole page, measured by
     /// `WrittenLines`, and the lines that Vision reports for it, which are higher.
-    private static let smallType = 0.0082, smallLine = 0.0115
+    private static let smallType = 0.0088, smallLine = 0.0115
     /// Of the parts, in pixels. They overlap, so that every line is whole in at least one of them,
     /// even if the page is tilted.
     private static let height = 1200.0, overlap = 200.0
@@ -34,36 +34,81 @@ struct PageReader {
     /// has clearly more writing than was read.
     func read(_ image: CVPixelBuffer) async throws -> (text: String, isComplete: Bool) {
         let page = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
-        let long = max(page.width, page.height)
-        var read = try await lines(in: page, of: image, page)
+        let first = try await lines(in: page, of: image, page)
         let written = WrittenLines.find(in: image)
-        let missing = written.filter { line in
+        let missing = Self.missing(in: written, readAs: first, longSide: max(page.width, page.height))
+
+        var read = first
+        for range in Self.ranges(of: missing, on: page) {
+            var new: [ReadLine] = []
+            for part in Self.parts(of: range, with: missing, on: page) {
+                try Task.checkCancellation()
+                new += try await lines(in: part, of: image, page)
+            }
+            // What was read well at first stays.
+            new = Self.withoutRepetitions(new.filter { line in
+                missing.contains { line.covers($0) } || !first.contains { $0.isSame(as: line) }
+            })
+            read = Self.replace(read, with: new, slope: WrittenLines.slope(of: written))
+        }
+        // Shorter pieces do not count, because they can be anything.
+        let certain = written.filter { $0.isText && $0.isFlat && !$0.isShort }
+        let lost = certain.count { line in !read.contains { $0.covers(line) } }
+        let isComplete = read.isEmpty ? written.allSatisfy(\.isShort) : lost < 3 || lost * 100 < certain.count * 15
+        return (read.map(\.text).joined(separator: "\n"), isComplete)
+    }
+
+    /// The lines to read again: what was not read, and whole blocks of small type. Vision reads
+    /// some of their lines right and garbles others, and nobody can tell which.
+    private static func missing(
+        in written: [WrittenLines.Line], readAs read: [ReadLine], longSide: Double
+    ) -> [WrittenLines.Line] {
+        let isMissing = written.map { line in
             let found = read.filter { $0.covers(line) }
             return found.isEmpty
-                || line.height < Self.smallType * long && found.allSatisfy { $0.height < Self.smallLine * long }
+                || line.height < smallType * longSide && found.allSatisfy { $0.height < smallLine * longSide }
         }
-        guard !missing.isEmpty else { return (read.map(\.text).joined(separator: "\n"), true) }
+        guard isMissing.contains(true) else { return [] }
+        return blocks(of: written).flatMap { block -> [WrittenLines.Line] in
+            // Short pieces without a line near them are dirt. Single lines of a table can look
+            // like a picture, for example because of the points in an amount, but not most of them.
+            guard block.contains(where: { !written[$0].isShort }),
+                  block.count(where: { written[$0].isText }) * 2 > block.count
+            else { return [] }
+            let missing = block.filter { isMissing[$0] && written[$0].isText }
+            return (missing.count * 10 >= block.count ? block : missing).map { written[$0] }
+        }
+    }
 
-        var new: [ReadLine] = []
-        for part in Self.parts(with: missing, on: page) {
-            try Task.checkCancellation()
-            new += try await lines(in: part, of: image, page)
+    /// Lines of about the same height that are close to each other or in the same row, as indices.
+    private static func blocks(of lines: [WrittenLines.Line]) -> [[Int]] {
+        let places = lines.map { (bounds: $0.bounds, height: $0.height) }
+        var rest = Set(lines.indices), blocks: [[Int]] = []
+        while let start = rest.popFirst() {
+            var block = [start], next = 0
+            while next < block.count {
+                let a = places[block[next]]
+                let close = rest.filter { index in
+                    let b = places[index], height = max(a.height, b.height)
+                    guard min(a.height, b.height) * 1.35 >= height else { return false }
+                    let distance = max(a.bounds.minY, b.bounds.minY) - min(a.bounds.maxY, b.bounds.maxY)
+                    let isBelow = min(a.bounds.maxX, b.bounds.maxX) > max(a.bounds.minX, b.bounds.minX)
+                    return distance < (isBelow ? height * 1.5 : -height / 2)
+                }
+                rest.subtract(close)
+                block += close
+                next += 1
+            }
+            blocks.append(block)
         }
-        new = Self.withoutRepetitions(new.filter { line in missing.contains { line.covers($0) } })
-        read = read.filter { old in !new.contains { $0.isSame(as: old) } } + new
-        let lost = written.count { line in !read.contains { $0.covers(line) } }
-        // One or two lines on a full page can be a logo or a signature.
-        let isComplete = lost * 10 < written.count || lost < 3 && lost * 2 < written.count
-        return (Self.text(of: read, slope: WrittenLines.slope(of: written)), isComplete)
+        return blocks
     }
 
     // MARK: Parts
 
-    /// Every column on its own: small type with much empty space around it is often lost. The
-    /// gaps between columns are empty, so no word is cut.
-    private static func parts(with lines: [WrittenLines.Line], on page: CGRect) -> [CGRect] {
-        var ranges: [ClosedRange<Double>] = []
-        for bounds in lines.map(\.bounds).sorted(by: { $0.minY < $1.minY }) {
+    /// From top to bottom, with a margin.
+    private static func ranges(of lines: [WrittenLines.Line], on page: CGRect) -> [ClosedRange<Double>] {
+        lines.map(\.bounds).sorted { $0.minY < $1.minY }.reduce(into: []) { ranges, bounds in
             let range = max(bounds.minY - overlap / 2, 0)...min(bounds.maxY + overlap / 2, page.maxY)
             if let last = ranges.last, last.upperBound >= range.lowerBound {
                 ranges[ranges.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
@@ -71,12 +116,17 @@ struct PageReader {
                 ranges.append(range)
             }
         }
-        return ranges.flatMap { range in
-            stride(from: range.lowerBound, to: max(range.upperBound - overlap, range.lowerBound + 1), by: height - overlap)
-                .flatMap { y in
-                    columns(in: CGRect(x: 0, y: y, width: page.width, height: min(height, page.maxY - y)), with: lines)
-                }
-        }
+    }
+
+    /// Every column on its own: small type with much empty space around it is often lost. The
+    /// gaps between columns are empty, so no word is cut.
+    private static func parts(
+        of range: ClosedRange<Double>, with lines: [WrittenLines.Line], on page: CGRect
+    ) -> [CGRect] {
+        stride(from: range.lowerBound, to: max(range.upperBound - overlap, range.lowerBound + 1), by: height - overlap)
+            .flatMap { y in
+                columns(in: CGRect(x: 0, y: y, width: page.width, height: min(height, page.maxY - y)), with: lines)
+            }
     }
 
     private static func columns(in part: CGRect, with lines: [WrittenLines.Line]) -> [CGRect] {
@@ -114,7 +164,7 @@ struct PageReader {
         }
 
         func covers(_ line: WrittenLines.Line) -> Bool {
-            line.parts.count { contains(CGPoint(x: $0.midX, y: $0.midY)) } * 2 > line.parts.count
+            line.parts.count { contains(CGPoint(x: $0.area.midX, y: $0.area.midY)) } * 2 > line.parts.count
         }
 
         /// Whether both show the same writing, or one shows a piece of the other.
@@ -150,9 +200,19 @@ struct PageReader {
         }
     }
 
-    /// Row by row, so that the amount follows what it belongs to.
-    private static func text(of lines: [ReadLine], slope: Double) -> String {
-        // Heights are compared at the left edge of the page.
+    /// Puts new lines in the place of the old ones that they repeat, row by row, so that an amount
+    /// follows what it belongs to. All other lines stay in the order of Vision, so that small print
+    /// does not run into the sentences of the letter beside it.
+    private static func replace(_ old: [ReadLine], with new: [ReadLine], slope: Double) -> [ReadLine] {
+        guard let top = new.map(\.center.y).min() else { return old }
+        let isRepeated = old.map { line in new.contains { $0.isSame(as: line) } }
+        let place = isRepeated.firstIndex(of: true) ?? old.lastIndex { $0.center.y < top }.map { $0 + 1 } ?? 0
+        func kept(_ range: Range<Int>) -> [ReadLine] { range.filter { !isRepeated[$0] }.map { old[$0] } }
+        return kept(0..<place) + rows(of: new, slope: slope) + kept(place..<old.count)
+    }
+
+    private static func rows(of lines: [ReadLine], slope: Double) -> [ReadLine] {
+        // The page can be tilted, so heights are compared at its left edge.
         func y(_ line: ReadLine) -> Double { line.center.y - line.center.x * slope }
         var rows: [[ReadLine]] = []
         for line in lines.sorted(by: { y($0) < y($1) }) {
@@ -162,6 +222,6 @@ struct PageReader {
                 rows.append([line])
             }
         }
-        return rows.flatMap { $0.sorted { $0.start.x < $1.start.x } }.map(\.text).joined(separator: "\n")
+        return rows.flatMap { $0.sorted { $0.start.x < $1.start.x } }
     }
 }
