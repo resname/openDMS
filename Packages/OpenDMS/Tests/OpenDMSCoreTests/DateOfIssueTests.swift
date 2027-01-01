@@ -15,6 +15,9 @@ private func expectOnly(_ right: String, others: [String], in text: String) {
     "Datum: 12.03.2026", "Datum 12.03.2026 Kunde 4711", "Datum\n12.03.2026", "Rechnungsdatum: 12.03.2026", "Rechnungsdatum\n12.03.2026",
     "Kunde 4711 Ausstellungsdatum 12.03.2026", "Erstellt am 12.03.2026", "ausgestellt am: 12.03.2026", "Invoice date: 12 March 2026",
     "Date: 2026-03-12", "Date of issue: March 12, 2026", "Issued on 12/03/2026", "Bonn, 12.03.2026|",
+    "Musterstadt, Donnerstag, 12. März 2026", "Musterstadt, Donnerstag, den 12.03.2026", "Bad Muster, Do., 12.03.2026",
+    "Erstelldatum: 12.03.2026", "Angebotsdatum 12.03.2026", "Abrechnungsdatum: 12.03.2026", "Berichtsdatum: 12.03.2026",
+    "Befunddatum: 12.03.2026", "Mahndatum\n12.03.2026", "Datum: Donnerstag, 12.03.2026", "Tagesdatum: 12.03.2026",
 ])
 func knowsHowADateOfIssueIsMarked(line: String) {
     let text = "Muster GmbH\n\(line)\nIhr Vertrag vom 01.02.2020\nBitte zahlen Sie bis zum 30.03.2026.\n05.05.2025\nHerr Muster, geb. 03.04.1980"
@@ -25,13 +28,35 @@ func knowsHowADateOfIssueIsMarked(line: String) {
 @Test(arguments: [
     "Geburtsdatum: 12.03.2026", "Lieferdatum\n12.03.2026", "Fälligkeitsdatum 12.03.2026", "Leistungsdatum: 12.03.2026",
     "Bestelldatum: 12.03.2026", "Your contract dated 12 March 2026", "Due date: 12 March 2026", "Delivery date\n12 March 2026", "Eingegangen am 12.03.2026",
-    "Freitag, 12.03.2026", "fällig am\n12.03.2026", "Termin: 12.03.2026", "Zahlbar bis: 12.03.2026",
+    "Freitag, 12.03.2026", "Donnerstag, den 12.03.2026", "Mittwoch, 12.03.2026", "Do., 12.03.2026", "Mittwoch, den 12. März 2026",
+    "Ihr Termin, Donnerstag, 12.03.2026", "Nächster Termin in Musterstadt, 12.03.2026", "Thursday, 12 March 2026", "fällig am\n12.03.2026", "Termin: 12.03.2026", "Zahlbar bis: 12.03.2026",
 ])
 func doubtsADateThatIsMarkedAsAnother(line: String) {
     expectOnly("2026-02-01", others: ["2026-03-12"], in: "Muster GmbH\nBonn, 01.02.2026\n\(line)\nVielen Dank")
     if !line.contains("dated") {
         #expect(isDoubtful("2026-03-12", "Muster GmbH\n\(line)\nVielen Dank"), "It is the only date")
     }
+}
+
+/// `Name, date` looks like `Town, date`.
+@Test func doubtsADateOfBirthAfterAName() {
+    let text = "Praxis Muster\nMax Mustermann, 05.11.1984\nIhre Behandlung am 12.03.2026"
+    #expect(isDoubtful("1984-11-05", text))
+    // A letter does not become doubtful because of it.
+    expectOnly("2026-03-12", others: ["1984-11-05"], in: "Praxis Muster\nMax Mustermann, 05.11.1984\nMusterstadt, 12.03.2026")
+    // Nothing in an old letter is much younger, and the end of a contract does not count.
+    #expect(!isDoubtful("1984-11-05", "Bad Muster, 05.11.1984\nIhr Schreiben vom 01.11.1984"))
+    #expect(!isDoubtful("2026-03-12", "Bad Muster, 12.03.2026\nIhr Vertrag läuft bis zum 31.12.2045."))
+}
+
+/// In a table further down, `Datum` is the title of a column.
+@Test func doubtsTheDateOfATable() {
+    let lines = String(repeating: "Muster\n", count: 10)
+    expectOnly("2026-03-12", others: ["2026-02-02"], in: "Praxis\nBonn, 12.03.2026\n\(lines)Datum\n02.02.2026\nBeratung")
+    expectOnly("2026-03-12", others: ["2026-02-02"], in: "Praxis\nRechnung vom 12.03.2026\n\(lines)Datum\n02.02.2026\nBeratung")
+    // Known limit: nothing tells a table at the top from a label. Two dates are doubted, a single one is not.
+    #expect(isDoubtful("2026-02-02", "Praxis\nDatum\n02.02.2026\nBeratung\nBonn, 12.03.2026"))
+    #expect(!isDoubtful("2026-02-02", "Praxis\nDatum\n02.02.2026\nBeratung"))
 }
 
 @Test func takesADateAtTheTopOfALetter() {
