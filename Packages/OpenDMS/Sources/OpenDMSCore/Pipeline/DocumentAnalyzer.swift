@@ -11,7 +11,7 @@ public struct Analysis: Sendable {
     public let reasons: [ReviewReason]
     /// The user has put documents of this sender and type into the suggested folder before.
     public let isConfirmedKind: Bool
-    /// How often the model was asked: 0, 1 or 2 times.
+    /// How often the model was asked, 0 to 3 times.
     public let attempts: Int
     public let duration: Duration
 
@@ -112,8 +112,8 @@ public struct DocumentAnalyzer: Sendable {
         return analysis(pages, suggestion, reasons, isConfirmedKind: isConfirmedKind)
     }
 
-    /// Asks a second time after an unusable answer, in other words, or with half the text if it
-    /// was too long.
+    /// Asks a second time after an unusable answer, in other words. If the text is too long, asks
+    /// with half of it.
     private func suggest(
         for pages: [PageText], folders: [Folder], examples: [FilingExample], attempts: inout Int
     ) async throws -> Suggestion {
@@ -127,15 +127,19 @@ public struct DocumentAnalyzer: Sendable {
 
         let excerpt = Excerpt.make(
             from: pages, maxCharacters: Excerpt.characterBudget(contextTokens: classifier.descriptor.contextTokens))
-        attempts = 1
+        func askWithLessTextIfNeeded(_ instructions: String) async throws -> Suggestion {
+            attempts += 1
+            do {
+                return try await ask(instructions, excerpt)
+            } catch ClassifierError.contextTooLong {
+                attempts += 1
+                return try await ask(instructions, Excerpt.make(from: pages, maxCharacters: excerpt.count / 2))
+            }
+        }
         do {
-            return try await ask(instructions, excerpt)
-        } catch ClassifierError.invalidAnswer {
-            attempts = 2
-            return try await ask(instructions + PromptBuilder.secondTry, excerpt)
-        } catch ClassifierError.contextTooLong {
-            attempts = 2
-            return try await ask(instructions, Excerpt.make(from: pages, maxCharacters: excerpt.count / 2))
+            return try await askWithLessTextIfNeeded(instructions)
+        } catch ClassifierError.invalidAnswer where attempts == 1 {
+            return try await askWithLessTextIfNeeded(instructions + PromptBuilder.secondTry)
         }
     }
 }

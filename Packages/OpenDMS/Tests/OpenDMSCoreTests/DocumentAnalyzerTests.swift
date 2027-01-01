@@ -150,6 +150,21 @@ private func analyze(
     #expect(await never.requests.count == 2)
 }
 
+/// The second question is a little longer than the first.
+@Test func halvesTheExcerptIfOnlyTheSecondQuestionIsTooLong() async throws {
+    let text = String(repeating: letter + "\n", count: 10)
+    let classifier = ScriptedClassifier(answers: [.failure(.invalidAnswer), .failure(.contextTooLong), answer()])
+    let analysis = try await analyze(StubRecognizer(text), with: classifier)
+    #expect(analysis.suggestion != nil && analysis.attempts == 3)
+    let requests = await classifier.requests
+    #expect(requests.map(\.documentText.count) == [text.count, text.count, text.count / 2])
+    #expect(requests[2].instructions == requests[1].instructions)
+
+    let never = ScriptedClassifier(answers: [.failure(.invalidAnswer), .failure(.contextTooLong), .failure(.contextTooLong), answer()])
+    #expect(try await analyze(StubRecognizer(text), with: never).reasons == [.textTooLong])
+    #expect(await never.requests.count == 3)
+}
+
 /// A text shorter than the budget must get shorter as well, or the second try is the first again.
 @Test func halvesAShortTextToo() async throws {
     let text = String(repeating: letter + "\n", count: 10)
