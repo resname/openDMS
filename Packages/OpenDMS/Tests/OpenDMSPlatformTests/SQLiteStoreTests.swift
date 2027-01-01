@@ -271,8 +271,9 @@ private func entry(
 }
 
 @Test func writesThroughToTheDisk() throws {
-    let library = try TestLibrary()
-    let settings = try library.store.database.writeWithoutTransaction { db in
+    let library = try TestLibrary(), store = try SQLiteStore(url: library.databaseURL)
+    defer { try? store.close() }
+    let settings = try store.database.writeWithoutTransaction { db in
         try ["journal_mode", "synchronous", "fullfsync"].map { try String.fetchOne(db, sql: "PRAGMA \($0)") }
     }
     #expect(settings == ["wal", "2", "1"])

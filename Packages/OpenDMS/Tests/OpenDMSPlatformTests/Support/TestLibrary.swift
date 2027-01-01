@@ -17,7 +17,7 @@ final class TestLibrary: Sendable {
     private let seconds = Mutex(0)
 
     var roots: Roots { Roots(library: url, inbox: inbox) }
-    private var databaseURL: URL { root.appending(path: "database/openDMS.sqlite") }
+    var databaseURL: URL { root.appending(path: "database/openDMS.sqlite") }
 
     init(inboxInside: Bool = true) throws {
         url = root.appending(path: "library", directoryHint: .isDirectory)
@@ -25,7 +25,9 @@ final class TestLibrary: Sendable {
         for folder in [url.appending(path: "A"), url.appending(path: "B"), inbox, root.appending(path: "database")] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
-        store = try SQLiteStore(url: root.appending(path: "database/openDMS.sqlite"))
+        let database = root.appending(path: "database/openDMS.sqlite")
+        try Self.emptyDatabase.get().write(to: database)
+        store = try Self.withoutFlushing(SQLiteStore(url: database))
         opened = Mutex([store])
         try store.save(a)
         try store.save(b)
@@ -37,16 +39,32 @@ final class TestLibrary: Sendable {
         try? FileManager.default.removeItem(at: root)
     }
 
+    private static let emptyDatabase = Result {
+        let folder = URL.temporaryDirectory.appending(path: "TestLibrary-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "empty.sqlite")
+        try SQLiteStore(url: file).close()
+        return try Data(contentsOf: file)
+    }
+
+    /// Hundreds of tests start together, and each transaction waited for the disk. That blocked all threads
+    /// of the pool, and tests that measure real time had their turn after a minute. No test can cut the power.
+    private static func withoutFlushing(_ store: SQLiteStore) throws -> SQLiteStore {
+        try store.database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = OFF") }
+        return store
+    }
+
     /// A second connection to the same database, like after a restart.
     func reopenedStore() throws -> SQLiteStore {
-        let store = try SQLiteStore(url: databaseURL)
+        let store = try Self.withoutFlushing(SQLiteStore(url: databaseURL))
         opened.withLock { $0.append(store) }
         return store
     }
 
     /// The Mac was started again, so the moves that are `done` have to be checked.
     func restartedStore() throws -> SQLiteStore {
-        let store = try SQLiteStore(url: databaseURL, bootSession: UUID().uuidString)
+        let store = try Self.withoutFlushing(SQLiteStore(url: databaseURL, bootSession: UUID().uuidString))
         opened.withLock { $0.append(store) }
         return store
     }
