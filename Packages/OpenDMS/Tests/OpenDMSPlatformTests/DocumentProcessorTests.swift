@@ -385,15 +385,17 @@ func waitsIfTheModelRefusesTheDocument(problem: ClassifierProblem) async throws 
 }
 
 @Test func aCancelledAttemptDoesNotCount() async throws {
-    let scene = try await Scene()
+    let scene = try await Scene(), started = AsyncStream.makeStream(of: Never.self)
     let recognizer = PlainTextRecognizer { _, _ in
-        withUnsafeCurrentTask { $0?.cancel() }
+        started.continuation.finish()
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
         // What a cancelled access to a file reports.
         throw TextRecognitionError.notLocal
     }
-    await #expect(throws: CancellationError.self) {
-        try await Task { try await scene.process(scene.library.parts(recognizer: recognizer)) }.value
-    }
+    let work = Task { try await scene.process(scene.library.parts(recognizer: recognizer)) }
+    for await _ in started.stream {}
+    work.cancel()
+    await #expect(throws: CancellationError.self) { try await work.value }
     try scene.expectPending()
 }
 

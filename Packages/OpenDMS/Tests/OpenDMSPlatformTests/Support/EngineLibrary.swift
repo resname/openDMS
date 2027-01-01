@@ -22,16 +22,19 @@ func letterAnswer(
 final class PlainTextRecognizer: TextRecognizer {
     private let before: @Sendable (_ file: URL, _ number: Int) async throws -> Void
     private let isComplete: Bool
+    private let pages: Int?
     private let read = Mutex<[String]>([])
     /// The names of the files that it was asked for.
     var names: [String] { read.withLock { $0 } }
 
     /// - Parameter before: Gets the number of the call, counted from 1.
-    init(isComplete: Bool = true, before: @escaping @Sendable (URL, Int) async throws -> Void = { _, _ in }) {
+    init(isComplete: Bool = true, pages: Int? = nil, before: @escaping @Sendable (URL, Int) async throws -> Void = { _, _ in }) {
         self.isComplete = isComplete
+        self.pages = pages
         self.before = before
     }
 
+    func pageCount(of file: URL) async throws -> Int? { pages }
     func recognize(_ file: URL) async throws -> [PageText] {
         let number = read.withLock { $0.append(file.lastPathComponent); return $0.count }
         try await before(file, number)
@@ -109,6 +112,11 @@ final class TestTime: Sendable {
         wall.withLock { $0.now += seconds; $0.uptime += seconds }
         clock.advance(by: .seconds(seconds))
     }
+    /// The Mac sleeps, so nobody works.
+    func sleep(for seconds: TimeInterval) {
+        wall.withLock { $0.now += seconds }
+        clock.advance(by: .seconds(seconds))
+    }
     /// Somebody sets the clock on the wall.
     func setBack(by seconds: TimeInterval) { wall.withLock { $0.now -= seconds } }
 }
@@ -167,6 +175,23 @@ final class EngineScene: Sendable {
 
     var status: EngineStatus { get async { await engine.currentStatus } }
     var runningMove: JournalEntry? { get async { await filer.runningMove } }
+}
+
+/// Waits for something that takes milliseconds, also if all tests share the Mac.
+func until(_ what: String, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool) async throws {
+    let end = ContinuousClock.now + .seconds(120)
+    while ContinuousClock.now < end {
+        if try await condition() { return }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record("This never happened: \(what)", sourceLocation: sourceLocation)
+}
+
+/// Work that waits until a test opens it, and does not care if it is cancelled.
+final class Gate: Sendable {
+    private let (stream, continuation) = AsyncStream.makeStream(of: Never.self)
+    func open() { continuation.finish() }
+    func wait() async { await Task { for await _ in stream {} }.value }
 }
 
 extension TestLibrary {

@@ -9,6 +9,12 @@ public protocol TextRecognizer: Sendable {
     /// Throws `FileStoreError` only if the file cannot be reached, `CancellationError`, and
     /// `TextRecognitionError` for everything else.
     func recognize(_ file: URL) async throws -> [PageText]
+    /// Decides how long `recognize` may take. `nil` if nobody knows it.
+    func pageCount(of file: URL) async throws -> Int?
+}
+
+extension TextRecognizer {
+    public func pageCount(of file: URL) async throws -> Int? { nil }
 }
 
 public enum TextRecognitionError: Error, Equatable {

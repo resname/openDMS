@@ -23,6 +23,10 @@ public actor Engine {
     private var loop: Task<Void, Never>?
     private var listeners: [Task<Void, Never>] = []
     private var work: Task<DocumentProcessor.Outcome, any Error>?
+    /// What `work` is about, as soon as its attempt is counted.
+    private var attempt: (id: DocumentID, number: Int)?
+    /// Work that took too long and ignores that it was cancelled.
+    private var neverEnding: [DocumentID: DocumentProcessor.Work] = [:]
     private var alarms: Alarms
     private var news: CheckedContinuation<Void, Never>?
     private var hasNews = false
@@ -92,6 +96,9 @@ public actor Engine {
         guard let loop else { return }
         loop.cancel()
         work?.cancel()
+        // At once: the app can end before the work does, and then it would look as if the document had
+        // ended the app.
+        if let attempt { try? parts.store.setAttempts(attempt.number - 1, for: attempt.id) }
         wakeUp()
         await loop.value
     }
@@ -128,7 +135,7 @@ public actor Engine {
 
     /// Everything that the user has to know or decide now. Ask again after each element of `changes`.
     public func notices() async throws -> [Notice] {
-        let notices = try await upkeep.notices(findings)
+        let notices = try await neverEnding.keys.map { .workNeverEnds($0) } + upkeep.notices(findings)
         return isWaitingForMainFolders ? [.waitingForMainFolders] + notices : notices
     }
 
@@ -157,6 +164,7 @@ public actor Engine {
 
     /// True while nothing happens until an alarm rings or something else calls `wakeUp`.
     var isResting: Bool { news != nil || loop == nil }
+    var isStopping: Bool { loop?.isCancelled == true }
     var numberOfAlarms: Int { alarms.count }
 
     private func wakeUp() {
@@ -333,7 +341,7 @@ public actor Engine {
             return nil
         }
         let ready = try parts.store.documents(in: [.pending]).filter { document in
-            findings.ready[document.id] != nil && !alarms.isSet(.document(document.id))
+            findings.ready[document.id] != nil && !alarms.isSet(.document(document.id)) && neverEnding[document.id] == nil
                 && !planned.contains { $0.documentID == document.id }
         }
         // A file that another app keeps costs 30 seconds each time. Several of them would never let
@@ -344,6 +352,15 @@ public actor Engine {
             userAskedNow = false
             failures[.pause] = nil
             show(.idle)
+            return nil
+        }
+        if neverEnding.values.contains(.model) {
+            show(.modelProblem(.notReady))
+            return nil
+        }
+        // Each of them keeps a thread and memory for ever.
+        if neverEnding.count > 1 {
+            show(.waitingForConditions)
             return nil
         }
         if let modelProblem, alarms.isSet(.model) {
@@ -366,14 +383,16 @@ public actor Engine {
 
     private func process(_ id: DocumentID) async throws {
         show(.working(id))
-        let pauses = DocumentProcessor.Pauses(
+        let hooks = DocumentProcessor.Hooks(
+            hasBegun: { [weak self] in await self?.hasBegun(id, $0) },
             beforeText: { [weak self] in await self?.makeRoomForText() },
-            beforeModel: { [weak self] in try await self?.waitForMemory(id) })
+            beforeModel: { [weak self] in try await self?.waitForMemory(id) },
+            neverEnds: { [weak self] in await self?.neverEnds(id, $0, $1) })
         let task = Task(priority: priority) { [processor, classifier] in
-            try await processor.process(id, with: classifier, pauses: pauses)
+            try await processor.process(id, with: classifier, hooks: hooks)
         }
         work = task
-        defer { work = nil }
+        defer { (work, attempt) = (nil, nil) }
         // `stop` can have come before there was anything to cancel.
         if Task.isCancelled { task.cancel() }
         let outcome: DocumentProcessor.Outcome
@@ -417,6 +436,22 @@ public actor Engine {
         case .moveUnfinished:
             mustRecover = true
         }
+    }
+
+    private func hasBegun(_ id: DocumentID, _ number: Int) { attempt = (id, number) }
+
+    private func neverEnds(_ id: DocumentID, _ work: DocumentProcessor.Work, _ rest: Task<Void, Never>) {
+        neverEnding[id] = work
+        Task(priority: priority) { [weak self] in
+            await rest.value
+            await self?.hasEnded(id)
+        }
+    }
+
+    private func hasEnded(_ id: DocumentID) {
+        neverEnding[id] = nil
+        changesBroadcast.send(())
+        wakeUp()
     }
 
     private func waitForModel(_ problem: ClassifierProblem) {

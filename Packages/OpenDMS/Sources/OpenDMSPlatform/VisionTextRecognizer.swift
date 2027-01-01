@@ -38,6 +38,12 @@ public struct VisionTextRecognizer: TextRecognizer {
         return DocumentContent.isPDF(data) ? try await pagesOfPDF(data) : try await pagesOfImage(data)
     }
 
+    @concurrent public func pageCount(of file: URL) async throws -> Int? {
+        let data = try await read(file)
+        if DocumentContent.isPDF(data) { return PDFDocument(data: data)?.pageCount }
+        return CGImageSourceCreateWithData(data as CFData, nil).map { max(Self.pages(of: $0).count, 1) }
+    }
+
     // MARK: PDF
 
     private func pagesOfPDF(_ data: Data) async throws -> [PageText] {
@@ -111,18 +117,20 @@ public struct VisionTextRecognizer: TextRecognizer {
         guard !DocumentContent.isCutOff(data),
               let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0
         else { throw TextRecognitionError.damaged }
-        // Only TIFF has pages. In other formats, further images are versions of the same photo.
-        let isTIFF = CGImageSourceGetType(source) as String? == UTType.tiff.identifier
-        let indices = isTIFF ? Array(0..<CGImageSourceGetCount(source)) : [CGImageSourceGetPrimaryImageIndex(source)]
-
         var pages: [PageText] = [], brake = MemoryBrake()
-        for index in indices {
+        for index in Self.pages(of: source) {
             try Task.checkCancellation()
             let image = try autoreleasepool { try Self.image(index, in: source) }
             let read = try await text(in: image, &brake)
             pages.append(PageText(page: pages.count + 1, text: read.text, source: .ocr, isComplete: read.isComplete))
         }
         return pages
+    }
+
+    /// Only TIFF has pages. In other formats, further images are versions of the same photo.
+    private static func pages(of source: CGImageSource) -> [Int] {
+        let isTIFF = CGImageSourceGetType(source) as String? == UTType.tiff.identifier
+        return isTIFF ? Array(0..<CGImageSourceGetCount(source)) : [CGImageSourceGetPrimaryImageIndex(source)]
     }
 
     /// Upright.

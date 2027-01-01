@@ -417,6 +417,8 @@ Principle: when in doubt, leave the file where it is and say so.
 | The server cannot show where the model runs (`modelLocationUnknown`) | Same |
 | Apple's model refuses an answer | Review |
 | Vision fails, or an error that the app does not know | Try again after 1 and 5 minutes, then review with the reason. The others do not wait |
+| Reading a document takes more than 2 minutes per page or 30 minutes, or an answer more than 10 minutes | Cancel the work, which counts as an attempt: try again after 1 and 5 minutes, then review. The time in which the Mac sleeps does not count |
+| The system or the model ignores that the work was cancelled | Say so. Other documents go on if only one text recognition is stuck. They wait if the model or a second recognition is stuck. Only a new start of the app helps |
 | A document ends the app or the model three times | Review. It is not read again unless it changes |
 | The Mac has too little memory | Unload the model and wait 5 minutes |
 | HTTP model not reachable | Files wait. Retry after 1, 5 and 30 minutes, then hourly |

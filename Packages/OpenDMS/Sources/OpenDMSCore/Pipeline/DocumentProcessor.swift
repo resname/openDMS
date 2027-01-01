@@ -33,25 +33,36 @@ public struct DocumentProcessor: Sendable {
         self.folders = folders
     }
 
-    /// What the engine has to do in between, so that text and model do not share the memory.
-    struct Pauses: Sendable {
+    /// What the engine does in between.
+    struct Hooks: Sendable {
+        /// This attempt was counted.
+        var hasBegun: @Sendable (_ attempt: Int) async -> Void = { _ in }
         var beforeText: @Sendable () async -> Void = {}
         /// After the text was read.
         var beforeModel: @Sendable () async throws -> Void = {}
+        /// The work took too long, and nobody can end it. `rest` ends when it does.
+        var neverEnds: @Sendable (_ work: Work, _ rest: Task<Void, Never>) async -> Void = { _, _ in }
+    }
+
+    enum Work: Sendable {
+        case text, model
+
+        fileprivate var error: any Error { self == .text ? TextRecognitionError.failed : ModelTookTooLong() }
     }
 
     /// - Throws: `CancellationError`, `FileStoreError` if library or inbox is not there, and an error of
     ///   the store if it cannot be used. The document is then `pending` as before.
     func process(
-        _ id: DocumentID, with classifier: any DocumentClassifier, pauses: Pauses = Pauses()
+        _ id: DocumentID, with classifier: any DocumentClassifier, hooks: Hooks = Hooks()
     ) async throws -> Outcome {
         guard let document = try store.document(id), document.state == .pending, document.location.isInInbox,
               let url = parts.roots.url(for: document.location, folders: [])
         else { return .changed }
         let attempt = try store.countAttempt(for: id)
         if attempt > Self.maximumAttempts { return try await review(document, [.processingInterrupted]) }
+        await hooks.hasBegun(attempt)
         do {
-            let outcome = try await work(on: document, at: url, classifier, pauses)
+            let outcome = try await work(on: document, at: url, classifier, hooks)
             switch outcome {
             case .filed, .review, .failed, .moveUnfinished: break
             case .changed, .onlyInICloud, .heldByOtherApp, .modelProblem: try store.setAttempts(attempt - 1, for: id)
@@ -65,22 +76,23 @@ public struct DocumentProcessor: Sendable {
     // MARK: Reading and asking
 
     private func work(
-        on document: Document, at url: URL, _ classifier: any DocumentClassifier, _ pauses: Pauses
+        on document: Document, at url: URL, _ classifier: any DocumentClassifier, _ hooks: Hooks
     ) async throws -> Outcome {
         guard let file = try files.entry(at: url), file.fileID == document.fileID || document.reasons.contains(.fileReplaced)
         else { return .changed }
         guard file.isLocal else { return .onlyInICloud }
         // The user can choose another model at any time, and `ModelManager` stays the same then.
         let model = classifier.descriptor
+        let classifier = Limited(base: classifier, processor: self, hooks: hooks)
         if case .unavailable(let problem) = try await classifier.availability() { return .modelProblem(problem) }
 
         let sha256 = try await files.sha256(of: url)
-        await pauses.beforeText()
+        await hooks.beforeText()
         // All of it before the model, because both need gigabytes to work, and because the examples depend
         // on the text.
-        let text = try await ReadText(url, parts.recognizer)
+        let text = try await ReadText { try await recognize(url, hooks) }
         try Task.checkCancellation()
-        try await pauses.beforeModel()
+        try await hooks.beforeModel()
         let folders = try store.folders(), decisions = try earlierDecisions()
         let known = try knownDocument(like: sha256, than: document.id)
         let analysis = try await DocumentAnalyzer(recognizer: text, classifier: classifier, checker: DocumentChecker()).analyze(
@@ -110,6 +122,33 @@ public struct DocumentProcessor: Sendable {
         guard analyzed.reasons.isEmpty, let folder else { return .review }
         return try await fileAlone(analyzed, analysis, by: model, into: folder)
     }
+
+    // MARK: Time
+
+    private static let timeForPage: TimeInterval = 2 * 60, mostForText: TimeInterval = 30 * 60
+    fileprivate static let timeForAnswer: TimeInterval = 10 * 60
+
+    private func recognize(_ url: URL, _ hooks: Hooks) async throws -> [PageText] {
+        let recognizer = parts.recognizer
+        let pages = try await limited(Self.timeForPage, .text, hooks) { try? await recognizer.pageCount(of: url) }
+        let limit = pages.map { min(Self.timeForPage * Double(max($0, 1)), Self.mostForText) } ?? Self.mostForText
+        return try await limited(limit, .text, hooks) { try await recognizer.recognize(url) }
+    }
+
+    /// One file must not keep the others waiting for ever.
+    fileprivate func limited<Value: Sendable>(
+        _ limit: TimeInterval, _ work: Work, _ hooks: Hooks, _ run: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        do {
+            return try await TimeLimit(clock: parts.clock, uptime: parts.uptime).run(limit, run)
+        } catch let error as TimeLimit.Exceeded {
+            if let rest = error.rest { await hooks.neverEnds(work, rest) }
+            try Task.checkCancellation()
+            throw work.error
+        }
+    }
+
+    // MARK: Deciding
 
     /// The setting, the decisions of the user and the other documents count as they are now.
     private func reasonsToAsk(
@@ -241,7 +280,7 @@ public struct DocumentProcessor: Sendable {
                 try? takeBack()
                 throw error
             }
-        case ClassifierError.unavailable(.unreachable):
+        case ClassifierError.unavailable(.unreachable), is ModelTookTooLong:
             // It was there a moment ago. The document can be why it is not anymore.
             reason = .processingInterrupted
         case ClassifierError.unavailable(let problem):
@@ -291,6 +330,24 @@ public struct DocumentProcessor: Sendable {
     }
 }
 
+private struct ModelTookTooLong: Error {}
+
+/// A model whose every answer has a time limit.
+private struct Limited: DocumentClassifier {
+    let base: any DocumentClassifier
+    let processor: DocumentProcessor
+    let hooks: DocumentProcessor.Hooks
+    var descriptor: ModelDescriptor { base.descriptor }
+
+    func availability() async throws -> ClassifierAvailability {
+        try await processor.limited(DocumentProcessor.timeForAnswer, .model, hooks) { try await base.availability() }
+    }
+    func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer {
+        try await processor.limited(DocumentProcessor.timeForAnswer, .model, hooks) { try await base.classify(request) }
+    }
+    func unload() async { await base.unload() }
+}
+
 /// It would be filed alone, but at the last moment there is a reason to ask the user.
 private struct HasToAsk: Error { let reasons: [ReviewReason] }
 
@@ -303,9 +360,9 @@ private struct ReadText: TextRecognizer {
     var whole: String { ((try? result.get()) ?? []).map(\.text).joined(separator: "\n") }
 
     /// Throws only what says nothing about the content.
-    init(_ file: URL, _ recognizer: any TextRecognizer) async throws {
+    init(_ read: () async throws -> [PageText]) async throws {
         do {
-            result = .success(try await recognizer.recognize(file))
+            result = .success(try await read())
         } catch let error as TextRecognitionError where error == .damaged || error == .passwordProtected {
             result = .failure(error)
         }

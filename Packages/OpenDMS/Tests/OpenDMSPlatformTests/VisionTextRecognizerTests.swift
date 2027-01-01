@@ -141,6 +141,16 @@ func limitsTheSizeOfImages(type: UTType, height: Int, limit: Int) async throws {
     #expect(pages[0].text.contains("Schilddrüsenunterfunktion") && pages[1].text.contains("Jahresabrechnung"))
 }
 
+/// Decides how long the recognition may take, and needs no Vision.
+@Test func countsPages() async throws {
+    let texts = try [sample("arzt").text, sample("strom").text]
+    func count(_ data: Data) async throws -> Int? { try await VisionTextRecognizer { _ in data }.pageCount(of: URL(filePath: "/a")) }
+    #expect(try await count(renderer.pdf(texts, quality: .clean, textLayer: nil)) == 2)
+    #expect(try await count(image(.tiff, texts)) == 2)
+    #expect(try await count(image(.png, [texts[0]])) == 1)
+    #expect(try await count(Data("%PDF-".utf8)) == nil)
+}
+
 /// Without a white page behind it, black text on nothing is black on black.
 @Test(.usesVision) func readsAnImageWithoutBackground() async throws {
     let context = try #require(CGContext(

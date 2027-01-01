@@ -7,15 +7,6 @@ import Testing
 /// Whether a document may be filed without the user is decided at the moment of its move. What the user
 /// does before that always counts.
 
-private func until(_ what: String, _ condition: () async throws -> Bool) async throws {
-    let end = ContinuousClock.now + .seconds(120)
-    while ContinuousClock.now < end {
-        if try await condition() { return }
-        try await Task.sleep(for: .milliseconds(5))
-    }
-    Issue.record("This never happened: \(what)")
-}
-
 private func decision(_ document: Document, _ folder: FolderID) throws -> Decision {
     Decision(
         documentID: document.id, folderID: folder, metadata: try #require(document.metadata), folderCorrect: false,
