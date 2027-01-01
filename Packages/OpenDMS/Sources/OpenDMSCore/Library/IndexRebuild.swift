@@ -19,9 +19,10 @@ public struct RebuildReport: Equatable, Sendable {
     public internal(set) var replacement: DatabaseReplacement?
 
     /// Whether the moves from before the replacement are known. If not, none of them can be undone.
+    /// Says only what the user has not read yet, so it is true again after `confirmReplacement`.
     public var hasUndoHistory: Bool { !isHistoryLost }
     /// Whether it is known what the user had confirmed before the replacement. If not, the app files
-    /// nothing alone until enough documents are confirmed again.
+    /// nothing alone until enough documents are confirmed again. True again like `hasUndoHistory`.
     public var hasConfirmedFilings: Bool { !isHistoryLost }
     private var isHistoryLost: Bool { replacement.map { $0.cause != .damagedSearchIndex } ?? false }
 }
