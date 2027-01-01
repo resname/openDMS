@@ -210,7 +210,7 @@ One document is processed at a time.
 
 ### 6.1 Detecting files
 
-File events only trigger a scan. The scan of the inbox is the source of truth, because events can be missed while the Mac sleeps or the app is closed. A scan runs at launch, after wake, after a file event and every 10 minutes.
+File events only trigger a scan. The scan of the inbox is the source of truth, because events can be missed while the Mac sleeps or the app is closed. A scan runs at launch, after wake, after a file event and every 10 minutes. After each scan, one document has its turn, so that an inbox that changes all the time does not keep the others waiting.
 
 A file is ready when all of these hold:
 
@@ -408,7 +408,8 @@ Principle: when in doubt, leave the file where it is and say so.
 |---|---|
 | File is still uploading or only a placeholder | Wait, request the download, show "waiting for iCloud" after 10 minutes |
 | No internet connection | Same. Files already on the Mac are processed |
-| Another app keeps a file, or changes it again and again | Wait and look again, process the others. Show it after 10 minutes |
+| Another app keeps a file, or changes it again and again | Wait and look again, process the others. Each scan waits for one such file at most, and the same file is asked again after 1, 5 and 30 minutes, then hourly. Show it after 10 minutes, also if every save makes a new file with the same name |
+| A document is gone from the inbox, but not every folder can be searched for it | Keep looking, and show it after 10 minutes |
 | File disappears during processing | Drop the job, no error message |
 | File changes during processing | Compare checksum before the move, start over |
 | Damaged or password-protected PDF | Review, with the reason |

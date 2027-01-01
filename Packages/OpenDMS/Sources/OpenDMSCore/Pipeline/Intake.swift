@@ -10,6 +10,10 @@ struct Intake: Sendable {
         var secondNames: [SecondName] = []
         /// Nobody can say now whose files these are. The next scan tries again.
         var unclear: [FileEntry] = []
+        /// Here, documents should be, but not all folders could be searched for them.
+        var lost: [URL] = []
+        /// When to look again for what could not be read now, in seconds.
+        var nextCheck: TimeInterval?
     }
 
     /// Another name of a file that is a document already, here or in the library.
@@ -23,8 +27,11 @@ struct Intake: Sendable {
     private let roots: Roots
     private let filer: Filer
     private let now: @Sendable () -> Date
+    private let uptime: @Sendable () -> TimeInterval
     /// Files with the checksum that they had in exactly this version.
     private var checksums: [URL: (file: FileEntry, sha256: String)] = [:]
+    /// Files that another app keeps, and the uptime of the next attempt.
+    private var held: [URL: (file: FileEntry, failures: Int, next: TimeInterval)] = [:]
 
     init(_ parts: EngineParts) {
         store = parts.store
@@ -32,16 +39,19 @@ struct Intake: Sendable {
         roots = parts.roots
         filer = parts.filer
         now = parts.now
+        uptime = parts.uptime
     }
 
     /// - Throws: `FilingError`, or an error of the store. Nothing is lost then, and the next scan does
     ///   the rest.
     mutating func take(_ scan: ScanResult) async throws -> Findings {
-        try await readChecksums(of: scan.ready)
-        return try await filer.exclusively { [self] in
+        let nextCheck = try await readChecksums(of: scan.ready)
+        var findings = try await filer.exclusively { [self] in
             var pass = try pass(checksums.mapValues(\.sha256))
             return try pass.run(scan)
         }
+        findings.nextCheck = nextCheck
+        return findings
     }
 
     /// Shows files as documents that wait for iCloud.
@@ -60,27 +70,39 @@ struct Intake: Sendable {
     }
 
     /// Finds out whether files that nobody will read again were edited. Not inside `Filer.exclusively`,
-    /// because it takes time.
-    private mutating func readChecksums(of ready: [FileEntry]) async throws {
-        checksums = checksums.filter { url, known in ready.contains { $0.url == url && $0 == known.file } }
+    /// because it takes time: 30 seconds for each file that another app keeps. So there is only one such wait
+    /// in each scan, and everything else has its turn before the same file is tried again.
+    ///
+    /// - Returns: In how many seconds it has to go on. `nil` if it is done.
+    private mutating func readChecksums(of ready: [FileEntry]) async throws -> TimeInterval? {
+        func isSame(_ url: URL, _ file: FileEntry) -> Bool { ready.contains { $0.url == url && $0 == file } }
+        checksums = checksums.filter { isSame($0, $1.file) }
+        held = held.filter { isSame($0, $1.file) }
         let documents = try store.documents(in: [.review, .leftInInbox])
-        for entry in ready where checksums[entry.url] == nil {
+        let unknown = try ready.filter { entry in
+            guard checksums[entry.url] == nil else { return false }
             let owner = try store.document(fileID: entry.fileID)
             let atPlace = owner == nil ? documents.first { $0.location == .inbox(name: entry.composedName) } : nil
-            guard let document = owner ?? atPlace, document.state != .pending,
-                  document.sha256 != nil, document.size == entry.size
-            else { continue }
+            guard let document = owner ?? atPlace else { return false }
+            return document.state != .pending && document.sha256 != nil && document.size == entry.size
+        }
+        func next(_ entry: FileEntry) -> TimeInterval { held[entry.url]?.next ?? -.infinity }
+        var due = unknown.filter { next($0) <= uptime() }.sorted { next($0) < next($1) }[...]
+        while let entry = due.popFirst() {
             do {
                 let sha256 = try await files.sha256(of: entry.url)
                 if try files.entry(at: entry.url) == entry { checksums[entry.url] = (entry, sha256) }
+                held[entry.url] = nil
             } catch FileStoreError.notLocal {
                 try Task.checkCancellation()
-                // It waits 30 seconds for each file that another app keeps.
-                return
+                let failures = (held[entry.url]?.failures ?? 0) + 1
+                held[entry.url] = (entry, failures, uptime() + RetrySchedule.delay(afterFailures: failures) / .seconds(1))
+                break
             } catch is FileStoreError {
                 continue
             }
         }
+        return due.isEmpty ? held.values.map { $0.next - uptime() }.min() : 0
     }
 }
 
@@ -289,7 +311,7 @@ struct IntakePass {
                 // Throws if it is not certain that it is gone.
                 try follow(document, to: try finder.file(withID: document.fileID))
             } catch is FileStoreError {
-                continue
+                findings.lost.append(url)
             }
         }
     }

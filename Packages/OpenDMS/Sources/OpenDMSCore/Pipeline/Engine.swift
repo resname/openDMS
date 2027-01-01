@@ -35,6 +35,8 @@ public actor Engine {
     private var memoryIsBack: AsyncStream<Never>.Continuation?
 
     private var mustRecover = false, mustCheckFolders = false, mustScan = false
+    /// The last step was a scan.
+    private var hasScanned = false
     private var userAskedNow = false
     private var modelProblem: ClassifierProblem?
     /// How often something failed in a row.
@@ -248,13 +250,13 @@ public actor Engine {
         } else if mustCheckFolders {
             mustCheckFolders = false
             try await checkFolders()
-        } else if mustScan {
-            mustScan = false
+        } else if mustScan, !hasScanned {
+            (mustScan, hasScanned) = (false, true)
             try await scan()
-        } else if let document = try nextDocument() {
-            try await process(document)
         } else {
-            return mustRecover
+            // After each scan, a document has its turn, also if something happens in the inbox all the time.
+            hasScanned = false
+            if let document = try nextDocument() { try await process(document) } else { return mustRecover || mustScan }
         }
         return true
     }
@@ -331,11 +333,11 @@ public actor Engine {
         findings = try await intake.take(result)
         isWaitingForMainFolders = false
         let held = findings.ready.filter { failures[.document($0.key), default: 0] > 0 }
-        let overdue = try waitingList.update(result, otherApp: Array(held.values), unclear: findings.unclear, now)
+        let overdue = try waitingList.update(result, otherApp: Array(held.values), findings, now)
         if !overdue.isEmpty { try await intake.showWaiting(overdue) }
         // The date can be over, or wrong because somebody has set the clock.
-        let pause = result.nextCheck.map { $0.timeIntervalSince(now) } ?? 10 * 60
-        setAlarm(.scan, .seconds(min(max(pause, 1), 10 * 60)))
+        let pauses = [result.nextCheck?.timeIntervalSince(now), findings.nextCheck, 10 * 60].compactMap(\.self)
+        setAlarm(.scan, .seconds(max(pauses.min() ?? 0, 1)))
     }
 
     /// Also says why nothing happens if there are documents, but none can be processed now.
@@ -355,6 +357,8 @@ public actor Engine {
         func count(_ document: Document) -> Int { failures[.document(document.id)] ?? 0 }
         let waiting = ready.min { count($0) < count($1) }
         guard let waiting else {
+            // What happens now can bring new ones.
+            if mustScan { return nil }
             userAskedNow = false
             failures[.pause] = nil
             show(.idle)
