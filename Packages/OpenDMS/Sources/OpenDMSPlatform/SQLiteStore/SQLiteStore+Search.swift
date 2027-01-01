@@ -6,16 +6,33 @@ import OpenDMSCore
 extension SQLiteStore {
     // MARK: Text and search
 
-    public func saveText(_ pages: [PageText], for id: DocumentID) throws {
+    public func saveText(_ pages: [PageText], for id: DocumentID) throws { try write { try Self.saveText(pages, for: id, $0) } }
+
+    static func saveText(_ pages: [PageText], for id: DocumentID, _ db: Database) throws {
+        try db.execute(sql: "DELETE FROM document_text WHERE document_id = ?", arguments: [id.rawValue.uuidString])
+        for page in pages {
+            try insert(into: "document_text", [
+                "document_id": id.rawValue.uuidString, "page": page.page, "text": page.text, "source": page.source.rawValue,
+            ], db)
+        }
+        try index(id, db)
+    }
+
+    public func saveWithoutText(_ document: Document) throws {
         try write { db in
-            try db.execute(sql: "DELETE FROM document_text WHERE document_id = ?", arguments: [id.rawValue.uuidString])
-            for page in pages {
-                try Self.insert(into: "document_text", [
-                    "document_id": id.rawValue.uuidString, "page": page.page, "text": page.text,
-                    "source": page.source.rawValue,
-                ], db)
-            }
-            try Self.index(id, db)
+            try Self.save(document, db)
+            try Self.saveText([], for: document.id, db)
+        }
+    }
+
+    public func documentsWithoutText(after last: DocumentID?, limit: Int) throws -> [Document] {
+        try read { db in
+            try Self.documents(db, """
+                WHERE state IN ('filed', 'review') AND location_kind != 'inbox'
+                    AND id NOT IN (SELECT document_id FROM document_text)
+                    AND number > ifnull((SELECT number FROM document WHERE id = ?), 0)
+                ORDER BY number LIMIT ?
+                """, [last?.rawValue.uuidString, limit])
         }
     }
 
@@ -24,8 +41,12 @@ extension SQLiteStore {
             try Row.fetchAll(
                 db, sql: "SELECT * FROM document_text WHERE document_id = ? ORDER BY page",
                 arguments: [id.rawValue.uuidString]
-            ).map { PageText(page: try $0.value("page"), text: try $0.value("text"), source: try $0.value("source")) }
+            ).map(Self.page)
         }
+    }
+
+    static func page(_ row: Row) throws -> PageText {
+        PageText(page: try row.value("page"), text: try row.value("text"), source: try row.value("source"))
     }
 
     public func search(_ query: String, limit: Int) async throws -> [SearchHit] {
@@ -116,6 +137,7 @@ extension SQLiteStore {
                 "metadata": try JSON.text(decision.metadata), "folder_correct": decision.folderCorrect,
                 "date_correct": decision.dateCorrect, "sender_correct": decision.senderCorrect,
                 "decided_at": decision.decidedAt.timeIntervalSinceReferenceDate, "is_active": decision.isActive,
+                "needs_move": decision.needsMove,
                 "after_sequence": try Int64.fetchOne(db, sql: "SELECT max(sequence) FROM journal") ?? 0,
             ], db)
         }
@@ -126,7 +148,8 @@ extension SQLiteStore {
     /// check after a restart.
     ///
     /// The journal says what came after a decision, because the clock of the Mac can change. `move` is
-    /// what the user did with a decision: after it and before the next one.
+    /// what the user did with a decision: after it and before the next one. A decision also ends when the
+    /// move before it is taken back, because it was about what the document was after that move.
     private static let counting = """
         SELECT decision.number FROM document JOIN decision ON decision.number = (
             SELECT max(latest.number) FROM decision AS latest
@@ -137,19 +160,36 @@ extension SQLiteStore {
                     AND move.state = 'done' AND move.target_folder_id = latest.folder_id
                     AND NOT EXISTS (
                         SELECT 1 FROM decision AS next WHERE next.document_id = latest.document_id
-                            AND next.number > latest.number AND next.after_sequence < move.sequence)))
+                            AND next.number > latest.number AND next.after_sequence < move.sequence))
+                AND NOT EXISTS (
+                    SELECT 1 FROM journal AS undo JOIN journal AS undone ON undone.id = undo.undoes
+                    WHERE undo.document_id = latest.document_id AND undo.state = 'done'
+                        AND undo.sequence > latest.after_sequence AND undone.sequence <= latest.after_sequence))
         WHERE document.state = 'filed' AND document.location_kind = 'folder'
             AND document.location_folder_id = decision.folder_id
             AND NOT EXISTS (
                 SELECT 1 FROM journal WHERE journal.document_id = document.id AND (
                     journal.state = 'planned'
                     OR journal.state = 'done' AND journal.cause = 'automatic' AND journal.sequence > decision.after_sequence))
+            AND (NOT decision.needs_move OR EXISTS (
+                SELECT 1 FROM journal AS move
+                WHERE move.document_id = document.id AND move.sequence > decision.after_sequence AND move.state = 'done'
+                    AND move.cause = 'user' AND move.undoes IS NULL AND move.target_folder_id = decision.folder_id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM decision AS next WHERE next.document_id = document.id
+                            AND next.number > decision.number AND next.after_sequence < move.sequence)))
         """
 
-    public func decisions() throws -> [Decision] {
+    public func decisions() throws -> [Decision] { try decisions("ORDER BY number") }
+
+    public func latestDecision(for id: DocumentID) throws -> Decision? {
+        try decisions("WHERE document_id = ? ORDER BY number DESC LIMIT 1", [id.rawValue.uuidString]).first
+    }
+
+    private func decisions(_ condition: String, _ arguments: StatementArguments = []) throws -> [Decision] {
         try read { db in
             try Row.fetchAll(
-                db, sql: "SELECT *, number IN (\(Self.counting)) AS counts FROM decision ORDER BY number"
+                db, sql: "SELECT *, number IN (\(Self.counting)) AS counts FROM decision \(condition)", arguments: arguments
             ).map { row in
                 Decision(
                     documentID: DocumentID(rawValue: try row.value("document_id")),
@@ -157,7 +197,7 @@ extension SQLiteStore {
                     folderCorrect: try row.value("folder_correct"), dateCorrect: try row.value("date_correct"),
                     senderCorrect: try row.value("sender_correct"),
                     decidedAt: Date(timeIntervalSinceReferenceDate: try row.value("decided_at")),
-                    isActive: try row.value("counts"))
+                    needsMove: try row.value("needs_move"), isActive: try row.value("counts"))
             }
         }
     }

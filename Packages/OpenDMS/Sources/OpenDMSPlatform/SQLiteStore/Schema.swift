@@ -18,6 +18,16 @@ enum Schema {
         migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
         migrator.registerMigration("engine") { try $0.execute(sql: engine) }
         migrator.registerMigration("opening") { try $0.execute(sql: opening) }
+        migrator.registerMigration("replacement") { try $0.execute(sql: replacement) }
+        migrator.registerMigration("document-modified") { try $0.execute(sql: "ALTER TABLE document ADD COLUMN modified_at REAL") }
+        // Depends only on v1. Nothing in the app saved a decision before.
+        migrator.registerMigration("decision-needs-move") {
+            try $0.execute(sql: "ALTER TABLE decision ADD COLUMN needs_move INTEGER NOT NULL DEFAULT 0")
+        }
+        // JSON. Depends only on v1.
+        migrator.registerMigration("journal-previous-metadata") {
+            try $0.execute(sql: "ALTER TABLE journal ADD COLUMN previous_metadata TEXT")
+        }
         return migrator
     }
 
@@ -179,6 +189,18 @@ enum Schema {
             size INTEGER NOT NULL,
             modified REAL NOT NULL,
             count INTEGER NOT NULL
+        );
+        """
+
+    /// What the user has to know about a new database that took the place of another one. Depends on nothing.
+    private static let replacement = """
+        CREATE TABLE replacement (
+            number INTEGER PRIMARY KEY,
+            replaced_at REAL NOT NULL,
+            cause TEXT NOT NULL,
+            has_all_folders INTEGER NOT NULL,
+            is_rebuilt INTEGER NOT NULL,
+            is_confirmed INTEGER NOT NULL
         );
         """
 }

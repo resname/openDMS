@@ -12,6 +12,10 @@ public enum FilingError: Error, Equatable {
     /// The document has `ReviewReason.fileReplaced`, and only the user can say that this file is
     /// the document: by filing or correcting it. Nothing was changed.
     case fileNotConfirmed
+    /// The file at the place of this document has another file ID and the content of another document:
+    /// the two have changed places, or one was copied over the other. Nothing was changed.
+    /// `Librarian.compare` finds the file of each document again. After that, the user can repeat it.
+    case fileOfAnotherDocument
     /// There is a folder at the place of this one, but with another file ID. The own one is
     /// somewhere else, or the library cannot be searched completely. Also if this folder is in the
     /// way of another one and cannot be looked for. Only the user can say where it is: with
@@ -148,29 +152,41 @@ public actor Filer {
             else { throw FilingError.contentChanged }
         }
         try lastCheck()
+        // All of that took time since the file was read.
+        guard let now = try finder.entry(at: source) else { throw FilingError.sourceMissing }
+        guard now.hasVersion(of: file) else { throw FilingError.contentChanged }
 
         let planned = try store.append(JournalEntry(
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
             source: document.location, target: target, fileID: file.fileID, size: file.size, sha256: sha256,
-            undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+            undoes: undoes, previousMetadata: document.location.isInInbox ? nil : document.metadata, state: .planned,
+            createdAt: clock(), finishedAt: nil))
         runningMove = planned
         defer { runningMove = nil }
         fault(.afterPlanned)
-        let (entry, moved) = try await carryOut(planned, from: source, folders)
-        return try await completeMove(entry, as: moved, sha256: sha256)
+        let (entry, moved) = try await carryOut(planned, from: source, of: file, folders)
+        return try await completeMove(entry, as: moved, sha256: sha256, modified: moved.modified)
     }
 
     /// Closes the entry of a move that happened, and updates the document.
     ///
     /// - Parameter sha256: Of the file as it is now. `nil` if its content is not on the Mac and
     ///   is not the one that was moved. The next move computes it.
-    func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) async throws -> Document {
+    /// - Parameter modified: The date of the file when its checksum was computed. `nil` if nobody has read it.
+    func completeMove(
+        _ entry: JournalEntry, as file: FileEntry, sha256: String?, modified: Date?
+    ) async throws -> Document {
         try await flush(entry)
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
         document.place(at: entry.target)
-        document.fileID = file.fileID
-        document.size = file.size
-        document.sha256 = sha256
+        document.take(file, sha256: sha256, modified: modified)
+        // Not before the move: if that fails, name and metadata still go together. Also after a crash.
+        if entry.trigger == .user, entry.kind == .filing || entry.kind == .correction,
+           let decision = try store.latestDecision(for: id), decision.needsMove, decision.folderID == document.folderID {
+            document.metadata = decision.metadata
+        } else if let undone = entry.undoes, let move = try store.journal(for: id).first(where: { $0.id == undone }) {
+            document.takeBackMetadata(of: move)
+        }
         if entry.target.isInInbox {
             document.state = .review
             document.reasons = [.returnedByUndo]
@@ -201,7 +217,9 @@ public actor Filer {
 
     /// In the inbox, only the content that was processed is accepted. Elsewhere the user may
     /// have edited the file, and the entry gets what is there now.
-    private func readFile(
+    ///
+    /// Only inside `exclusively`.
+    func readFile(
         of document: Document, at url: URL, isConfirmed: Bool, _ folders: [Folder]
     ) async throws -> (FileEntry, sha256: String) {
         // Not if it was moved by hand: then the file at this place is a stranger.
@@ -217,6 +235,8 @@ public actor Filer {
             // Without a checksum, only the file ID can prove that it is the same file.
             let isSame = document.sha256.map { $0 == sha256 } ?? (file.fileID == document.fileID)
             guard isSame else { throw FilingError.contentChanged }
+        } else {
+            try finder.requireNotOfAnother(file, sha256, than: document)
         }
         return (file, sha256)
     }
@@ -256,7 +276,7 @@ public actor Filer {
         runningMove = planned
         defer { runningMove = nil }
         fault(.afterPlanned)
-        let (entry, renamed) = try await carryOut(planned, from: item.url, folders)
+        let (entry, renamed) = try await carryOut(planned, from: item.url, of: nil, folders)
         return try await completeRename(entry, as: renamed)
     }
 
@@ -343,8 +363,10 @@ public actor Filer {
 
     /// Moves the item of a planned entry and proves that it arrived. A document gets the
     /// next free name. If it did not move, the entry is closed when this throws.
+    ///
+    /// - Parameter read: The file of a document, as it was when its checksum was computed.
     private func carryOut(
-        _ planned: JournalEntry, from source: URL, _ folders: [Folder]
+        _ planned: JournalEntry, from source: URL, of read: FileEntry?, _ folders: [Folder]
     ) async throws -> (JournalEntry, FileEntry) {
         var entry = planned
         do {
@@ -369,6 +391,12 @@ public actor Filer {
         guard let item = try finder.entry(at: try url(for: entry, folders)), item.fileID == entry.fileID,
               entry.documentID == nil || item.size == entry.size
         else { throw FilingError.fileNotFound }
+        if let read, !item.hasVersion(of: read) {
+            // An app has saved it meanwhile. A move keeps the date. If the content cannot be read now, the
+            // entry stays planned as well, and `Recovery` finds out.
+            guard try await files.sha256(of: item.url) == entry.sha256, try finder.entry(at: item.url) == item
+            else { throw FilingError.fileNotFound }
+        }
         fault(.beforeDone)
         return (entry, item)
     }
@@ -425,10 +453,39 @@ extension Document {
         if location.isInInbox { filedAt = nil }
     }
 
+    /// Everything that the index knows about the file itself.
+    ///
+    /// - Parameter modified: The date that the file had when this checksum was computed. `nil` if nobody has
+    ///   read it: then the known date stays as long as the checksum does, and a comparison looks again.
+    mutating func take(_ file: FileEntry, sha256: String?, modified: Date?) {
+        self.modified = modified ?? (sha256 == self.sha256 ? self.modified : nil)
+        self.sha256 = sha256
+        fileID = file.fileID
+        size = file.size
+    }
+
+    /// Sets what it was before a move that no longer counts. The tags stay, because they are in no name.
+    /// In the inbox, everything stays: what the user has typed is the better suggestion.
+    mutating func takeBackMetadata(of move: JournalEntry) {
+        guard !location.isInInbox, !move.source.isInInbox else { return }
+        let tags = metadata?.tags ?? []
+        // It can have had none at all. Tags are only kept together with the rest.
+        let nothing = DocumentMetadata(documentType: "", sender: nil, date: nil, referenceYear: nil, title: "", tags: [])
+        metadata = move.previousMetadata ?? (tags.isEmpty ? nil : nothing)
+        metadata?.tags = tags
+    }
+
     /// Throws if this file is only at the place of a document whose own file is gone. The file
     /// ID of the original stays in the index until the user has confirmed the other one.
     func requireConfirmed(_ file: FileEntry) throws {
         if reasons.contains(.fileReplaced), file.fileID != fileID { throw FilingError.fileNotConfirmed }
+    }
+}
+
+extension FileEntry {
+    /// True if nobody has written into the file in between, wherever it is now.
+    fileprivate func hasVersion(of other: FileEntry) -> Bool {
+        fileID == other.fileID && size == other.size && modified == other.modified
     }
 }
 

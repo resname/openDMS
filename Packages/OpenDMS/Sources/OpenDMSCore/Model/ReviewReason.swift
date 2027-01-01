@@ -1,7 +1,8 @@
 /// Why a document waits for the user.
 ///
-/// `returnedByUndo` also stands for a document that the user has put back into the inbox by hand, and for
-/// one that the user has left there and that was edited since.
+/// `returnedByUndo` also stands for other documents that the user has dealt with already: one that was put
+/// back into the inbox by hand, one that was left there and edited since, and one that the user wanted to
+/// file, but that could not be moved.
 ///
 /// The app must not show the pages of a document that is `damaged`: it can be one that has ended the app each
 /// time when PDFKit or ImageIO opened it.

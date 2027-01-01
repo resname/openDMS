@@ -4,7 +4,7 @@ import Testing
 @testable import OpenDMSPlatform
 
 /// The same numbers for the same seed, so a failure can be repeated.
-private struct SeededNumbers: RandomNumberGenerator {
+struct SeededNumbers: RandomNumberGenerator {
     var state: UInt64
 
     mutating func next() -> UInt64 {

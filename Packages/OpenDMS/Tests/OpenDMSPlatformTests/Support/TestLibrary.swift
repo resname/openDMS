@@ -33,7 +33,7 @@ final class TestLibrary: Sendable {
 
     deinit {
         // SQLite complains about files that disappear while they are open.
-        for store in opened.withLock({ $0 }) { store.close() }
+        for store in opened.withLock({ $0 }) { try? store.close() }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -95,7 +95,7 @@ final class TestLibrary: Sendable {
         let id = DocumentID()
         try store.save(Document(
             id: id, state: state, location: location, originalName: file.lastPathComponent, fileID: entry.fileID,
-            size: entry.size, sha256: try await files.sha256(of: file),
+            size: entry.size, sha256: try await files.sha256(of: file), modified: entry.modified,
             reasons: state == .review ? [.needsConfirmation] : [], metadata: nil, folderID: nil,
             receivedAt: Date(timeIntervalSinceReferenceDate: 0), filedAt: nil))
         return id
@@ -288,10 +288,20 @@ final class Power: Sendable {
 
     init(calls: Int = .max) { state = Mutex((calls, true, [])) }
     func cut() { state.withLock { $0.isOn = false } }
+    private let singleFailure = Mutex<(callsLeft: Int, error: any Error & Sendable)?>(nil)
+    /// Whether the call of `failOnce` was reached.
+    var hasFailedOnce: Bool { singleFailure.withLock { ($0?.callsLeft ?? 0) < 0 } }
+    /// Only this call throws, counted from 1. All others work.
+    func failOnce(at call: Int, with error: any Error & Sendable) { singleFailure.withLock { $0 = (call - 1, error) } }
     /// Every call throws this until it is set to `nil`.
     func fail(with error: (any Error & Sendable)?) { failure.withLock { $0 = error } }
     func use(_ call: String = #function) throws {
         if let failure = failure.withLock({ $0 }) { throw failure }
+        try singleFailure.withLock { failure in
+            guard let (callsLeft, error) = failure, callsLeft >= 0 else { return }
+            failure?.callsLeft -= 1
+            if callsLeft == 0 { throw error }
+        }
         try state.withLock {
             if $0.callsLeft == 0 { $0.isOn = false }
             guard $0.isOn else { throw Cut() }
@@ -325,6 +335,7 @@ struct PoweredStore: Store {
     func save(_ folder: Folder) throws { try power.use(); try base.save(folder) }
     func document(_ id: DocumentID) throws -> Document? { try power.use(); return try base.document(id) }
     func save(_ document: Document) throws { try power.use(); try base.save(document) }
+    func saveWithoutText(_ document: Document) throws { try power.use(); try base.saveWithoutText(document) }
     func document(fileID: UInt64) throws -> Document? { try power.use(); return try base.document(fileID: fileID) }
     func documents(sha256: String) throws -> [Document] { try power.use(); return try base.documents(sha256: sha256) }
     func documents(in states: Set<DocumentState>) throws -> [Document] { try power.use(); return try base.documents(in: states) }
@@ -349,6 +360,10 @@ struct PoweredStore: Store {
     }
     func saveText(_ pages: [PageText], for id: DocumentID) throws { try power.use(); try base.saveText(pages, for: id) }
     func text(of id: DocumentID) throws -> [PageText] { try power.use(); return try base.text(of: id) }
+    func documentsWithoutText(after last: DocumentID?, limit: Int) throws -> [Document] {
+        try power.use()
+        return try base.documentsWithoutText(after: last, limit: limit)
+    }
     func search(_ query: String, limit: Int) async throws -> [SearchHit] {
         try power.use()
         return try await base.search(query, limit: limit)
@@ -360,6 +375,7 @@ struct PoweredStore: Store {
     }
     func save(_ decision: Decision) throws { try power.use(); try base.save(decision) }
     func decisions() throws -> [Decision] { try power.use(); return try base.decisions() }
+    func latestDecision(for id: DocumentID) throws -> Decision? { try power.use(); return try base.latestDecision(for: id) }
     func confirmedFilings() throws -> [ConfirmedFiling] { try power.use(); return try base.confirmedFilings() }
     func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
         try power.use()
@@ -376,4 +392,7 @@ struct PoweredStore: Store {
     func forgetMoves(_ entries: [JournalID]) throws { try power.use(); try base.forgetMoves(entries) }
     func waitingFiles() throws -> [WaitingFile] { try power.use(); return try base.waitingFiles() }
     func save(_ waitingFiles: [WaitingFile]) throws { try power.use(); try base.save(waitingFiles) }
+    func replacement() throws -> DatabaseReplacement? { try power.use(); return try base.replacement() }
+    func finishRebuild() throws { try power.use(); try base.finishRebuild() }
+    func confirmReplacement() throws { try power.use(); try base.confirmReplacement() }
 }

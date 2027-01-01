@@ -78,13 +78,17 @@ struct Intake: Sendable {
         func isSame(_ url: URL, _ file: FileEntry) -> Bool { ready.contains { $0.url == url && $0 == file } }
         checksums = checksums.filter { isSame($0, $1.file) }
         held = held.filter { isSame($0, $1.file) }
-        let documents = try store.documents(in: [.review, .leftInInbox])
+        let documents = try store.documents(in: [.pending, .review, .leftInInbox]).filter(\.location.isInInbox)
         let unknown = try ready.filter { entry in
             guard checksums[entry.url] == nil else { return false }
-            let owner = try store.document(fileID: entry.fileID)
-            let atPlace = owner == nil ? documents.first { $0.location == .inbox(name: entry.composedName) } : nil
-            guard let document = owner ?? atPlace else { return false }
-            return document.state != .pending && document.sha256 != nil && document.size == entry.size
+            let owner = try store.document(fileID: entry.fileID), place = Location.inbox(name: entry.composedName)
+            let canBeEdited = (owner ?? documents.first { $0.location == place }).map {
+                $0.state != .pending && $0.sha256 != nil && $0.size == entry.size
+            }
+            // Nobody knows its ID, so it can also be the file of another one.
+            let canBeAnother = owner == nil
+                && documents.contains { $0.location != place && $0.sha256 != nil && $0.size == entry.size }
+            return canBeEdited == true || canBeAnother
         }
         func next(_ entry: FileEntry) -> TimeInterval { held[entry.url]?.next ?? -.infinity }
         var due = unknown.filter { next($0) <= uptime() }.sorted { next($0) < next($1) }[...]
@@ -232,7 +236,7 @@ struct IntakePass {
             document.readAgain(entry)
             document.state = .review
             document.reasons = kept + [.damaged]
-            document.sha256 = nil
+            (document.sha256, document.modified) = (nil, nil)
         case (.unsupported, .pending), (.unsupported, .waitingForICloud), (.unsupported, .missing):
             document.state = .unsupported
         default: break
@@ -258,6 +262,12 @@ struct IntakePass {
         let item = group.first { item in inInbox.contains { $0.location == .inbox(name: item.entry.composedName) } } ?? group[0]
         if item.condition == .notYet { return }
         let others = group.filter { $0.entry.url != item.entry.url }, name = item.entry.composedName
+        if item.condition == .ready, var owner = try document(withContentOf: item.entry) {
+            let old = owner
+            addSecondNames(others, of: owner.id)
+            (owner.location, owner.fileID) = (.inbox(name: name), item.entry.fileID)
+            return try apply(item, to: owner, from: old)
+        }
         if let known = inInbox.first(where: { $0.location == .inbox(name: name) }) {
             if planned.contains(known.id) { return }
             if known.reasons.contains(.fileReplaced) {
@@ -277,6 +287,18 @@ struct IntakePass {
             size: item.entry.size, sha256: nil, reasons: [], metadata: nil, folderID: nil, receivedAt: now, filedAt: nil)
         addSecondNames(others, of: document.id)
         try apply(item, to: document, from: nil)
+    }
+
+    /// The document whose own file is gone, and whose content is in this one under another name. Files can have
+    /// new IDs and exchanged names, and then the one in the place of a document is not its own.
+    private func document(withContentOf file: FileEntry) throws -> Document? {
+        guard let sha256 = checksums[file.url] else { return nil }
+        let same = inInbox.filter { $0.sha256 == sha256 && $0.size == file.size }
+        guard !same.contains(where: { $0.location == .inbox(name: file.composedName) }),
+              let owner = same.first(where: { !planned.contains($0.id) && !$0.reasons.contains(.fileReplaced) }),
+              try finder.file(withID: owner.fileID) == nil
+        else { return nil }
+        return owner
     }
 
     /// An app has saved the document into a new file, iCloud has given it a new ID, or it is the next
@@ -300,9 +322,8 @@ struct IntakePass {
 
     // MARK: Gone from the inbox
 
-    /// Documents that wait for the user are not touched. Confirming one that is gone moves nothing.
     private mutating func dropMissing(present: Set<String>) throws {
-        for document in inInbox where [.pending, .waitingForICloud, .unsupported].contains(document.state) {
+        for document in inInbox where [.pending, .waitingForICloud, .unsupported, .review, .leftInInbox].contains(document.state) {
             guard case .inbox(let name) = document.location, !present.contains(name), !planned.contains(document.id),
                   let url = roots.url(for: document.location, folders: folders)
             else { continue }
@@ -319,28 +340,17 @@ struct IntakePass {
     /// - Parameter file: Where the file of the document is now. `nil` if it is gone.
     private mutating func follow(_ document: Document, to file: FileEntry?) throws {
         var moved = document
-        let location = file.flatMap { isHidden($0) ? nil : roots.location(of: $0.url, folders: folders) }
+        let location = file.flatMap { finder.isHidden($0) ? nil : roots.location(of: $0.url, folders: folders) }
         if let location {
-            moved.place(at: location)
-            if !location.isInInbox {
-                // The user has filed it by hand.
-                moved.state = .filed
-                moved.reasons = []
-                moved.filedAt = now
-            }
+            if location.isInInbox { moved.place(at: location) } else { moved.fileByHand(at: location, now) }
         } else {
+            // If it comes back, nobody else may file it.
+            if moved.state == .leftInInbox { moved.reserveForTheUser() }
             moved.state = .missing
         }
         try store.save(moved)
         inInbox.removeAll { $0.id == moved.id }
         if moved.location.isInInbox, moved.state != .missing { inInbox.append(moved) }
-    }
-
-    /// For example in the trash.
-    private func isHidden(_ file: FileEntry) -> Bool {
-        guard let library = RelativePath(absolute: roots.library), let path = RelativePath(absolute: file.url)?.rest(after: library)
-        else { return file.isHidden }
-        return file.isHidden || path.names.contains { $0.hasPrefix(".") }
     }
 
     // MARK: iCloud
@@ -362,10 +372,10 @@ extension Document {
     fileprivate var isDamagedFile: Bool { sha256 == nil && reasons.contains(.damaged) }
 
     /// Its content is new. What only the user can settle stays.
-    fileprivate mutating func readAgain(_ entry: FileEntry) {
+    mutating func readAgain(_ entry: FileEntry) {
         reasons = reasons.filter(\.isForTheUserAlone)
         // The user wanted this document in the inbox, so nobody else may file it.
-        if state == .leftInInbox, !reasons.contains(.returnedByUndo) { reasons.append(.returnedByUndo) }
+        if state == .leftInInbox { reserveForTheUser() }
         state = .pending
         // Otherwise it would look as if the user had confirmed the file.
         if !reasons.contains(.fileReplaced) {
@@ -373,10 +383,23 @@ extension Document {
             size = entry.size
         }
     }
+
+    /// The user has decided something about it, so from now on the app never files it alone.
+    mutating func reserveForTheUser() {
+        if !reasons.contains(where: \.isForTheUserAlone) { reasons.append(.returnedByUndo) }
+    }
+
+    /// The user has moved the file into the library without the app, for example on the iPhone.
+    mutating func fileByHand(at location: Location, _ now: Date) {
+        place(at: location)
+        state = .filed
+        reasons = []
+        filedAt = now
+    }
 }
 
 extension RelativePath {
-    fileprivate var fileExtension: String? {
+    var fileExtension: String? {
         names.last.map { ($0 as NSString).pathExtension.lowercased() }
     }
 }

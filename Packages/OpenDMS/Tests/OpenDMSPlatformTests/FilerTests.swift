@@ -275,6 +275,64 @@ func leavesTheFileAfterAFailedMove(error: FileStoreError, reason: ReviewReason) 
     #expect(library.checksums() == before)
 }
 
+enum SaveTime: CaseIterable, Sendable { case beforeTheJournal, beforeTheMove, afterTheMove }
+
+/// An app saves into the same file with the same size, after the app has read it. Only the date shows it, and
+/// only other content matters.
+@Test(arguments: SaveTime.allCases, [true, false])
+func neverFilesContentThatNobodyHasRead(time: SaveTime, isNew: Bool) async throws {
+    let library = try TestLibrary(), id = try await library.addDocument(content: "12345")
+    try library.store.saveText([PageText(page: 1, text: "12345", source: .ocr)], for: id)
+    @Sendable func save(_ file: URL) throws { try Data((isNew ? "54321" : "12345").utf8).write(to: file) }
+    let files = TestFiles(
+        beforeMove: { source, _ in if time == .beforeTheMove { try save(source) } },
+        afterMove: { _, target in if time == .afterTheMove { try save(target) } })
+    let services = library.services(files: files), scan = library.inbox.appending(path: "Scan 1.pdf")
+    func file() async throws -> Document {
+        try await services.filer.exclusively {
+            try await services.filer.perform(
+                id, to: .folder(library.a.id, path: "x.pdf"), kind: .filing, trigger: .user, undoes: nil
+            ) { if time == .beforeTheJournal { try save(scan) } }
+        }
+    }
+    if time == .beforeTheJournal {
+        await #expect(throws: FilingError.contentChanged) { try await file() }
+        #expect(try library.paths() == ["_Inbox/Scan 1.pdf"] && library.store.journal(for: id).isEmpty)
+        return
+    }
+    if isNew {
+        // As for another size.
+        await #expect(throws: FilingError.fileNotFound) { try await file() }
+        let planned = try #require(try library.store.plannedEntries().first)
+        #expect(try await services.recovery.run() == [.completed(planned.id)])
+    } else {
+        #expect(try await file().state == .filed)
+    }
+    try library.expectConsistentIndex(library.store, [id])
+    let url = library.url.appending(path: "A/x.pdf")
+    #expect(try library.store.document(id)?.modified == files.entry(at: url)?.modified)
+    #expect(try library.store.text(of: id).map(\.text) == (isNew ? [] : ["12345"]))
+}
+
+/// The app that saves it keeps the file. Nobody knows the content then, so the entry waits.
+@Test func waitsIfAFileSavedDuringTheMoveCannotBeRead() async throws {
+    let library = try TestLibrary(), id = try await library.addDocument(content: "12345"), held = Mutex<TestFiles?>(nil)
+    let files = TestFiles(afterMove: { _, target in
+        try Data("54321".utf8).write(to: target)
+        held.withLock { $0 }?.state.withLock { _ = $0.held.insert("x.pdf") }
+    })
+    held.withLock { $0 = files }
+    let services = library.services(files: files)
+    await #expect(throws: FilingError.store(.notLocal)) {
+        try await services.filer.move(id, to: library.a.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+    }
+    #expect(try await services.recovery.run().isEmpty)
+    let planned = try #require(try library.store.plannedEntries().first)
+    files.state.withLock { $0.held = [] }
+    #expect(try await services.recovery.run() == [.completed(planned.id)])
+    try library.expectConsistentIndex(library.store, [id])
+}
+
 /// The entry stays planned and blocks this document until `Recovery` has looked at it.
 @Test(arguments: [false, true]) func neverReportsAnUnprovenSuccess(anotherFileIsThere: Bool) async throws {
     let library = try TestLibrary()

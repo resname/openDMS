@@ -117,6 +117,7 @@ public struct DocumentProcessor: Sendable {
         if !document.reasons.contains(.fileReplaced) { analyzed.fileID = file.fileID }
         analyzed.size = file.size
         analyzed.sha256 = sha256
+        analyzed.modified = file.modified
         analyzed.metadata = analysis.suggestion?.metadata
         let kept = document.reasons.filter(\.isForTheUserAlone)
         // The model has seen these paths. The user can rename a folder at any time, so from here on only

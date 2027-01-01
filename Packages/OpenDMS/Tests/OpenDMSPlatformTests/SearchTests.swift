@@ -406,3 +406,62 @@ func closesTheEntryOfAnUnreadableFile(hasMoved: Bool, isEdited: Bool) async thro
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
 }
+
+/// The first search is not complete, because a folder disappears. In the second one, the document
+/// moves at the wrong moment. Only two complete searches prove that it is nowhere.
+@Test func countsOnlyCompleteSearches() async throws {
+    let (library, id) = try await libraryWithAStranger(movedTo: "kept.pdf")
+    for name in ["X1", "X2", "Y1"] { try library.addFolder(name) }
+    try library.moveByHand("kept.pdf", to: "X1/kept.pdf")
+    let before = library.checksums(), search = Mutex(0), listed = Mutex<Set<String>>([])
+    let files = TestFiles(beforeList: { url in
+        let name = url.lastPathComponent
+        if name == "library" { search.withLock { $0 += 1 } }
+        // Library and inbox are not read by anything else here.
+        switch search.withLock({ $0 }) {
+        case 1 where name.hasPrefix("X") || name == "Y1":
+            for (folder, other) in [("X1", "X3"), ("X2", "X4")] { try? library.moveByHand(folder, to: other) }
+        case 2 where name.hasPrefix("X"):
+            guard listed.withLock({ $0.count }) < 2 else { return }
+            listed.withLock { _ = $0.insert(name) }
+            try? library.moveByHand("\(name)/kept.pdf", to: "\(name == "X3" ? "X4" : "X3")/kept.pdf")
+        default: break
+        }
+    })
+    await #expect(throws: FilingError.sourceMissing) { try await file(id, in: library, files: files) }
+    #expect(search.withLock { $0 } == 3 && listed.withLock { $0 } == ["X3", "X4"])
+    #expect(try library.files.entry(at: library.url.appending(path: "B/Name.pdf")) == nil)
+    try await undo(id, in: library)
+    try library.expectConsistentIndex(library.store, [id])
+    #expect(library.checksums() == before)
+}
+
+/// The same for a folder of the list. The new one in its place must not become the known one.
+@Test func countsOnlyCompleteSearchesForFolders() async throws {
+    let library = try TestLibrary()
+    var a = library.a
+    a.fileID = try #require(try library.files.entry(at: library.url.appending(path: "A"))).fileID
+    try library.store.save(a)
+    for name in ["X1", "X2"] { try library.addFolder(name) }
+    try library.moveByHand("A", to: "X1/C")
+    try library.addFolder("A")
+    let search = Mutex(0), listed = Mutex<Set<String>>([])
+    let files = TestFiles(beforeList: { url in
+        let name = url.lastPathComponent
+        if name == "library" { search.withLock { $0 += 1 } }
+        guard search.withLock({ $0 }) == 3 else {
+            // After `checkRoots`, the first search.
+            if search.withLock({ $0 }) == 2, name.hasPrefix("X") {
+                for (folder, other) in [("X1", "X3"), ("X2", "X4")] { try? library.moveByHand(folder, to: other) }
+            }
+            return
+        }
+        guard name.hasPrefix("X"), listed.withLock({ $0.count }) < 2 else { return }
+        listed.withLock { _ = $0.insert(name) }
+        try? library.moveByHand("\(name)/C", to: "\(name == "X3" ? "X4" : "X3")/C")
+    })
+    let services = library.services(files: files)
+    let service = FolderService(files: files, store: library.store, roots: library.roots, filer: services.filer)
+    #expect(try await service.refresh().unchecked == [a.id])
+    #expect(try library.store.folders().first == a)
+}

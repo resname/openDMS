@@ -256,7 +256,7 @@ func findsOtherWaysToWriteIt(written: String, query: String, found: String) asyn
     }
     try old.close()
     let store = try SQLiteStore(url: url, bootSession: "now")
-    defer { store.close() }
+    defer { try? store.close() }
     for query in ["muller", "mueller", "strasse", "rechnung", "garten", "weg vorne hinten", "finanzamt", "versicherung"] {
         #expect(try await store.search(query, limit: 9).map(\.documentID) == [id], "\(query)")
     }
