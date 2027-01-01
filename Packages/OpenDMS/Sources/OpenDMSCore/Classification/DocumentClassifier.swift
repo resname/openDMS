@@ -124,6 +124,8 @@ public enum ClassifierProblem: Codable, Equatable, Sendable {
     case remoteModel
     /// The server cannot show where the model runs, so it must not get any text.
     case modelLocationUnknown
+    /// The user has not chosen a model yet.
+    case notChosen
 }
 
 public enum ClassifierError: Error, Equatable {
