@@ -339,4 +339,23 @@ private final class Fixture: Sendable {
         #expect(try await fixture.manager.classify(request).sender == "2b")
         #expect(!fixture.log.all.suffix(3).contains("unload 2b"))
     }
+
+    /// Otherwise the engine would wait for a place forever, and no other document would have its turn.
+    @Test func theNextDocumentDoesNotWaitForeverEither() async throws {
+        let fixture = Fixture()
+        try await fixture.manager.select(.qwen4B)
+        let answer = try await fixture.startLongAnswer()
+        let next = Task { try await fixture.manager.classify(request) }
+        try await fixture.until { await fixture.manager.numberWaiting == 1 && fixture.clock.sleepers == 1 }
+        fixture.clock.advance(by: .seconds(59))
+        #expect(await fixture.manager.numberWaiting == 1)
+        fixture.clock.advance(by: .seconds(1))
+        await #expect(throws: ClassifierError.unavailable(.notReady)) { try await next.value }
+        #expect(await fixture.manager.numberWaiting == 0)
+
+        // The running answer is not lost, and the next one has its turn again.
+        await fixture.middle.release()
+        #expect(try await answer.value.sender == "4b")
+        #expect(try await fixture.manager.classify(request).sender == "4b")
+    }
 }

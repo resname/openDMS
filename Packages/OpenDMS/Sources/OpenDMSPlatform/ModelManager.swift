@@ -25,14 +25,14 @@ public enum ModelManagerError: Error, Equatable, Sendable {
 /// - Let the user start a download with `ModelDownloader`. The manager never does. Without
 ///   the files, a model reports `.notDownloaded`.
 ///
-/// Nobody waits longer than a minute behind a running answer, except the next document. See
-/// `ModelManagerError`.
+/// Nobody waits longer than a minute behind a running answer. See `ModelManagerError`, and `classify`
+/// for the next document.
 ///
 /// Every problem and error of the chosen model is passed on unchanged.
 public actor ModelManager: DocumentClassifier {
     /// How long a model stays in memory after the last document.
     private static let idleTime = Duration.seconds(5 * 60)
-    /// How long the user waits behind an answer.
+    /// How long anybody waits behind an answer.
     private static let patience = Duration.seconds(60)
 
     private let factory: @Sendable (ModelChoice) throws -> any DocumentClassifier
@@ -104,8 +104,14 @@ public actor ModelManager: DocumentClassifier {
         return try await classifier.availability()
     }
 
+    /// - Throws: `ClassifierError.unavailable(.notReady)` if an earlier answer takes longer than another
+    ///   minute. Nothing was asked then, so it is not the fault of the document, and it can be tried again.
     public func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer {
-        try await takeTurn()
+        do {
+            try await takeTurn(atMost: Self.patience)
+        } catch ModelManagerError.stillAnswering {
+            throw ClassifierError.unavailable(.notReady)
+        }
         defer { endTurn() }
         guard let classifier else { throw ClassifierError.unavailable(.notChosen) }
         idleTimer?.cancel()
@@ -167,22 +173,19 @@ public actor ModelManager: DocumentClassifier {
     ///
     /// - Parameters:
     ///   - first: Goes before all who wait already.
-    ///   - limit: `nil` for no limit.
     /// - Throws: `CancellationError`, or `ModelManagerError` after the limit. The caller then has no turn.
-    private func takeTurn(first: Bool = false, atMost limit: Duration? = nil) async throws {
+    private func takeTurn(first: Bool = false, atMost limit: Duration) async throws {
         try Task.checkCancellation()
         guard isBusy else {
             isBusy = true
             return
         }
         let id = UUID()
-        let timer = limit.map { limit in
-            Task { [clock] in
-                do { try await clock.sleep(for: limit) } catch { return }
-                leaveLine(id, ModelManagerError.stillAnswering)
-            }
+        let timer = Task { [clock] in
+            do { try await clock.sleep(for: limit) } catch { return }
+            leaveLine(id, ModelManagerError.stillAnswering)
         }
-        defer { timer?.cancel() }
+        defer { timer.cancel() }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { waiting.insert((id, $0), at: first ? 0 : waiting.count) }
         } onCancel: {
