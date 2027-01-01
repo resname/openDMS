@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import OpenDMSCore
 import Synchronization
@@ -49,7 +50,19 @@ func losesNothingInRandomSteps(seed: Int) async throws {
         try await Task.sleep(for: .milliseconds(4))
         return letterAnswer()
     }
-    let parts = library.parts(recognizer: recognizer, model: model, time: time)
+    // At the end it would be too late: the comparison reads the text again after every change.
+    let alone = Mutex(0), store = library.store
+    let parts = library.parts(recognizer: recognizer, model: model, time: time, fault: { point in
+        guard point == .afterPlanned else { return }
+        do {
+            for entry in try store.plannedEntries() where entry.trigger == .automatic {
+                let id = try #require(entry.documentID), read = try store.text(of: id).map(\.text).joined()
+                let sha256 = SHA256.hash(data: Data(read.utf8)).map { String(format: "%02x", $0) }.joined()
+                #expect(sha256 == entry.sha256, "filed with another content than was read")
+                alone.withLock { $0 += 1 }
+            }
+        } catch { Issue.record(error) }
+    })
     let scene = EngineScene(library, parts, time, priority: more == nil ? .medium : .utility), engine = scene.engine
     let undo = UndoService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
     await engine.start()
@@ -65,7 +78,7 @@ func losesNothingInRandomSteps(seed: Int) async throws {
             .filter { $0.hasSuffix(".pdf") }.sorted().randomElement(using: &numbers)
     }
     func number(_ range: ClosedRange<Int>) -> Int { Int.random(in: range, using: &numbers) }
-    var replaced: Set<String> = [], editedAfterTheMove: Set<String> = []
+    var replaced: Set<String> = [], newFilesAfterTheMove: Set<String> = []
     for _ in 1...400 {
         switch number(0...22) {
         case 0...4:
@@ -96,7 +109,7 @@ func losesNothingInRandomSteps(seed: Int) async throws {
                 continue
             }
             replaced.insert(old)
-            if folder != "_Inbox" { editedAfterTheMove.insert(text) }
+            if folder != "_Inbox", step == 7 { newFilesAfterTheMove.insert(text) }
         default: time.advance(by: Double(number(1...20)))
         }
         if Bool.random(using: &numbers) { try await Task.sleep(for: .milliseconds(number(0...6))) }
@@ -113,32 +126,29 @@ func losesNothingInRandomSteps(seed: Int) async throws {
     let documents = try library.store.documents(in: Set(DocumentState.allCases).subtracting([.missing]))
         .filter { !$0.originalName.hasPrefix("confirmed") }
     let folders = try library.store.folders()
-    var alone = 0
     for document in documents {
         let file = try #require(library.roots.url(for: document.location, folders: folders))
         let text = try? String(contentsOf: file, encoding: .utf8)
         #expect(text != nil || document.state == .review, "\(document.state) without a file")
-        // The user can have undone it and filed the document again, with another content.
-        let moves = try library.store.journal(for: document.id).filter { $0.state == .done }
-        guard document.state == .filed, moves.max(by: { $0.sequence < $1.sequence })?.trigger == .automatic else { continue }
-        alone += 1
-        // Right when it was filed alone, and edited since. The comparison below has to notice that.
-        if let text, editedAfterTheMove.contains(text) { continue }
-        #expect(try library.store.text(of: document.id).map(\.text) == [text])
     }
-    #expect(alone > 0)
+    #expect(alone.withLock { $0 } > 0)
     #expect(!documents.contains { $0.state == .pending || $0.state == .waitingForICloud })
     let known = Set(documents.map(\.location))
     #expect(files.allSatisfy { !$0.hasPrefix("_Inbox/") || known.contains(.inbox(name: String($0.dropFirst(7)))) })
     #expect(try library.store.plannedEntries().isEmpty)
 
-    // The comparison finds out what the user has edited in the library. If another app has saved a new file in
-    // the place of the old one, it can be unable to say whose file that is. Then it has to say so.
+    // The comparison finds out what the user has edited in the library. Only if another app has saved a new file
+    // in the place of the old one, it can be unable to say whose file that is. Then it has to say so.
     for _ in 1...2 { try await scene.advance(by: 60 * 60) }
     let unchecked = await engine.uncheckedDocuments
-    for document in try library.store.documents(in: [.filed]) where !unchecked.contains(document.id) {
+    for document in try library.store.documents(in: [.filed]) {
         let file = try #require(library.roots.url(for: document.location, folders: folders))
-        #expect(try library.store.text(of: document.id).map(\.text) == [String(contentsOf: file, encoding: .utf8)])
+        let text = try String(contentsOf: file, encoding: .utf8)
+        if unchecked.contains(document.id) {
+            #expect(newFilesAfterTheMove.contains(text), "unchecked without a reason")
+        } else {
+            #expect(try library.store.text(of: document.id).map(\.text) == [text])
+        }
     }
     await engine.stop()
 }
