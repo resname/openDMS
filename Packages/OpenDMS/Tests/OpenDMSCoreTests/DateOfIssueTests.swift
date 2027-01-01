@@ -34,9 +34,11 @@ func knowsHowADateOfIssueIsMarked(line: String) {
 func takesAWeakMarkOnlyIfNothingContradicts(line: String) {
     let end = "Ihr Vertrag vom 01.02.2020\nBitte zahlen Sie bis zum 30.03.2026.\nHerr Muster, geb. 03.04.1980"
     expectOnly("2026-03-12", others: ["2020-02-01", "2026-03-30", "1980-04-03"], in: "Muster GmbH\n\(line)\n\(end)")
-    // A date at the top is just as good, so the user decides.
-    let both = "Muster GmbH\n05.05.2026\nMuster\nMuster\n\(line)\n\(end)"
-    #expect(isDoubtful("2026-05-05", both) && isDoubtful("2026-03-12", both))
+    // A date alone on a line is just as good, at the top or further down, so the user decides.
+    let filler = String(repeating: "Muster\n", count: 10)
+    for both in ["Muster GmbH\n05.05.2026\nMuster\nMuster\n\(line)\n\(end)", "Muster GmbH\n\(line)\n\(filler)05.05.2026\n\(end)"] {
+        #expect(isDoubtful("2026-05-05", both) && isDoubtful("2026-03-12", both))
+    }
     // One that is clearly marked is better.
     expectOnly("2026-05-05", others: ["2026-03-12"], in: "Muster GmbH\nBonn, 05.05.2026\n\(line)\n\(end)")
 }
@@ -67,6 +69,7 @@ func doubtsADateThatIsMarkedAsAnother(line: String) {
     let text = "Praxis Muster\nMax Mustermann, 05.11.1984\nIhre Behandlung am 12.03.2026"
     #expect(isDoubtful("1984-11-05", text))
     #expect(isDoubtful("1984-11-05", "Praxis Muster\nMax Mustermann, 05.11.1984\nLieferdatum: 12.03.2026"))
+    #expect(isDoubtful("1984-11-05", "Praxis Muster\nMustermann, 05.11.1984\nIhre Behandlung am 12.03.2026"))
     // A letter does not become doubtful because of it.
     expectOnly("2026-03-12", others: ["1984-11-05"], in: "Praxis Muster\nMax Mustermann, 05.11.1984\nMusterstadt, 12.03.2026")
     // Nothing in an old letter is much younger.

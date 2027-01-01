@@ -11,26 +11,30 @@ public enum DateOfIssue {
     ///
     /// 1. A date with a label such as `Datum:`, or with a place, as in `Bonn, den 12.03.2026`.
     /// 2. A date alone on a line at the top, or in a title such as `Rechnung Nr. 12 vom 12.03.2026`.
-    ///    Also one with a weaker mark: `Angebotsdatum:`, `Datum` above a date further down, or
-    ///    `Bonn, Dienstag, 12.03.2026`, which looks like `Elternabend, Dienstag, 12.03.2026`.
     /// 3. A date alone on another line, or with a time, as on a receipt.
     /// 4. The only date that no label marks as something else.
+    ///
+    /// Some marks are weak: `Angebotsdatum:`, `Datum` above a date further down, and `Bonn, Dienstag,
+    /// 12.03.2026`, which looks like `Elternabend, Dienstag, 12.03.2026`. Such a date counts as much
+    /// as 2 and 3, so that none of them wins against another one.
     ///
     /// - Parameter today: Later dates, such as the end of a contract, do not tell how old a letter is.
     public static func isDoubtful(_ date: CalendarDate, in text: String, today: CalendarDate) -> Bool {
         let mentions = mentions(in: text, today: today)
         guard !mentions.isEmpty else { return false }
-        for place in [Mention.Place.marked, .top, .alone, .sentence] {
-            let dates = Set(mentions.filter { $0.place == place }.map(\.date))
+        let equals: [[Mention.Place]] = mentions.contains { $0.place == .weaklyMarked }
+            ? [[.marked], [.weaklyMarked, .top, .alone], [.sentence]] : [[.marked], [.top], [.alone], [.sentence]]
+        for places in equals {
+            let dates = Set(mentions.filter { places.contains($0.place) }.map(\.date))
             if !dates.isEmpty { return dates != [date] }
             // Either this is the date of issue or a date of birth. Nothing weaker can settle it.
-            if place == .marked, mentions.contains(where: { $0.place == .townOrName }) { return true }
+            if places == [.marked], mentions.contains(where: { $0.place == .townOrName }) { return true }
         }
         return true
     }
 
     struct Mention {
-        enum Place { case marked, townOrName, top, alone, sentence, markedAsAnother }
+        enum Place { case marked, townOrName, weaklyMarked, top, alone, sentence, markedAsAnother }
 
         let date: CalendarDate
         let place: Place
@@ -74,13 +78,13 @@ public enum DateOfIssue {
             let before = String(before[..<weekday.lowerBound])
             if before.matches(issueLabel) { return .marked }
             let isAfterTown = before.contains(",") && before.matches(placeBefore) && !before.matches(otherLabel)
-            return endsLine && isAfterTown ? .top : .markedAsAnother
+            return endsLine && isAfterTown ? .weaklyMarked : .markedAsAnother
         }
-        if before.matches(weakLabel) { return .top }
+        if before.matches(weakLabel) { return .weaklyMarked }
         if before.matches(otherLabel) { return .markedAsAnother }
         if endsLine, before.matches(placeBefore) {
             // `Max Mustermann, 05.11.1984` looks the same.
-            return isMuchOlder && before.matches(nameBefore) ? .townOrName : .marked
+            return isMuchOlder ? .townOrName : .marked
         }
         if before.matches(titleBefore) { return .top }
 
@@ -90,9 +94,9 @@ public enum DateOfIssue {
         if isInColumn || lineAbove.matches(openSentence) { return .sentence }
         if endsLine, hasIssueLabel {
             // Further down, `Datum` alone can be the title of a column.
-            return isAtTop || !lineAbove.matches("^\\h*(?:datum|date)\\h*$") ? .marked : .top
+            return isAtTop || !lineAbove.matches("^\\h*(?:datum|date)\\h*$") ? .marked : .weaklyMarked
         }
-        if endsLine { return isAtTop || hasWeakLabel ? .top : .alone }
+        if endsLine { return hasWeakLabel ? .weaklyMarked : isAtTop ? .top : .alone }
         return after.matches("^,?\\h{1,3}[0-9]{1,2}:[0-9]{2}") ? .alone : .sentence
     }
 
@@ -129,8 +133,6 @@ public enum DateOfIssue {
         (?<!\\p{L})(?:(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|sonnabend|(?:mon|tues|wednes|thurs|fri|satur|sun)day\
         |(?:mo|di|mi|do|fr|sa|so|mon|tue|wed|thu|fri|sat|sun)(?=[.,]))[.,]{0,2}\\h{0,2}(?:den\\h{1,2})?$
         """
-
-    private static let nameBefore = "^\\h*\\p{L}[\\p{L}.-]*(?:\\h[\\p{L}.-]+){1,3}\\h?,\\h*$"
 
     /// A town, perhaps with its postal code. Not `Termin in Musterstadt`.
     private static let placeBefore =
