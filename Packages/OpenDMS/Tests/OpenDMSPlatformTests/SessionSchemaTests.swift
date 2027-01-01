@@ -31,7 +31,7 @@ private func property(_ name: String, in schema: [String: Any]) throws -> [Strin
 @Test func allowsOnlyTheConfiguredFoldersAndNone() throws {
     let folder = try property("folder", in: schemaJSON(folders: ["Auto", "Wohnen"]))
     #expect(folder["type"] as? String == "string")
-    #expect(folder["enum"] as? [String] == ["Auto", "Wohnen", "NONE"])
+    #expect(folder["enum"] as? [String] == ["NONE", "Auto", "Wohnen"])
 }
 
 @Test func allowsAtMostThreeTags() throws {

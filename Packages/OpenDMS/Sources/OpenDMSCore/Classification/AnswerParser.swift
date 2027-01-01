@@ -12,7 +12,7 @@ public enum AnswerParser {
         let folderName = try folder(named: answer.folder, in: folderNames)
         let metadata = DocumentMetadata(
             documentType: answer.documentType.onOneLine,
-            sender: answer.sender.onOneLine.nilIfEmpty,
+            sender: sender(from: answer.sender),
             date: date(from: answer.date),
             referenceYear: Int(answer.referenceYear.onOneLine).flatMap { plausibleYears.contains($0) ? $0 : nil },
             title: answer.title.onOneLine,
@@ -22,6 +22,21 @@ public enum AnswerParser {
             folderName: folderName,
             suggestedFolder: folderName == nil ? answer.suggestedFolder.onOneLine.nilIfEmpty : nil)
     }
+
+    /// Without an address: everything from the first part with a digit after a comma.
+    private static func sender(from answer: String) -> String? {
+        let text = answer.onOneLine
+        if wordsForNothing.contains(text.lowercased().trimmingCharacters(in: .punctuationCharacters)) { return nil }
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+        let name = [parts[0]] + parts.dropFirst().prefix { !$0.contains(where: \.isNumber) }
+        return name.joined(separator: ",").trimmingCharacters(in: [" ", ","]).nilIfEmpty
+    }
+
+    /// What small models write into a field that should be empty.
+    private static let wordsForNothing: Set = [
+        "", "n/a", "none", "null", "empty", "unknown", "not specified", "not available", "unbekannt", "keine", "keiner", "kein absender",
+        "nicht angegeben", "nicht bekannt",
+    ]
 
     /// The configured name, exactly as given, or nil for "no folder".
     private static func folder(named answer: String, in folderNames: [String]) throws -> String? {
@@ -33,15 +48,28 @@ public enum AnswerParser {
         return name
     }
 
-    /// Reads `YYYY-MM-DD`, and the German `DD.MM.YYYY` that small models write at times.
+    /// Reads `YYYY-MM-DD`, and what small models copy from the document instead, as long as only
+    /// one day can be meant.
     private static func date(from answer: String) -> CalendarDate? {
-        let text = answer.onOneLine
-        var date = CalendarDate(iso: text)
-        if let match = text.wholeMatch(of: /([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})/),
-           let day = Int(match.1), let month = Int(match.2), let year = Int(match.3) {
-            date = CalendarDate(year: year, month: month, day: day)
+        let text = answer.onOneLine.foldedForComparison
+        var date: CalendarDate?
+        if let match = text.wholeMatch(of: /([0-9]{4})([\/.-]?)([0-9]{1,2})\2([0-9]{1,2})(?:t[0-9:.]+z?)?/),
+           !match.2.isEmpty || text.count == 8 {
+            date = calendarDate(match.1, match.3, match.4)
+        } else if let match = text.wholeMatch(of: /([0-9]{1,2})\/([0-9]{1,2})\/([0-9]{4})/) {
+            // English documents can have the month first.
+            if match.1 == match.2 || Int(match.1) ?? 0 > 12 { date = calendarDate(match.3, match.2, match.1) }
+        } else if let found = DateNotations.all(in: text).first,
+                  text[..<found.range.lowerBound].isEmpty, ["", "."].contains(text[found.range.upperBound...]),
+                  text.contains(/[0-9]{4}\.?$/) {
+            date = found.date
         }
         return date.flatMap { plausibleYears.contains($0.year) ? $0 : nil }
+    }
+
+    private static func calendarDate(_ year: Substring, _ month: Substring, _ day: Substring) -> CalendarDate? {
+        guard let year = Int(year), let month = Int(month), let day = Int(day) else { return nil }
+        return CalendarDate(year: year, month: month, day: day)
     }
 }
 

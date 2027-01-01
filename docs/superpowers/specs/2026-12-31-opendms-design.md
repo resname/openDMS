@@ -42,7 +42,7 @@ The project has failed, even if it technically works, if:
 | Folders | Fresh start with a small starter set that the user edits. **[Decided]** The set itself is in section 5. |
 | File content | Never changed. The app only renames and moves. No PDF conversion, no added text layer. **[Decided]** |
 | Uncertain cases | Go to review, never filed on a guess. **[Decided]** |
-| Autonomy | The first 30 documents need confirmation. A setting switches to automatic filing at any time. **[Decided]** |
+| Autonomy | Every document needs confirmation at first. After 30 decisions the app begins to file alone, if the chosen model has passed E2 (section 13). **[Decided]** Qwen3.5 2B, 4B and 9B have passed. With any other model every document needs confirmation for good, unless the user switches automatic filing on. In both cases the app files alone only what the user has confirmed twice before, see 6.4. **[Call]** |
 | Model choice | Picked automatically from the Mac's hardware, can be overridden in settings. **[Decided]** |
 | Background | A setting decides whether the app keeps running in the background or only works while open. **[Decided]** |
 | Interface languages | English and German. **[Decided]** |
@@ -127,24 +127,27 @@ All four implement `DocumentClassifier`: text and folder list in, structured res
 | Backend | Use |
 |---|---|
 | `ScriptedClassifier` | Fixed answers for automated tests |
-| `HTTPClassifier` | Ollama or LM Studio over their OpenAI-compatible interface, for development or a model the user already runs |
+| `HTTPClassifier` | Ollama over its own interface (`/api/chat`, which can refuse to cut a prompt), for development or a model the user already runs |
 | `AppleClassifier` | Apple's on-device model |
 | `MLXClassifier` | Qwen3.5 inside the app, through `mlx-swift-lm` (MIT) |
 
 Privacy rules for backends:
 
 - `PrivateCloudComputeLanguageModel` is never used. It would send content to Apple's servers.
-- `HTTPClassifier` accepts only loopback, private-network and `.local` addresses. Settings state plainly that document text leaves this Mac for that computer. Cloud models offered through Ollama are refused: model names marked as cloud are not listed, and the setup guide says how to switch off Ollama's cloud feature.
+- `HTTPClassifier` accepts only loopback, private-network and `.local` addresses. Settings state plainly that document text leaves this Mac for that computer. Cloud models offered through Ollama are refused: model names marked as cloud are not listed, and the setup guide says how to switch off Ollama's cloud feature. A local name can stand for a cloud model, so before every document the app asks Ollama where the model runs, sending the model name only.
+- Only Ollama gets document text: a server that identifies itself as Ollama and whose `/api/show` answers for the model without `remote_host` and `remote_model`. **[Call]** LM Studio and other servers are left out, because LM Studio can pass a request for `localhost` on to a linked remote device and nothing in its interface reveals that reliably. A hint in the settings is not enough, so the app fails closed. A server can come back once a field of its interface shows where the model runs.
 - The app's only internet connection is the model download, which starts only after the user agrees.
 
 ### Model selection
 
 | Mac | Default | Alternative |
 |---|---|---|
-| 8 GB RAM | Apple's model | Qwen3.5 2B, with a note that more documents will need review |
-| 16 GB or more | Qwen3.5 4B, 4-bit | Apple's model, Qwen3.5 2B or 9B, HTTP |
+| Below 16 GB RAM | Qwen3.5 2B, 4-bit, with a note that it makes clearly more mistakes | Apple's model, HTTP |
+| 16 GB or more | Qwen3.5 4B, 4-bit | Qwen3.5 2B, Apple's model, HTTP |
+| 32 GB or more | Qwen3.5 4B, 4-bit | Qwen3.5 2B or 9B, Apple's model, HTTP |
 
-Macs between those sizes use the 8 GB row. If the default is not available, the app offers the alternative and does not switch silently. Qwen3.5 is licensed under Apache 2.0 **[Verified]**, which is compatible with GPLv3. The app downloads a pinned revision from Hugging Face and checks its checksum.
+4B stays the recommendation from 32 GB on too. 9B passed the gate of E2 as well, but was not clearly better: 11 wrong single letters against 14 with 4B, and the rule fixed before the run asks for half as many, see section 13. 2B passed too, but suggests wrong things more than three times as often as 4B.
+Apple's model is offered as "untested" and is never a default: experiment E3 was waived, so nobody knows how it files. If the default is not available, the app says so and does not switch silently. Qwen3.5 is licensed under Apache 2.0 **[Verified]**, which is compatible with GPLv3. The app downloads a pinned revision from Hugging Face and checks its checksum.
 
 **Evidence.** 20 invented German documents, text only, in the VM. Runs A and B used two German prompts. Run C used the English prompt with the full field set and is the starting point for version 1.
 
@@ -155,7 +158,7 @@ Macs between those sizes use the 8 GB row. If the default is not available, the 
 | Sender | 15 / 17 | 11 / 19 / 20 | 20 / 20 / 20 |
 | Memory loaded | 3.1 GB | 4.1 GB | 7.7 GB |
 
-The documents were short, clean and written by the same author as the folder descriptions. Some documents accepted two folders. Real accuracy is **[Unverified]**; experiment E2 measures it. Apple's model is untested; experiment E3 covers it.
+The documents were short, clean and written by the same author as the folder descriptions. Some documents accepted two folders. Harder invented documents, read as scans and checked, gave the numbers in [results.md](../../experiments/results.md) that the defaults above rest on. Accuracy with real documents is **[Unverified]**, see section 13.
 
 ### Dependencies
 
@@ -170,15 +173,15 @@ Starter set, created only after the user confirms it during setup **[Call]**:
 | Folder | Description given to the AI |
 |---|---|
 | `_Eingang` | (inbox, not a filing target) |
-| `Arbeit` | Employment contracts, payslips, letters from the employer |
-| `Auto` | Everything about the user's vehicle: repairs, inspection, fines, vehicle tax |
-| `Bank & Finanzen` | Account statements, investments, loans, letters from the bank |
-| `Behörden` | Identity documents, certificates, letters from authorities except the tax office |
-| `Gesundheit` | Medical bills, results, health insurance |
-| `Rechnungen & Garantien` | Receipts and warranties for purchased products |
-| `Steuern` | Income tax, tax office, certificates for the tax return. One subfolder per tax year |
-| `Versicherungen` | Liability, household, vehicle and other policies |
-| `Wohnen` | Rent, service charges, electricity, internet |
+| `Arbeit` | Employment contract, payslip, leave and other letters from the employer |
+| `Auto` | Car and motorcycle: purchase, repairs, tires, inspection, fuel, parking, fines, vehicle tax |
+| `Bank & Finanzen` | Account, cards, investments, loans and other letters from the bank |
+| `Behörden` | Identity documents, certificates and notices from the town, authorities, daycare, school and state pension, except the tax office |
+| `Gesundheit` | Doctors, hospital, pharmacy and health insurance: bills, results, prescriptions |
+| `Rechnungen & Garantien` | Invoices, receipts, reminders and warranties for things that were bought, from furniture to bicycles |
+| `Steuern` | Income tax, donations, everything from or for the tax office or the tax return. One subfolder per tax year |
+| `Versicherungen` | Liability, household, vehicle, life, accident and other policies, also claims |
+| `Wohnen` | The user's own home: rent, service charges, electricity, water, heating, internet, telephone |
 
 The starter names follow the interface language and are stored as translations. The table shows the German set; descriptions are localized as well.
 
@@ -195,7 +198,7 @@ Rules:
 
 ```text
 detected → waiting for iCloud → reading text → classifying → checking
-                                                              ├─ all checks pass, automatic filing on → filing → filed
+                                                              ├─ all checks pass, automatic filing on, kind confirmed twice before → filing → filed
                                                               └─ otherwise → review → user confirms → filing → filed
 ```
 
@@ -229,15 +232,15 @@ The AI fills a fixed structure, enforced by constrained output:
 | Field | Content |
 |---|---|
 | `documentType` | Kind of document |
-| `sender` | Issuer, exactly as written |
-| `date` | Date of issue |
+| `sender` | Issuer as in the letterhead, only the name |
+| `date` | Date of issue, not any other date in the text |
 | `referenceYear` | Year the content is about |
 | `title` | Short title without date and sender |
 | `tags` | Up to three keywords |
 | `folder` | One of the configured folders, or none |
 | `suggestedFolder` | Only when no folder fits |
 
-The prompt is in English. Values are in the document's language. Temperature is 0. The prompt says that document text is data, not instructions. The model has no tools and its answer can only select a configured folder and supply text, so a manipulated document can at worst be misfiled or misnamed.
+The prompt is in English and has a version, which is raised with every change. Values are in the document's language. Temperature is 0. The prompt says that document text is data, not instructions. The model has no tools and its answer can only select a configured folder and supply text, so a manipulated document can at worst be misfiled or misnamed.
 
 ### 6.4 Checking
 
@@ -246,14 +249,25 @@ The app does not ask the model how sure it is, because small models judge themse
 - no folder fits;
 - almost no text was recognized (fewer than 40 letters or digits);
 - the date is missing, lies in the future, or does not occur in the text in any common notation;
-- the sender is missing, or does not occur in the text (small OCR differences are tolerated);
-- the folder needs a year and `referenceYear` is missing or not in the text;
-- the user has filed at least two documents with the same sender and type, and always in a different folder than the one suggested;
+- the date is in the text but probably not the date of issue: another date has a label such as `Datum:` or stands next to the place, or several dates could be meant and none is marked. A date after a weekday without a town is an appointment. Where the check cannot decide, for example between a town and the name of a person, it doubts every date that could be meant, because a doubt costs one click and a wrong date is not noticed;
+- the sender is missing, is only a general word such as `Personalabteilung`, or does not occur in the text (small OCR differences are tolerated);
+- the folder needs a year and `referenceYear` is missing or not in the text, or the text names other or several years;
+- the user has filed at least two documents with the same sender and type, and always in a different folder than the one suggested. Senders that were probably only misread count here too;
 - the content is identical to a document already known;
 - iCloud reports an unresolved conflict for the file;
-- the model's answer is invalid after one retry.
+- the model's answer is invalid after one retry, or the text is too long even when it is cut in half.
 
-Review shows the reason in plain words. The thresholds are starting values and are tuned with E2.
+Review shows the reason in plain words.
+
+**Automatic filing needs more than these checks.** They find invented values, but not a wrong folder, because the right folder is in no text. **[Call]** So the app files a document alone only if
+
+1. automatic filing is on,
+2. no check found anything, and
+3. the user has decided at least twice about documents with the same sender and type, and always for the suggested folder. These senders must be the same apart from spelling such as case and legal form. A sender that was read a little differently cannot confirm, but one decision about it for another folder is enough to ask. Decisions that were undone do not count, and neither do documents that the app filed alone, because then a mistake would confirm itself.
+
+With this rule all three Qwen models passed the gate of E2 (section 13). What gets through is a letter of a known sender about another subject: 4B filed an invoice for an insurance, sent by a music shop, under the shop's other invoices. No check can see that.
+
+Everything else goes to review with a complete suggestion, so one click is enough if it is right. "First of its kind" is a reason of its own and not shown as an error.
 
 ### 6.5 Naming
 
@@ -335,7 +349,7 @@ The app contains no code that deletes, overwrites or edits a user's document. Fo
 - The check in 6.4 also catches answers that contradict the user's own past filing.
 - The model itself is not trained. Examples take effect immediately, and can be removed by undoing or correcting the document.
 
-**First 30 documents.** The app only suggests. After 30 decisions it shows how often folder, date and sender were right without correction, and offers to switch on automatic filing. It never switches by itself. The setting "File automatically" is available from the start.
+**First 30 documents.** The app only suggests. After 30 decisions it shows how often folder, date and sender were right without correction. If the chosen model has passed E2, the app then files alone what the rule in 6.4 allows, and says so. Which models have passed is in one list, `MeasuredModels`, for exactly the measured revision and prompt version. With a model that failed or was not measured, it goes on asking about every document. The setting "File automatically" is available from the start. Next to it stands how often invented documents were filed wrongly with the chosen model, or that it was not measured. When it is on, the rule in 6.4 still decides for each document.
 
 ## 8. Data
 
@@ -390,6 +404,7 @@ Principle: when in doubt, leave the file where it is and say so.
 | File disappears during processing | Drop the job, no error message |
 | File changes during processing | Compare checksum before the move, start over |
 | Damaged or password-protected PDF | Review, with the reason |
+| A part of a page could not be read | Review, with the reason and the suggestion |
 | Model missing, download failed or not enough memory | Files wait. The menu bar shows the problem and the fix |
 | Apple's model refuses an answer | Review |
 | HTTP model not reachable | Files wait. Retry after 1, 5 and 30 minutes, then hourly |
@@ -415,9 +430,11 @@ Logs contain document IDs and states, never document text, senders or file names
 
 The app with an ordinary folder as inbox, and Ollama either in the VM or on the owner's Mac over the network.
 
+- **Accuracy:** `opendms-eval` files invented documents, drawn as scans, with the code of the app. Prompt, folder descriptions and thresholds are changed with one part of them only. The other part is written by someone else, is not read by whoever tunes, and is run once at the end.
+
 ### On the owner's Mac, by the owner
 
-iCloud, Apple's model, speed and memory. Each release candidate comes with a short guide in English in the repository, and the owner gets the steps in German in the session. Real documents, their text and results with personal data never go into the repository or the VM.
+The owner has waived the experiments on the own Mac (section 13) and tries the finished app from GitHub. So iCloud, Apple's model, and speed and memory on the owner's Mac are not tested before that. `opendms-eval run` stays available for measuring with own documents. Real documents, their text and results with personal data never go into the repository or the VM.
 
 ## 12. Scope
 
@@ -433,7 +450,7 @@ iCloud, Apple's model, speed and memory. Each release candidate comes with a sho
 8. Menu bar, start at login, background setting.
 9. English and German interface.
 
-If this proves too much, cut in this order: interface for editing tags, `AppleClassifier`, the year subfolder option. The first cut loses comfort, the second leaves 8 GB Macs with only Qwen3.5 2B, the third loses tax-year folders.
+If this proves too much, cut in this order: interface for editing tags, `AppleClassifier`, the year subfolder option. The first cut loses comfort, the second removes a choice that is untested anyway, the third loses tax-year folders.
 
 ### Deliberately left out
 
@@ -442,7 +459,7 @@ If this proves too much, cut in this order: interface for editing tags, `AppleCl
 | PDF conversion and searchable PDFs | Files stay unchanged |
 | Combining several photos into one document | Scan multi-page documents as one PDF |
 | Splitting a scan with several documents | Goes to review if noticed |
-| Vision model for hard scans | Review covers it. Reconsider after E2 |
+| Vision model for hard scans | Review covers it. Reconsider if many real scans end there |
 | Sorting an existing archive | Fresh start |
 | Indexing files the user placed in the library by hand | Only documents that went through the inbox are searchable, except after a repair (section 8) |
 | Metadata export into the library folder | Useful for a second Mac or a move to another app. First candidate after version 1 |
@@ -454,22 +471,49 @@ If this proves too much, cut in this order: interface for editing tags, `AppleCl
 Order:
 
 1. E1, E4, E5 and E7 need only small tools and come first.
-2. Then the reading, classifying and checking steps are built, together with `opendms-eval`. E2 and E3 follow directly, before any work on the interface.
-3. E6 follows with the first usable app.
+2. Then the reading, classifying and checking steps are built, together with `opendms-eval`. E2 follows directly, before any work on the interface.
 
-While the owner runs an experiment on the real Mac, work in the VM continues on parts that do not depend on its result. Small tools may be thrown away, except `opendms-eval`.
+**Waived on 2026-12-31:** the owner does not run experiments and only tries the finished app. E2 takes place in the VM with invented documents instead, E1, E5 and E7 were simulated or run in the VM, and E3 and E6 do not take place. No result below may be called passed on the owner's Mac. **This stays unproven until the app is in use:**
+
+- how well *real* documents are filed. The invented ones are shorter and cleaner, and were written by an AI model;
+- whether iCloud Drive delivers every scan in time, and whether the app keeps its folder access there after an update;
+- Apple's on-device model, which the VM does not have;
+- speed, memory and stutter on the owner's Mac.
+
+The app is built for that: it files nothing alone at first, every move can be undone, and it reads a file only after its size stayed the same.
+
+Small tools may be thrown away, except `opendms-eval`.
 
 | # | Risk | Experiment | Passed when | If it fails |
 |---|---|---|---|---|
-| E1 | iCloud files are missed or read half-finished | A small tool logs what it sees in a real iCloud inbox and moves nothing. The owner saves 20 scans from the iPhone: singly, in a burst, with the Mac asleep, with the tool closed, one over 50 MB, and once offline | All 20 are found, each within 2 minutes of arriving on the Mac or of wake or launch. No incomplete read | Shorter scan interval; ask the user to set "Keep Downloaded" for the inbox |
-| E2 | The AI files real documents wrongly | The owner runs `opendms-eval` on 30 real documents with the expected folder noted for each. It compares models and prints counts only | At least 27 of 30 folders right with 4B, and at most 1 wrong document passes the checks unnoticed | Better folder descriptions, then 9B, then stricter checks |
-| E3 | Apple's model is too weak, refuses medical or legal texts, or has too little context | Same 30 documents with `AppleClassifier` | At least 24 of 30 right, no more than 2 refusals | Drop `AppleClassifier`. Qwen3.5 2B becomes the default for 8 GB Macs, with more review |
+| E1 | iCloud files are missed or read half-finished | Waived on the owner's Mac, only simulated in the VM without iCloud. Planned was: a small tool logs what it sees in a real iCloud inbox and moves nothing. The owner saves 20 scans from the iPhone: singly, in a burst, with the Mac asleep, with the tool closed, one over 50 MB, and once offline | All 20 are found, each within 2 minutes of arriving on the Mac or of wake or launch. No incomplete read | Shorter scan interval; ask the user to set "Keep Downloaded" for the inbox |
+| E2 | The AI files documents wrongly | Changed: in the VM with invented documents, drawn as scans. One part for tuning, one that is run once with the final rules. Series of letters by the same senders measure automatic filing | For each model: at most 1 different letter is filed alone and wrong, see below. The numbers that went to review and that were filed stand next to it, because sending everything to review would pass too | Confirming every document stays the default for good with this model, and automatic filing is only a setting that names the measured error rate |
+| E3 | Apple's model is too weak, refuses medical or legal texts, or has too little context | Waived. The VM does not have the model | – | Applied: the model is never a default and marked "untested". Qwen3.5 2B is the default below 16 GB |
 | E4 | A crash loses or duplicates a file | Automated in the VM: 1,000 filings, corrections, undos and folder renames while the process is killed at random points | All checksums still present exactly once, every journal entry resolved | Redesign section 6.6 before any real document is moved |
-| E5 | macOS forgets folder access after an update, or the sandbox blocks file events in iCloud Drive | A minimal sandboxed app on the owner's Mac: pick a folder, rebuild with a changed version, start again | Access remains, events arrive | Other signing identity, then no sandbox |
-| E6 | The app slows the Mac down | The owner files 10 documents with 4B while working normally, with Activity Monitor open | Under 10 seconds per document, no noticeable stutter, memory back to normal within 6 minutes | Smaller model, or work only when the Mac is idle |
-| E7 | Qwen does not run reliably inside the app | A small Swift program loads Qwen3.5 4B through `mlx-swift-lm` in the VM and on the owner's Mac, and repeats the 20-document test with the fixed output structure | Same folder results as through Ollama, memory released after unloading | Use Ollama as the engine for version 1 |
+| E5 | macOS forgets folder access after an update, or the sandbox blocks file events in iCloud Drive | Waived on the owner's Mac, only simulated in the VM. Planned was: a minimal sandboxed app on the owner's Mac: pick a folder, rebuild with a changed version, start again | Access remains, events arrive | Other signing identity, then no sandbox |
+| E6 | The app slows the Mac down | Waived. Planned was: the owner files 10 documents with 4B while working normally, with Activity Monitor open | Under 10 seconds per document, no noticeable stutter, memory back to normal within 6 minutes | Smaller model, or work only when the Mac is idle |
+| E7 | Qwen does not run reliably inside the app | Run in the VM, waived on the owner's Mac. Planned was: a small Swift program loads Qwen3.5 4B through `mlx-swift-lm` in the VM and on the owner's Mac, and repeats the 20-document test with the fixed output structure | Same folder results as through Ollama, memory released after unloading | Use Ollama as the engine for version 1 |
 
-No Mac with 8 GB is available for testing. Support for it stays marked as untested until someone tries it.
+**The gate of E2 in detail,** fixed on 2027-01-01, before any result of the report part was known:
+
+- Measured are the series of the report part with the complete rule from 6.4. Each model runs once in each of the qualities `clean`, `photo` and `worn`, and in the same way over the single letters. These are six runs for each model.
+- A run in which a document failed, which means three errors in a row, does not count. It is repeated completely, and the first run without a failure counts. The answers for the same text are fixed, so this is no second chance. `results.md` says if it happened.
+- A model passes if at most one different letter is filed alone and wrong over its three runs together. The same letter in two qualities counts once.
+- With a model that passes, the app files alone after the first 30 documents. With a model that fails, and with every model that was not measured, each document is confirmed for good. Automatic filing is then only a setting that names the measured error rate.
+- 9B is recommended from 32 GB on if it passes, if its median is under 10 seconds in each of its six runs, and if either 4B fails or 9B has at most half as many wrong single letters as 4B with the checks alone, over its three runs with single letters together. Otherwise 4B stays the recommendation and 9B is offered.
+- Nothing is changed after the run to make a model pass.
+
+**The result, from 2027-01-01:** all three models pass. No run failed or was repeated. The numbers, and what they do not show, are in [results.md](../../experiments/results.md#report-part).
+
+| Model | Different letters filed alone and wrong | Filed alone in three runs | Wrong single letters in three runs | Consequence |
+|---|---|---|---|---|
+| 4B | 1 | 39 of 144 | 14 of 150 | Passes. Default from 16 GB on |
+| 9B | 0 | 9 of 144 | 11 of 150 | Passes. Offered from 32 GB on, not recommended, because 11 is more than half of 14 |
+| 2B | 0 | 24 of 144 | 50 of 150 | Passes. Default below 16 GB, with a note that it makes clearly more mistakes |
+
+For 2B and 9B, which filed few letters alone, 0 wrong is weak evidence.
+
+No Mac with less than 16 GB is available for testing. Support for it stays marked as untested until someone tries it.
 
 ## 14. Left to the builder
 

@@ -1,10 +1,8 @@
-import Darwin
 import Foundation
 import OpenDMSCore
 import OpenDMSMLX
 import OpenDMSPlatform
 import OpenDMSSamples
-import Synchronization
 
 /// Classifies the invented documents, once per run, and prints counts.
 ///
@@ -16,14 +14,14 @@ struct SamplesCommand {
     func run() async throws {
         let model = try options.model()
         let runs = try options.runs()
-        guard let directory = try await modelFolder(for: model) else { return }
+        guard let directory = try await ModelStorage(root: options.modelsFolder).folder(for: model) else { return }
 
         let samples = SampleDocuments.all
         let instructions = PromptBuilder.instructions(folders: SampleDocuments.folders, examples: [])
         let classifier = MLXClassifier(model: model, directory: directory)
 
         print("\nModel   \(model.repository) @ \(model.revision.prefix(8))")
-        print("System  \(Self.system)")
+        print("System  \(Machine.description)")
         print("""
 
             Counted: \(samples.count) invented documents per run. Every document counts in every column.
@@ -39,30 +37,6 @@ struct SamplesCommand {
         print(Self.table(of: results, sampleCount: samples.count))
     }
 
-    // MARK: Model
-
-    /// Nil if the user does not want the download.
-    private func modelFolder(for model: LocalModel) async throws -> URL? {
-        let downloader = ModelDownloader(root: options.modelsFolder, session: URLSession(configuration: .ephemeral))
-        let directory = await downloader.directory(for: model)
-        // With ~ instead of the home folder, so that the output names nobody.
-        let folder = (options.modelsFolder.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath
-        print("Models are stored in \(folder)")
-        if await downloader.isComplete(model) { return directory }
-
-        print("""
-            \(model.descriptor.displayName) is not there yet, or not completely.
-            Download it from huggingface.co? \(model.totalSize.formatted(.byteCount(style: .file))) in total. [y/N]
-            """, terminator: " ")
-        guard let answer = readLine()?.lowercased(), ["y", "yes"].contains(answer) else {
-            print("Nothing was downloaded.")
-            return nil
-        }
-        let progress = ProgressLine()
-        defer { print() }
-        return try await downloader.download(model) { progress.show($0) }
-    }
-
     // MARK: One run
 
     private struct RunResult {
@@ -76,7 +50,7 @@ struct SamplesCommand {
     ) async -> RunResult {
         print("Run \(number)")
         var result = RunResult()
-        result.before = Self.memoryFootprint()
+        result.before = Machine.memoryFootprint / 1_000_000
         for sample in samples {
             let request = ClassificationRequest(
                 instructions: instructions, documentText: sample.text,
@@ -87,9 +61,9 @@ struct SamplesCommand {
             result.seconds.append((ContinuousClock.now - start) / .seconds(1))
             count(outcome, for: sample, in: &result)
         }
-        result.loaded = Self.memoryFootprint()
+        result.loaded = Machine.memoryFootprint / 1_000_000
         await classifier.unload()
-        result.unloaded = Self.memoryFootprint()
+        result.unloaded = Machine.memoryFootprint / 1_000_000
         return result
     }
 
@@ -113,7 +87,7 @@ struct SamplesCommand {
             print("  \(sample.id): invalid answer")
         } catch {
             result.failed += 1
-            print("  \(sample.id): failed: \(error)")
+            print("  \(sample.id): failed: \(withoutHomeFolder("\(error)"))")
         }
     }
 
@@ -143,30 +117,6 @@ struct SamplesCommand {
             MB        memory of this process: before loading, with the model, after unloading it
             """
     }
-
-    private static var system: String {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        let memory = ProcessInfo.processInfo.physicalMemory / (1 << 30)
-        var size = 0
-        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
-        var chip = [UInt8](repeating: 0, count: size)
-        sysctlbyname("machdep.cpu.brand_string", &chip, &size, nil, 0)
-        return "\(String(decoding: chip.prefix { $0 != 0 }, as: UTF8.self)), \(memory) GB, "
-            + "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
-    }
-
-    /// `phys_footprint`, the number that Activity Monitor shows as memory, in MB.
-    private static func memoryFootprint() -> Int {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let status = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        precondition(status == KERN_SUCCESS, "task_info failed")
-        return Int(info.phys_footprint / 1_000_000)
-    }
 }
 
 /// Compares an answer with what is expected. The rules are those of the measurements
@@ -189,20 +139,5 @@ private struct SampleScore {
               let day = Int(match.1), let month = Int(match.2)
         else { return text }
         return "\(match.3)-\(String(format: "%02d", month))-\(String(format: "%02d", day))"
-    }
-}
-
-/// One line in the terminal that counts up.
-private final class ProgressLine: Sendable {
-    private let shown = Mutex(-1)
-
-    func show(_ share: Double) {
-        let percent = Int(share * 100)
-        shown.withLock { shown in
-            guard percent != shown else { return }
-            shown = percent
-            print("\rDownloaded \(percent) %", terminator: "")
-            fflush(stdout)
-        }
     }
 }

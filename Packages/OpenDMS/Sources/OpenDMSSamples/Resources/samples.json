@@ -3,39 +3,39 @@
   "folders": [
     {
       "name": "Arbeit",
-      "description": "Arbeitsverträge, Gehaltsabrechnungen, Schreiben vom Arbeitgeber"
+      "description": "Arbeitsvertrag, Gehaltsabrechnung, Urlaub und andere Schreiben des Arbeitgebers"
     },
     {
       "name": "Auto",
-      "description": "Alles rund ums eigene Fahrzeug: Werkstatt, TÜV, Bußgeld, Kfz-Steuer"
+      "description": "Auto und Motorrad: Kauf, Werkstatt, Reifen, TÜV, Tanken, Parken, Bußgeld, Kfz-Steuer"
     },
     {
       "name": "Bank & Finanzen",
-      "description": "Kontoauszüge, Depot, Kredite, Schreiben der Bank"
+      "description": "Konto, Karten, Depot, Kredite und andere Schreiben der Bank"
     },
     {
       "name": "Behörden",
-      "description": "Ausweise, Urkunden, Schreiben von Ämtern außer dem Finanzamt"
+      "description": "Ausweise, Urkunden und Bescheide von Stadt, Ämtern, Kita, Schule und gesetzlicher Rente, außer Finanzamt"
     },
     {
       "name": "Gesundheit",
-      "description": "Arztrechnungen, Befunde, Krankenkasse"
+      "description": "Ärzte, Krankenhaus, Apotheke und Krankenkasse: Rechnungen, Befunde, Rezepte"
     },
     {
       "name": "Rechnungen & Garantien",
-      "description": "Kaufbelege und Garantien für gekaufte Produkte"
+      "description": "Rechnungen, Kassenbons, Mahnungen und Garantien für gekaufte Dinge, vom Möbelstück bis zum Fahrrad"
     },
     {
       "name": "Steuern",
-      "description": "Einkommensteuer, Finanzamt, Bescheinigungen für die Steuererklärung"
+      "description": "Einkommensteuer, Spenden, alles vom Finanzamt und für das Finanzamt oder die Steuererklärung"
     },
     {
       "name": "Versicherungen",
-      "description": "Haftpflicht, Hausrat, Kfz-Versicherung und andere Policen"
+      "description": "Haftpflicht, Hausrat, Kfz, Leben, Unfall und andere Policen, auch Schäden"
     },
     {
       "name": "Wohnen",
-      "description": "Miete, Nebenkosten, Strom, Internet"
+      "description": "Die eigene Wohnung: Miete, Nebenkosten, Strom, Wasser, Heizung, Internet, Telefon"
     }
   ],
   "documents": [

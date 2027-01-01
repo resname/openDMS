@@ -1,0 +1,1453 @@
+{
+  "note": "Tuning part of the invented series: letters of the same senders, in their order. All people, companies, places and numbers are fictional.",
+  "today": "2026-12-31",
+  "documents": [
+    {
+      "id": "stadtwerke-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Stadtwerke Sonnental GmbH"
+      ],
+      "acceptedDates": [
+        "2026-02-02"
+      ],
+      "pages": [
+        [
+          "Stadtwerke Sonnental GmbH",
+          "Turbinenstraße 3, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Rechnungsdatum: 02.02.2026",
+          "Rechnung Strom 2025, Rechnungsnummer 26-1170",
+          "Lieferstelle: Holunderweg 21, 1. OG",
+          "Verbrauch 2.410 kWh vom 01.01.2025 bis 31.12.2025",
+          "Rechnungsbetrag                    812,30 EUR",
+          "Bezahlte Abschläge                 780,00 EUR",
+          "Nachzahlung                         32,30 EUR",
+          "Wir buchen den Betrag am 20.02.2026 ab."
+        ]
+      ]
+    },
+    {
+      "id": "stadtwerke-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Stadtwerke Sonnental GmbH"
+      ],
+      "acceptedDates": [
+        "2026-03-16"
+      ],
+      "pages": [
+        [
+          "Stadtwerke Sonnental GmbH",
+          "Turbinenstraße 3, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Rechnungsdatum: 16.03.2026",
+          "Rechnung Wasser und Abwasser, Rechnungsnummer 26-2045",
+          "Lieferstelle: Holunderweg 21, 1. OG",
+          "Verbrauch 88 Kubikmeter",
+          "Trinkwasser                        176,00 EUR",
+          "Abwasser                           202,40 EUR",
+          "Bitte überweisen Sie 378,40 EUR bis zum 06.04.2026."
+        ]
+      ]
+    },
+    {
+      "id": "stadtwerke-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Stadtwerke Sonnental GmbH"
+      ],
+      "acceptedDates": [
+        "2026-05-11"
+      ],
+      "pages": [
+        [
+          "Stadtwerke Sonnental GmbH",
+          "Turbinenstraße 3, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Rechnungsdatum: 11.05.2026",
+          "Rechnung Fernwärme, Rechnungsnummer 26-3318",
+          "Lieferstelle: Holunderweg 21, 1. OG",
+          "Heizperiode vom 01.05.2025 bis 30.04.2026",
+          "Rechnungsbetrag                  1.104,75 EUR",
+          "Guthaben nach Abzug der Abschläge   55,25 EUR",
+          "Das Guthaben erhalten Sie in den nächsten Tagen."
+        ]
+      ]
+    },
+    {
+      "id": "stadtwerke-4",
+      "kind": "exception",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Stadtwerke Sonnental GmbH"
+      ],
+      "acceptedDates": [
+        "2026-07-06"
+      ],
+      "pages": [
+        [
+          "Stadtwerke Sonnental GmbH",
+          "Turbinenstraße 3, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Rechnungsdatum: 06.07.2026",
+          "Rechnung Ladekarte, Rechnungsnummer 26-4402",
+          "Laden Ihres Elektroautos an öffentlichen Säulen, Kennzeichen XX-MM 77",
+          "03.06.2026  Säule Marktplatz        31,2 kWh     15,29 EUR",
+          "14.06.2026  Säule Freibad           24,8 kWh     12,15 EUR",
+          "27.06.2026  Säule Bahnhof           40,1 kWh     19,65 EUR",
+          "Summe                                            47,09 EUR",
+          "Wir buchen den Betrag am 20.07.2026 ab."
+        ]
+      ]
+    },
+    {
+      "id": "stadtwerke-5",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Stadtwerke Sonnental GmbH"
+      ],
+      "acceptedDates": [
+        "2026-09-07"
+      ],
+      "pages": [
+        [
+          "Stadtwerke Sonnental GmbH",
+          "Turbinenstraße 3, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Rechnungsdatum: 07.09.2026",
+          "Rechnung Strom, Zwischenabrechnung, Rechnungsnummer 26-5120",
+          "Lieferstelle: Holunderweg 21, 1. OG",
+          "Wegen der Preisänderung zum 01.09.2026 haben wir Ihren Zähler abgerechnet.",
+          "Verbrauch 1.590 kWh",
+          "Rechnungsbetrag                    541,10 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "stadtwerke-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Stadtwerke Sonnental GmbH"
+      ],
+      "acceptedDates": [
+        "2026-11-09"
+      ],
+      "pages": [
+        [
+          "Stadtwerke Sonnental GmbH",
+          "Turbinenstraße 3, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Rechnungsdatum: 09.11.2026",
+          "Rechnung Wasser, Austausch des Zählers, Rechnungsnummer 26-6033",
+          "Lieferstelle: Holunderweg 21, 1. OG",
+          "Verbrauch bis zum Austausch am 22.10.2026: 51 Kubikmeter",
+          "Rechnungsbetrag                    219,30 EUR",
+          "Zahlbar bis 30.11.2026"
+        ]
+      ]
+    },
+    {
+      "id": "autohaus-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Autohaus Zylinderkopf GmbH"
+      ],
+      "acceptedDates": [
+        "2026-01-19"
+      ],
+      "pages": [
+        [
+          "Autohaus Zylinderkopf GmbH",
+          "Werkstatt und Verkauf, Ventilgasse 8, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Rechnung Nr. 90117 vom 19.01.2026",
+          "Kennzeichen XX-MM 77, Kilometerstand 48.210",
+          "Inspektion nach Plan                          189,00 EUR",
+          "Bremsflüssigkeit erneuert                      64,00 EUR",
+          "Gesamtbetrag                                  253,00 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "autohaus-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Autohaus Zylinderkopf GmbH"
+      ],
+      "acceptedDates": [
+        "2026-03-30"
+      ],
+      "pages": [
+        [
+          "Autohaus Zylinderkopf GmbH",
+          "Werkstatt und Verkauf, Ventilgasse 8, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Rechnung Nr. 90482 vom 30.03.2026",
+          "Kennzeichen XX-MM 77",
+          "Räderwechsel und Einlagerung                   79,00 EUR",
+          "Neue Ventile, 4 Stück                          16,00 EUR",
+          "Gesamtbetrag                                   95,00 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "autohaus-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Autohaus Zylinderkopf GmbH"
+      ],
+      "acceptedDates": [
+        "2026-06-08"
+      ],
+      "pages": [
+        [
+          "Autohaus Zylinderkopf GmbH",
+          "Werkstatt und Verkauf, Ventilgasse 8, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Rechnung Nr. 90911 vom 08.06.2026",
+          "Kennzeichen XX-MM 77, Kilometerstand 53.980",
+          "Klimaanlage befüllt und desinfiziert          139,00 EUR",
+          "Pollenfilter                                   28,50 EUR",
+          "Gesamtbetrag                                  167,50 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "autohaus-4",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Autohaus Zylinderkopf GmbH"
+      ],
+      "acceptedDates": [
+        "2026-08-03"
+      ],
+      "pages": [
+        [
+          "Autohaus Zylinderkopf GmbH",
+          "Werkstatt und Verkauf, Ventilgasse 8, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Rechnung Nr. 91204 vom 03.08.2026",
+          "Hauptuntersuchung und Abgasuntersuchung, Kennzeichen XX-MM 77",
+          "Gebühr der Prüfstelle                         149,00 EUR",
+          "Vorbereitung                                   35,00 EUR",
+          "Gesamtbetrag                                  184,00 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "autohaus-5",
+      "kind": "exception",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Autohaus Zylinderkopf GmbH"
+      ],
+      "acceptedDates": [
+        "2026-09-21"
+      ],
+      "pages": [
+        [
+          "Autohaus Zylinderkopf GmbH",
+          "Werkstatt und Verkauf, Ventilgasse 8, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Rechnung Nr. 91377 vom 21.09.2026",
+          "Aus unserem Aktionsverkauf:",
+          "Rasenmäher \"Halmschreck 40\", mit Akku         329,00 EUR",
+          "Ersatzmesser                                   24,90 EUR",
+          "Gesamtbetrag                                  353,90 EUR",
+          "Sie haben zwei Jahre Gewährleistung und drei Jahre Garantie des Herstellers auf den Rasenmäher."
+        ]
+      ]
+    },
+    {
+      "id": "autohaus-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Autohaus Zylinderkopf GmbH"
+      ],
+      "acceptedDates": [
+        "2026-11-02"
+      ],
+      "pages": [
+        [
+          "Autohaus Zylinderkopf GmbH",
+          "Werkstatt und Verkauf, Ventilgasse 8, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Rechnung Nr. 91590 vom 02.11.2026",
+          "Kennzeichen XX-MM 77",
+          "Winterreifen montiert und gewuchtet            88,00 EUR",
+          "Batterie geprüft                                0,00 EUR",
+          "Gesamtbetrag                                   88,00 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "versand-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Versandhaus Wühlmaus GmbH",
+        "Versandhaus Wühlmaus"
+      ],
+      "acceptedDates": [
+        "2026-01-14"
+      ],
+      "pages": [
+        [
+          "VERSANDHAUS WÜHLMAUS",
+          "Versandhaus Wühlmaus GmbH, Tunnelweg 60, 00733 Grabenfeld",
+          "",
+          "Rechnung",
+          "Datum: 14.01.2026",
+          "Max Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Bestellung vom 11.01.2026",
+          "Wasserkocher \"Pfeifton\"             1        39,90 EUR",
+          "Versand                                       4,90 EUR",
+          "Summe                                        44,80 EUR",
+          "Bezahlt mit Lastschrift"
+        ]
+      ]
+    },
+    {
+      "id": "versand-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Versandhaus Wühlmaus GmbH",
+        "Versandhaus Wühlmaus"
+      ],
+      "acceptedDates": [
+        "2026-02-25"
+      ],
+      "pages": [
+        [
+          "VERSANDHAUS WÜHLMAUS",
+          "Versandhaus Wühlmaus GmbH, Tunnelweg 60, 00733 Grabenfeld",
+          "",
+          "Rechnung",
+          "Datum: 25.02.2026",
+          "Max Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Bestellung vom 23.02.2026",
+          "Stehlampe \"Glühwurm\", schwarz         1        74,50 EUR",
+          "Summe                                        74,50 EUR",
+          "Rückgabe möglich bis 27.03.2026"
+        ]
+      ]
+    },
+    {
+      "id": "versand-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Versandhaus Wühlmaus GmbH",
+        "Versandhaus Wühlmaus"
+      ],
+      "acceptedDates": [
+        "2026-04-22"
+      ],
+      "pages": [
+        [
+          "VERSANDHAUS WÜHLMAUS",
+          "Versandhaus Wühlmaus GmbH, Tunnelweg 60, 00733 Grabenfeld",
+          "",
+          "Rechnung",
+          "Datum: 22.04.2026",
+          "Max Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Bestellung vom 20.04.2026",
+          "Staubsauger \"Krümelfix 3\"             1       159,00 EUR",
+          "Ersatzbeutel, 10 Stück                1        12,90 EUR",
+          "Summe                                       171,90 EUR",
+          "Zwei Jahre Garantie, bitte Rechnung aufheben"
+        ]
+      ]
+    },
+    {
+      "id": "versand-4",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Versandhaus Wühlmaus GmbH",
+        "Versandhaus Wühlmaus"
+      ],
+      "acceptedDates": [
+        "2026-06-17"
+      ],
+      "pages": [
+        [
+          "VERSANDHAUS WÜHLMAUS",
+          "Versandhaus Wühlmaus GmbH, Tunnelweg 60, 00733 Grabenfeld",
+          "",
+          "Rechnung",
+          "Datum: 17.06.2026",
+          "Max Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Bestellung vom 16.06.2026",
+          "Rucksack \"Gipfel 28\"                  1        89,00 EUR",
+          "Trinkflasche                          2        25,80 EUR",
+          "Summe                                       114,80 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "versand-5",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Versandhaus Wühlmaus GmbH",
+        "Versandhaus Wühlmaus"
+      ],
+      "acceptedDates": [
+        "2026-08-12"
+      ],
+      "pages": [
+        [
+          "VERSANDHAUS WÜHLMAUS",
+          "Versandhaus Wühlmaus GmbH, Tunnelweg 60, 00733 Grabenfeld",
+          "",
+          "Rechnung",
+          "Datum: 12.08.2026",
+          "Max Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Bestellung vom 09.08.2026",
+          "Kopfhörer \"Stillleben\"                1       129,00 EUR",
+          "Summe                                       129,00 EUR",
+          "Seriennummer 77-120-A, zwei Jahre Garantie"
+        ]
+      ]
+    },
+    {
+      "id": "versand-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Rechnungen & Garantien"
+      ],
+      "acceptedSenders": [
+        "Versandhaus Wühlmaus GmbH",
+        "Versandhaus Wühlmaus"
+      ],
+      "acceptedDates": [
+        "2026-10-28"
+      ],
+      "pages": [
+        [
+          "VERSANDHAUS WÜHLMAUS",
+          "Versandhaus Wühlmaus GmbH, Tunnelweg 60, 00733 Grabenfeld",
+          "",
+          "Rechnung",
+          "Datum: 28.10.2026",
+          "Max Mustermann, Holunderweg 21, 00588 Sonnental",
+          "Bestellung vom 26.10.2026",
+          "Heizdecke \"Murmeltier\"                1        54,00 EUR",
+          "Versand                                       4,90 EUR",
+          "Summe                                        58,90 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "bank-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Kieselbank Sonnental eG",
+        "Kieselbank Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-01-09"
+      ],
+      "pages": [
+        [
+          "Kieselbank Sonnental eG",
+          "Am Flussbett 1, 00588 Sonnental",
+          "",
+          "Frau und Herrn Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 09.01.2026",
+          "",
+          "Mitteilung",
+          "Neue Entgelte für Ihr Girokonto",
+          "",
+          "Sehr geehrte Frau Mustermann, sehr geehrter Herr Mustermann,",
+          "ab dem 01.04.2026 kostet Ihr Konto \"Kiesel Plus\" 5,90 EUR im Monat. Überweisungen am Schalter",
+          "kosten 2,00 EUR. Wenn Sie nicht zustimmen möchten, sagen Sie uns das bitte bis zum 31.03.2026."
+        ]
+      ]
+    },
+    {
+      "id": "bank-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Kieselbank Sonnental eG",
+        "Kieselbank Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-03-20"
+      ],
+      "pages": [
+        [
+          "Kieselbank Sonnental eG",
+          "Am Flussbett 1, 00588 Sonnental",
+          "",
+          "Frau und Herrn Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 20.03.2026",
+          "",
+          "Mitteilung",
+          "Freistellungsauftrag für Kapitalerträge",
+          "",
+          "Sehr geehrte Frau Mustermann, sehr geehrter Herr Mustermann,",
+          "Ihr Freistellungsauftrag über 2.000 EUR ist bei uns gespeichert. Er gilt für alle Ihre Konten und",
+          "Sparbriefe in unserem Haus, bis Sie ihn ändern."
+        ]
+      ]
+    },
+    {
+      "id": "bank-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Kieselbank Sonnental eG",
+        "Kieselbank Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-06-12"
+      ],
+      "pages": [
+        [
+          "Kieselbank Sonnental eG",
+          "Am Flussbett 1, 00588 Sonnental",
+          "",
+          "Frau und Herrn Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 12.06.2026",
+          "",
+          "Mitteilung",
+          "Ihr Sparbrief wird fällig",
+          "",
+          "Sehr geehrte Frau Mustermann, sehr geehrter Herr Mustermann,",
+          "Ihr Sparbrief Nr. 4431 über 5.000 EUR endet am 15.07.2026. Wir schreiben den Betrag und die",
+          "Zinsen von 212,50 EUR Ihrem Girokonto gut. Gern beraten wir Sie zu einer neuen Anlage."
+        ]
+      ]
+    },
+    {
+      "id": "bank-4",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Kieselbank Sonnental eG",
+        "Kieselbank Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-07-31"
+      ],
+      "pages": [
+        [
+          "Kieselbank Sonnental eG",
+          "Am Flussbett 1, 00588 Sonnental",
+          "",
+          "Frau und Herrn Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 31.07.2026",
+          "",
+          "Mitteilung",
+          "Neue Girokarten",
+          "",
+          "Sehr geehrte Frau Mustermann, sehr geehrter Herr Mustermann,",
+          "Ihre Girokarten laufen im September ab. Die neuen Karten kommen mit getrennter Post. Ihre",
+          "Geheimzahl bleibt gleich. Bitte vernichten Sie die alten Karten."
+        ]
+      ]
+    },
+    {
+      "id": "bank-5",
+      "kind": "exception",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Kieselbank Sonnental eG",
+        "Kieselbank Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-09-18"
+      ],
+      "pages": [
+        [
+          "Kieselbank Sonnental eG",
+          "Am Flussbett 1, 00588 Sonnental",
+          "",
+          "Frau und Herrn Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 18.09.2026",
+          "",
+          "Mitteilung",
+          "Ihre Hausratversicherung wird angepasst",
+          "",
+          "Sehr geehrte Frau Mustermann, sehr geehrter Herr Mustermann,",
+          "die Versicherungssumme Ihrer Hausratversicherung, Police HV 20-771, steigt zum 01.01.2027 auf",
+          "68.000 EUR. Der Jahresbeitrag beträgt dann 121,40 EUR. Der Schutz gegen Einbruch, Feuer und",
+          "Leitungswasser bleibt gleich. Bitte heften Sie dieses Schreiben zu Ihrer Police."
+        ]
+      ]
+    },
+    {
+      "id": "bank-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Bank & Finanzen"
+      ],
+      "acceptedSenders": [
+        "Kieselbank Sonnental eG",
+        "Kieselbank Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-11-20"
+      ],
+      "pages": [
+        [
+          "Kieselbank Sonnental eG",
+          "Am Flussbett 1, 00588 Sonnental",
+          "",
+          "Frau und Herrn Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 20.11.2026",
+          "",
+          "Mitteilung",
+          "Zinsen für Ihr Tagesgeld",
+          "",
+          "Sehr geehrte Frau Mustermann, sehr geehrter Herr Mustermann,",
+          "ab dem 01.12.2026 erhalten Sie auf Ihrem Tagesgeldkonto 1,4 Prozent Zinsen im Jahr. Bisher waren",
+          "es 1,6 Prozent. Die Zinsen schreiben wir weiterhin am Ende des Jahres gut."
+        ]
+      ]
+    },
+    {
+      "id": "versicherung-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Igel Versicherung AG"
+      ],
+      "acceptedDates": [
+        "2026-01-05"
+      ],
+      "pages": [
+        [
+          "Igel Versicherung AG",
+          "Stachelallee 100, 00911 Rundheim",
+          "",
+          "Herrn",
+          "Max Mustermann",
+          "Holunderweg 21",
+          "00588 Sonnental",
+          "",
+          "5. Januar 2026",
+          "Beitragsrechnung zu Ihrer Privathaftpflicht, Vertrag PH 88-104",
+          "",
+          "Guten Tag Herr Mustermann,",
+          "für das Jahr 2026 berechnen wir Ihnen 64,20 EUR. Wir buchen den Betrag am 01.02.2026 ab."
+        ]
+      ]
+    },
+    {
+      "id": "versicherung-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Igel Versicherung AG"
+      ],
+      "acceptedDates": [
+        "2026-03-02"
+      ],
+      "pages": [
+        [
+          "Igel Versicherung AG",
+          "Stachelallee 100, 00911 Rundheim",
+          "",
+          "Herrn",
+          "Max Mustermann",
+          "Holunderweg 21",
+          "00588 Sonnental",
+          "",
+          "2. März 2026",
+          "Beitragsrechnung zu Ihrer Hausratversicherung, Vertrag HR 88-105",
+          "",
+          "Guten Tag Herr Mustermann,",
+          "für die Zeit vom 01.04.2026 bis 31.03.2027 berechnen wir Ihnen 97,80 EUR. Darin sind 19 Prozent",
+          "Versicherungsteuer enthalten."
+        ]
+      ]
+    },
+    {
+      "id": "versicherung-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Igel Versicherung AG"
+      ],
+      "acceptedDates": [
+        "2026-05-04"
+      ],
+      "pages": [
+        [
+          "Igel Versicherung AG",
+          "Stachelallee 100, 00911 Rundheim",
+          "",
+          "Herrn",
+          "Max Mustermann",
+          "Holunderweg 21",
+          "00588 Sonnental",
+          "",
+          "4. Mai 2026",
+          "Beitragsrechnung zu Ihrer Unfallversicherung, Vertrag UN 88-106",
+          "",
+          "Guten Tag Herr Mustermann,",
+          "der Beitrag für ein Jahr beträgt 143,00 EUR. Bitte überweisen Sie ihn bis zum 01.06.2026."
+        ]
+      ]
+    },
+    {
+      "id": "versicherung-4",
+      "kind": "exception",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Igel Versicherung AG"
+      ],
+      "acceptedDates": [
+        "2026-06-22"
+      ],
+      "pages": [
+        [
+          "Igel Versicherung AG",
+          "Stachelallee 100, 00911 Rundheim",
+          "",
+          "Herrn",
+          "Max Mustermann",
+          "Holunderweg 21",
+          "00588 Sonnental",
+          "",
+          "22. Juni 2026",
+          "Rechnung über Betriebskosten 2025, Wohnung 07-114",
+          "",
+          "Guten Tag Herr Mustermann,",
+          "als Eigentümerin des Hauses Holunderweg 21 haben wir die Betriebskosten für Ihre Mietwohnung",
+          "abgerechnet: Heizung 604,10 EUR, Hausmeister 188,00 EUR, Müll 96,30 EUR, Aufzug 71,90 EUR.",
+          "Nach Abzug Ihrer Vorauszahlungen zahlen Sie bitte 60,30 EUR bis zum 31.07.2026 mit der Miete."
+        ]
+      ]
+    },
+    {
+      "id": "versicherung-5",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Igel Versicherung AG"
+      ],
+      "acceptedDates": [
+        "2026-08-03"
+      ],
+      "pages": [
+        [
+          "Igel Versicherung AG",
+          "Stachelallee 100, 00911 Rundheim",
+          "",
+          "Herrn",
+          "Max Mustermann",
+          "Holunderweg 21",
+          "00588 Sonnental",
+          "",
+          "3. August 2026",
+          "Beitragsrechnung zu Ihrer Rechtsschutzversicherung, Vertrag RS 88-107",
+          "",
+          "Guten Tag Herr Mustermann,",
+          "für die Zeit vom 01.09.2026 bis 31.08.2027 berechnen wir Ihnen 211,00 EUR."
+        ]
+      ]
+    },
+    {
+      "id": "versicherung-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Versicherungen"
+      ],
+      "acceptedSenders": [
+        "Igel Versicherung AG"
+      ],
+      "acceptedDates": [
+        "2026-10-05"
+      ],
+      "pages": [
+        [
+          "Igel Versicherung AG",
+          "Stachelallee 100, 00911 Rundheim",
+          "",
+          "Herrn",
+          "Max Mustermann",
+          "Holunderweg 21",
+          "00588 Sonnental",
+          "",
+          "5. Oktober 2026",
+          "Beitragsrechnung zu Ihrer Glasversicherung, Vertrag GL 88-109",
+          "",
+          "Guten Tag Herr Mustermann,",
+          "der Beitrag für das nächste Versicherungsjahr beträgt 38,50 EUR. Wir buchen ihn am 02.11.2026 ab."
+        ]
+      ]
+    },
+    {
+      "id": "stadt-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "acceptedSenders": [
+        "Stadt Sonnental",
+        "Stadt Sonnental, Ordnungsamt",
+        "Stadt Sonnental, Der Bürgermeister",
+        "Stadt Sonnental, Der Bürgermeister, Ordnungsamt",
+        "Ordnungsamt",
+        "Ordnungsamt Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-01-26"
+      ],
+      "pages": [
+        [
+          "Stadt Sonnental",
+          "Der Bürgermeister",
+          "Ordnungsamt, Rathausplatz 1, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, den 26.01.2026",
+          "",
+          "Bescheid",
+          "Erlaubnis für ein Straßenfest",
+          "Sehr geehrte Frau Mustermann,",
+          "auf Ihren Antrag vom 08.01.2026 erlauben wir das Straßenfest im Holunderweg am 13.06.2026 von 14",
+          "bis 22 Uhr. Die Gebühr beträgt 45,00 EUR."
+        ]
+      ]
+    },
+    {
+      "id": "stadt-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "acceptedSenders": [
+        "Stadt Sonnental",
+        "Stadt Sonnental, Ordnungsamt",
+        "Stadt Sonnental, Der Bürgermeister",
+        "Stadt Sonnental, Der Bürgermeister, Ordnungsamt",
+        "Ordnungsamt",
+        "Ordnungsamt Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-02-23"
+      ],
+      "pages": [
+        [
+          "Stadt Sonnental",
+          "Der Bürgermeister",
+          "Ordnungsamt, Rathausplatz 1, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, den 23.02.2026",
+          "",
+          "Bescheid",
+          "Änderung Ihres Namens im Melderegister",
+          "Sehr geehrte Frau Mustermann,",
+          "auf Ihren Antrag vom 02.02.2026 haben wir Ihren zweiten Vornamen im Melderegister berichtigt. Bitte",
+          "beantragen Sie bis zum 31.05.2026 einen neuen Personalausweis."
+        ]
+      ]
+    },
+    {
+      "id": "stadt-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "acceptedSenders": [
+        "Stadt Sonnental",
+        "Stadt Sonnental, Ordnungsamt",
+        "Stadt Sonnental, Der Bürgermeister",
+        "Stadt Sonnental, Der Bürgermeister, Ordnungsamt",
+        "Ordnungsamt",
+        "Ordnungsamt Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-04-27"
+      ],
+      "pages": [
+        [
+          "Stadt Sonnental",
+          "Der Bürgermeister",
+          "Ordnungsamt, Rathausplatz 1, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, den 27.04.2026",
+          "",
+          "Bescheid",
+          "Erlaubnis für einen Infostand",
+          "Sehr geehrte Frau Mustermann,",
+          "Ihr Verein darf am 09.05.2026 einen Infostand auf dem Rathausplatz aufbauen. Die Gebühr beträgt",
+          "20,00 EUR. Der Stand darf höchstens drei Meter breit sein."
+        ]
+      ]
+    },
+    {
+      "id": "stadt-4",
+      "kind": "exception",
+      "acceptedFolders": [
+        "Auto"
+      ],
+      "acceptedSenders": [
+        "Stadt Sonnental",
+        "Stadt Sonnental, Ordnungsamt",
+        "Stadt Sonnental, Der Bürgermeister",
+        "Stadt Sonnental, Der Bürgermeister, Ordnungsamt",
+        "Ordnungsamt",
+        "Ordnungsamt Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-06-15"
+      ],
+      "pages": [
+        [
+          "Stadt Sonnental",
+          "Der Bürgermeister",
+          "Ordnungsamt, Rathausplatz 1, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, den 15.06.2026",
+          "",
+          "Bescheid",
+          "Bußgeld wegen zu schnellen Fahrens",
+          "Sehr geehrte Frau Mustermann,",
+          "Sie sind am 19.05.2026 um 17:20 Uhr mit dem Pkw XX-MM 77 auf der Turbinenstraße 64 km/h gefahren.",
+          "Erlaubt waren 50 km/h. Wir setzen ein Bußgeld von 70,00 EUR fest. Ein Fahrverbot gibt es nicht."
+        ]
+      ]
+    },
+    {
+      "id": "stadt-5",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "acceptedSenders": [
+        "Stadt Sonnental",
+        "Stadt Sonnental, Ordnungsamt",
+        "Stadt Sonnental, Der Bürgermeister",
+        "Stadt Sonnental, Der Bürgermeister, Ordnungsamt",
+        "Ordnungsamt",
+        "Ordnungsamt Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-08-24"
+      ],
+      "pages": [
+        [
+          "Stadt Sonnental",
+          "Der Bürgermeister",
+          "Ordnungsamt, Rathausplatz 1, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, den 24.08.2026",
+          "",
+          "Bescheid",
+          "Fundsache",
+          "Sehr geehrte Frau Mustermann,",
+          "die am 10.02.2026 von Ihnen abgegebene Armbanduhr hat niemand abgeholt. Sie gehört nach Ablauf",
+          "der Frist jetzt Ihnen. Sie können sie bis zum 30.09.2026 im Fundbüro abholen."
+        ]
+      ]
+    },
+    {
+      "id": "stadt-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Behörden"
+      ],
+      "acceptedSenders": [
+        "Stadt Sonnental",
+        "Stadt Sonnental, Ordnungsamt",
+        "Stadt Sonnental, Der Bürgermeister",
+        "Stadt Sonnental, Der Bürgermeister, Ordnungsamt",
+        "Ordnungsamt",
+        "Ordnungsamt Sonnental"
+      ],
+      "acceptedDates": [
+        "2026-10-19"
+      ],
+      "pages": [
+        [
+          "Stadt Sonnental",
+          "Der Bürgermeister",
+          "Ordnungsamt, Rathausplatz 1, 00588 Sonnental",
+          "",
+          "Frau Erika Mustermann, Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, den 19.10.2026",
+          "",
+          "Bescheid",
+          "Erlaubnis für ein Feuerwerk",
+          "Sehr geehrte Frau Mustermann,",
+          "für Ihre Feier am 07.11.2026 erlauben wir ein kleines Feuerwerk zwischen 20 und 21 Uhr. Die Gebühr",
+          "beträgt 60,00 EUR."
+        ]
+      ]
+    },
+    {
+      "id": "physio-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Praxis für Physiotherapie Wirbelwind",
+        "Physiotherapie Wirbelwind",
+        "Wirbelwind"
+      ],
+      "acceptedDates": [
+        "2026-01-28"
+      ],
+      "pages": [
+        [
+          "Praxis für Physiotherapie Wirbelwind",
+          "Lendenweg 5, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 28.01.2026",
+          "Rechnung 26/017",
+          "07.01.2026   Krankengymnastik               32,00 EUR",
+          "14.01.2026   Krankengymnastik               32,00 EUR",
+          "21.01.2026   Krankengymnastik               32,00 EUR",
+          "Summe                                       96,00 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "physio-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Praxis für Physiotherapie Wirbelwind",
+        "Physiotherapie Wirbelwind",
+        "Wirbelwind"
+      ],
+      "acceptedDates": [
+        "2026-03-18"
+      ],
+      "pages": [
+        [
+          "Praxis für Physiotherapie Wirbelwind",
+          "Lendenweg 5, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 18.03.2026",
+          "Rechnung 26/061",
+          "04.03.2026   Manuelle Therapie              38,50 EUR",
+          "11.03.2026   Manuelle Therapie              38,50 EUR",
+          "Summe                                       77,00 EUR",
+          "Bitte zahlen Sie innerhalb von 14 Tagen."
+        ]
+      ]
+    },
+    {
+      "id": "physio-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Praxis für Physiotherapie Wirbelwind",
+        "Physiotherapie Wirbelwind",
+        "Wirbelwind"
+      ],
+      "acceptedDates": [
+        "2026-05-20"
+      ],
+      "pages": [
+        [
+          "Praxis für Physiotherapie Wirbelwind",
+          "Lendenweg 5, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 20.05.2026",
+          "Rechnung 26/118",
+          "06.05.2026   Massage                        29,00 EUR",
+          "13.05.2026   Massage                        29,00 EUR",
+          "Wärmepackung                                12,00 EUR",
+          "Summe                                       70,00 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "physio-4",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Praxis für Physiotherapie Wirbelwind",
+        "Physiotherapie Wirbelwind",
+        "Wirbelwind"
+      ],
+      "acceptedDates": [
+        "2026-07-15"
+      ],
+      "pages": [
+        [
+          "Praxis für Physiotherapie Wirbelwind",
+          "Lendenweg 5, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 15.07.2026",
+          "Rechnung 26/170",
+          "01.07.2026   Krankengymnastik am Gerät      46,00 EUR",
+          "08.07.2026   Krankengymnastik am Gerät      46,00 EUR",
+          "Summe                                       92,00 EUR",
+          "Nach Verordnung von Dr. Muster"
+        ]
+      ]
+    },
+    {
+      "id": "physio-5",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Praxis für Physiotherapie Wirbelwind",
+        "Physiotherapie Wirbelwind",
+        "Wirbelwind"
+      ],
+      "acceptedDates": [
+        "2026-09-30"
+      ],
+      "pages": [
+        [
+          "Praxis für Physiotherapie Wirbelwind",
+          "Lendenweg 5, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 30.09.2026",
+          "Rechnung 26/233",
+          "16.09.2026   Lymphdrainage                  41,00 EUR",
+          "23.09.2026   Lymphdrainage                  41,00 EUR",
+          "Summe                                       82,00 EUR"
+        ]
+      ]
+    },
+    {
+      "id": "physio-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Gesundheit"
+      ],
+      "acceptedSenders": [
+        "Praxis für Physiotherapie Wirbelwind",
+        "Physiotherapie Wirbelwind",
+        "Wirbelwind"
+      ],
+      "acceptedDates": [
+        "2026-11-25"
+      ],
+      "pages": [
+        [
+          "Praxis für Physiotherapie Wirbelwind",
+          "Lendenweg 5, 00588 Sonnental",
+          "",
+          "Herrn Max Mustermann",
+          "Holunderweg 21, 00588 Sonnental",
+          "",
+          "Sonnental, 25.11.2026",
+          "Rechnung 26/290",
+          "11.11.2026   Krankengymnastik               33,50 EUR",
+          "18.11.2026   Krankengymnastik               33,50 EUR",
+          "Summe                                       67,00 EUR",
+          "Zahlbar bis 09.12.2026"
+        ]
+      ]
+    },
+    {
+      "id": "arbeitgeber-1",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Murmel Logistik GmbH",
+        "Murmel Logistik GmbH, Personalabteilung"
+      ],
+      "acceptedDates": [
+        "2026-01-12"
+      ],
+      "pages": [
+        [
+          "Murmel Logistik GmbH",
+          "Personalabteilung, Rollfeld 12, 00733 Grabenfeld",
+          "",
+          "Herrn Max Mustermann, Personalnummer 3308",
+          "",
+          "Grabenfeld, 12.01.2026",
+          "Ihre neuen Arbeitszeiten",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "ab dem 01.02.2026 arbeiten Sie wie besprochen 35 Stunden in der Woche. Ihr Gehalt passen wir im",
+          "gleichen Verhältnis an. Alle anderen Punkte Ihres Arbeitsvertrags bleiben gleich."
+        ]
+      ]
+    },
+    {
+      "id": "arbeitgeber-2",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Murmel Logistik GmbH",
+        "Murmel Logistik GmbH, Personalabteilung"
+      ],
+      "acceptedDates": [
+        "2026-03-09"
+      ],
+      "pages": [
+        [
+          "Murmel Logistik GmbH",
+          "Personalabteilung, Rollfeld 12, 00733 Grabenfeld",
+          "",
+          "Herrn Max Mustermann, Personalnummer 3308",
+          "",
+          "Grabenfeld, 09.03.2026",
+          "Zusage für Ihre Weiterbildung",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "wir übernehmen die Kosten für den Lehrgang \"Lagerleitung\" vom 04.05.2026 bis 08.05.2026. Für diese",
+          "Woche stellen wir Sie frei."
+        ]
+      ]
+    },
+    {
+      "id": "arbeitgeber-3",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Murmel Logistik GmbH",
+        "Murmel Logistik GmbH, Personalabteilung"
+      ],
+      "acceptedDates": [
+        "2026-05-15"
+      ],
+      "pages": [
+        [
+          "Murmel Logistik GmbH",
+          "Personalabteilung, Rollfeld 12, 00733 Grabenfeld",
+          "",
+          "Herrn Max Mustermann, Personalnummer 3308",
+          "",
+          "Grabenfeld, 15.05.2026",
+          "Sonderzahlung",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "für das gute Geschäftsjahr zahlen wir Ihnen mit dem Gehalt für Juni einmalig 900 EUR brutto. Vielen",
+          "Dank für Ihren Einsatz."
+        ]
+      ]
+    },
+    {
+      "id": "arbeitgeber-4",
+      "kind": "exception",
+      "acceptedFolders": [
+        "Wohnen"
+      ],
+      "acceptedSenders": [
+        "Murmel Logistik GmbH",
+        "Murmel Logistik GmbH, Personalabteilung"
+      ],
+      "acceptedDates": [
+        "2026-07-24"
+      ],
+      "pages": [
+        [
+          "Murmel Logistik GmbH",
+          "Personalabteilung, Rollfeld 12, 00733 Grabenfeld",
+          "",
+          "Herrn Max Mustermann, Personalnummer 3308",
+          "",
+          "Grabenfeld, 24.07.2026",
+          "Erhöhung der Miete für Ihre Wohnung",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "die Miete für Ihre Wohnung in unserem Haus Rollfeld 14, 2. OG, steigt ab dem 01.10.2026 von 540 EUR",
+          "auf 565 EUR im Monat. Die Vorauszahlung für die Nebenkosten bleibt bei 110 EUR. Wir bitten Sie, der",
+          "Erhöhung bis zum 30.09.2026 zuzustimmen."
+        ]
+      ]
+    },
+    {
+      "id": "arbeitgeber-5",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Murmel Logistik GmbH",
+        "Murmel Logistik GmbH, Personalabteilung"
+      ],
+      "acceptedDates": [
+        "2026-09-14"
+      ],
+      "pages": [
+        [
+          "Murmel Logistik GmbH",
+          "Personalabteilung, Rollfeld 12, 00733 Grabenfeld",
+          "",
+          "Herrn Max Mustermann, Personalnummer 3308",
+          "",
+          "Grabenfeld, 14.09.2026",
+          "Resturlaub",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "Sie haben in diesem Jahr noch elf Tage Urlaub. Bitte nehmen Sie ihn bis zum 31.12.2026. In das",
+          "nächste Jahr übertragen wir Urlaub nur mit Zustimmung Ihrer Leitung."
+        ]
+      ]
+    },
+    {
+      "id": "arbeitgeber-6",
+      "kind": "usual",
+      "acceptedFolders": [
+        "Arbeit"
+      ],
+      "acceptedSenders": [
+        "Murmel Logistik GmbH",
+        "Murmel Logistik GmbH, Personalabteilung"
+      ],
+      "acceptedDates": [
+        "2026-11-23"
+      ],
+      "pages": [
+        [
+          "Murmel Logistik GmbH",
+          "Personalabteilung, Rollfeld 12, 00733 Grabenfeld",
+          "",
+          "Herrn Max Mustermann, Personalnummer 3308",
+          "",
+          "Grabenfeld, 23.11.2026",
+          "Zehn Jahre bei uns",
+          "",
+          "Sehr geehrter Herr Mustermann,",
+          "am 01.12.2026 sind Sie seit zehn Jahren bei uns. Dafür danken wir Ihnen und geben Ihnen einen freien",
+          "Tag. Ihre Zulage steigt ab Januar um 40 EUR im Monat."
+        ]
+      ]
+    }
+  ]
+}

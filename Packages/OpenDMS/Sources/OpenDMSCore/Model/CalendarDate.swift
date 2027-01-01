@@ -1,3 +1,5 @@
+import Foundation
+
 /// A day in the Gregorian calendar, without a time or a time zone.
 ///
 /// All calculations are plain arithmetic, so no time zone can shift the day.
@@ -19,6 +21,19 @@ public struct CalendarDate: Hashable, Comparable, Codable, Sendable {
               let year = Int(match.1), let month = Int(match.2), let day = Int(match.3)
         else { return nil }
         self.init(year: year, month: month, day: day)
+    }
+
+    /// The day of a moment, as a clock in the time zone shows it.
+    ///
+    /// Always Gregorian: the user's own calendar can count other years.
+    public init(_ moment: Date, in timeZone: TimeZone = .current) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.year, .month, .day], from: moment)
+        guard let year = parts.year, let month = parts.month, let day = parts.day,
+              let date = CalendarDate(year: year, month: month, day: day)
+        else { preconditionFailure("A moment outside the years 1 to 9999") }
+        self = date
     }
 
     public var iso: String {

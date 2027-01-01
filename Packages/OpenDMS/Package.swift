@@ -24,7 +24,7 @@ let package = Package(
         .target(
             name: "OpenDMSSamples",
             dependencies: ["OpenDMSCore"],
-            resources: [.process("Resources/samples.json")]
+            resources: [.process("Resources")]
         ),
         .executableTarget(
             name: "opendms-crashtest",
@@ -35,7 +35,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "OpenDMSCoreTests", dependencies: ["OpenDMSCore", "OpenDMSSamples"]),
-        .testTarget(name: "OpenDMSPlatformTests", dependencies: ["OpenDMSCore", "OpenDMSPlatform"]),
+        .testTarget(name: "OpenDMSPlatformTests", dependencies: ["OpenDMSCore", "OpenDMSPlatform", "OpenDMSSamples"]),
         .testTarget(name: "CrashTestTests", dependencies: ["OpenDMSCore", "OpenDMSPlatform", "opendms-crashtest"]),
     ],
     swiftLanguageModes: [.v6]

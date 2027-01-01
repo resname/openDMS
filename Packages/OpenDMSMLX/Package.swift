@@ -39,6 +39,15 @@ let package = Package(
                 .product(name: "OpenDMSSamples", package: "OpenDMS"),
             ]
         ),
+        .testTarget(
+            name: "OpenDMSEvalTests",
+            dependencies: [
+                "opendms-eval",
+                .product(name: "OpenDMSCore", package: "OpenDMS"),
+                .product(name: "OpenDMSPlatform", package: "OpenDMS"),
+                .product(name: "OpenDMSSamples", package: "OpenDMS"),
+            ]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

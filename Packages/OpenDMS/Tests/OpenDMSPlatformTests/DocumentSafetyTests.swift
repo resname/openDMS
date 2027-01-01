@@ -20,10 +20,12 @@ import Testing
     }
 }
 
-/// These two handle only the app's own files: models and the database.
+/// These handle only files of openDMS itself: models, the database, and in the evaluation
+/// tool a new file with results and a temporary folder with invented documents.
 private let filesOfTheApp: Set = [
     "Packages/OpenDMS/Sources/OpenDMSPlatform/ModelDownloader.swift",
     "Packages/OpenDMS/Sources/OpenDMSPlatform/SQLiteStore/SQLiteStore.swift",
+    "Packages/OpenDMSMLX/Sources/opendms-eval/OwnFiles.swift",
 ]
 private let fileThatMoves = "Packages/OpenDMS/Sources/OpenDMSPlatform/CoordinatedFileStore.swift"
 

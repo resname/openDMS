@@ -69,6 +69,27 @@ func takesOnlyARealExtension(original: String, expected: String) {
     #expect(FileNamer.name(for: .fixture(title: "Titel"), originalName: original) == "Titel" + expected)
 }
 
+@Test(arguments: [
+    ("Rechnung.pdf", "Scan.pdf", "Rechnung.pdf"), ("Rechnung.PDF", "Scan.pdf", "Rechnung.pdf"), ("Rechnung.pdf", "Scan.PDF", "Rechnung.PDF"),
+    ("Rechnung.pdf\u{200B} ", "Scan.pdf", "Rechnung.pdf"), ("Rechnung .pdf", "Scan.pdf", "Rechnung.pdf"),
+    ("Rechnung.pdf.pdf", "Scan.pdf", "Rechnung.pdf"), ("Rechnung.PDF .pdf", "Scan.pdf", "Rechnung.pdf"),
+    ("Rechnung.pdf.jpeg", "Foto.jpeg", "Rechnung.pdf.jpeg"),
+    // Only the extension: there is no title.
+    (".pdf.pdf", "Scan 1.pdf", "Scan 1.pdf"),
+    (".pdf", "Scan 1.pdf", "Scan 1.pdf"), (" .PDF ", "Scan 1.pdf", "Scan 1.pdf"),
+    // Something else that belongs to the title.
+    ("Rechnung.pdf", "Foto.jpeg", "Rechnung.pdf.jpeg"), ("Rechnung.pdf", "Ohne Endung", "Rechnung.pdf"),
+    ("pdf", "Scan.pdf", "pdf.pdf"), ("Rechnungpdf", "Scan.pdf", "Rechnungpdf.pdf"), ("Rechnung.pdf Kopie", "Scan.pdf", "Rechnung.pdf Kopie.pdf"),
+])
+func doesNotRepeatTheExtension(title: String, original: String, expected: String) {
+    #expect(FileNamer.name(for: .fixture(title: title), originalName: original) == expected)
+}
+
+@Test func leavesOutATitleThatIsOnlyTheExtension() {
+    #expect(FileNamer.name(for: .fixture(date: "2026-03-14", sender: "Allianz", title: ".pdf"), originalName: "Scan.pdf")
+            == "2026-03-14 Allianz.pdf")
+}
+
 // MARK: Sanitizing
 
 @Test(arguments: [("A/B: C", "A-B- C"), ("..versteckt", "versteckt"), ("a\u{0}\nb", "a b"), ("  x  ", "x")])

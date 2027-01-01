@@ -41,19 +41,27 @@ public struct SessionClassifier<Model: LanguageModel>: Sendable {
 
 /// The structure that the model has to fill, in the order of the prompt.
 enum AnswerSchema {
-    private static let maxTags = 3
+    static let fields = [
+        "documentType", "sender", "date", "referenceYear", "title", "tags", "folder", "suggestedFolder",
+    ]
+    static let maxTags = 3
 
     static func make(folderNames: [String]) throws -> GenerationSchema {
         let text = DynamicGenerationSchema(type: String.self)
         let tags = DynamicGenerationSchema(arrayOf: text, maximumElements: maxTags)
-        let folder = DynamicGenerationSchema(name: "Folder", anyOf: folderNames + [PromptBuilder.noFolder])
-        let fields = [
-            ("documentType", text), ("sender", text), ("date", text), ("referenceYear", text), ("title", text),
-            ("tags", tags), ("folder", folder), ("suggestedFolder", text),
-        ]
+        // `NONE` comes first because the MLX adapter works out from the first name how many
+        // tokens it keeps back. The length of a folder's name must not change that.
+        let folder = DynamicGenerationSchema(name: "Folder", anyOf: [PromptBuilder.noFolder] + folderNames)
         let root = DynamicGenerationSchema(
             name: "Document",
-            properties: fields.map { DynamicGenerationSchema.Property(name: $0.0, schema: $0.1) })
+            properties: fields.map { field in
+                let schema = switch field {
+                case "tags": tags
+                case "folder": folder
+                default: text
+                }
+                return DynamicGenerationSchema.Property(name: field, schema: schema)
+            })
         return try GenerationSchema(root: root, dependencies: [])
     }
 }

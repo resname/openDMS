@@ -424,12 +424,24 @@ func knowsTheKind(name: String, kind: FileKind?) throws {
     #expect(during.withLock { $0 } == IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
 }
 
+/// Checksums and text recognition read like this.
+@Test func switchesDownloadsOffWhileItReads() async throws {
+    let folder = try TestFolder()
+    let policies = try await CoordinatedAccess().reduceContent(of: folder.add("a.pdf"), into: [Int32]()) { policies, _ in
+        policies.append(getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD))
+    }
+    #expect(policies == [IOPOL_MATERIALIZE_DATALESS_FILES_OFF])
+}
+
 /// Real placeholders exist only in iCloud Drive and cannot be made in a test.
-@Test func recognizesAPlaceholderByItsFlag() {
+@Test func recognizesAPlaceholderByItsFlag() throws {
     var status = stat()
+    status.st_mode = S_IFREG
     #expect(status.isLocal)
+    try CoordinatedAccess.checkReadable(status)
     status.st_flags = UInt32(SF_DATALESS) | UInt32(UF_HIDDEN)
     #expect(!status.isLocal)
+    #expect(throws: FileStoreError.notLocal) { try CoordinatedAccess.checkReadable(status) }
 }
 
 // MARK: Reading and folders

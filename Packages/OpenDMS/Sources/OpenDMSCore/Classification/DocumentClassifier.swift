@@ -4,12 +4,17 @@ public struct PageText: Codable, Equatable, Sendable {
 
     public let page: Int
     public let text: String
+    /// `ocr` if at least a part of the text was read from an image and can contain mistakes.
     public let source: Source
+    /// False if the page shows clearly more writing than was read. Then a person must look at
+    /// the document, even if the text seems to be enough.
+    public let isComplete: Bool
 
-    public init(page: Int, text: String, source: Source) {
+    public init(page: Int, text: String, source: Source, isComplete: Bool = true) {
         self.page = page
         self.text = text
         self.source = source
+        self.isComplete = isComplete
     }
 }
 
@@ -120,6 +125,10 @@ public enum ClassifierAvailability: Equatable, Sendable {
 
 public enum ClassifierProblem: Codable, Equatable, Sendable {
     case notDownloaded, notEnoughMemory, unreachable, deviceNotEligible, appleIntelligenceOff, notReady
+    /// The model runs on a server elsewhere, so it must not get any text.
+    case remoteModel
+    /// The server cannot show where the model runs, so it must not get any text.
+    case modelLocationUnknown
 }
 
 public enum ClassifierError: Error, Equatable {
@@ -132,7 +141,8 @@ public enum ClassifierError: Error, Equatable {
 /// A local model that fills the fields of `ClassificationAnswer`.
 public protocol DocumentClassifier: Sendable {
     var descriptor: ModelDescriptor { get }
-    func availability() async -> ClassifierAvailability
+    /// Throws only if the task is cancelled.
+    func availability() async throws -> ClassifierAvailability
     func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer
     func unload() async
 }

@@ -41,15 +41,43 @@ func rejectsUnknownFolder(folder: String) {
     #expect(try parse(.fixture(suggestedFolder: "Verein")).suggestedFolder == nil)
 }
 
-// The 2B model did this in planning.
-@Test(arguments: ["14.03.2026", "14.3.2026", " 2026-03-14 "])
-func acceptsGermanDateFromModel(date: String) throws {
+// Small models write dates as they stand in the document.
+@Test(arguments: [
+    "14.03.2026", "14.3.2026", " 2026-03-14 ", "14-03-2026", "14/3/2026", "2026-3-14", "2026/03/14", "2026.03.14", "14. 03. 2026",
+    "14. März 2026", "14 Mar 2026", "March 14, 2026", "14.03.2026.", "20260314", "2026-03-14T10:00:00",
+])
+func acceptsEveryClearDateFromTheModel(date: String) throws {
     #expect(try parse(.fixture(date: date)).metadata.date?.iso == "2026-03-14")
 }
 
-@Test(arguments: ["30.02.2026", "14.03.26", "März 2026", "2026", "14.03.2026.", "0206-03-14", "14.03.2101"])
+@Test(arguments: ["30.02.2026", "14.03.26", "März 2026", "2026", "0206-03-14", "14.03.2026 15.03.2026", "2026-14-03", "14-03-26", "4711 14.03.2026", "14.03.2101"])
 func ignoresUnusableDates(date: String) throws {
     #expect(try parse(.fixture(date: date)).metadata.date == nil)
+}
+
+/// The sender becomes part of the file name.
+@Test(arguments: [
+    ("Muster GmbH, Musterweg 5, 00123 Musterstadt", "Muster GmbH"), ("Muster GmbH, 00123 Musterstadt", "Muster GmbH"),
+    ("Muster GmbH, Inhaber A. Muster, Musterweg 5", "Muster GmbH, Inhaber A. Muster"),
+    ("Stadt Muster, Ordnungsamt", "Stadt Muster, Ordnungsamt"), ("Studio 54", "Studio 54"), ("1. FC Muster", "1. FC Muster"),
+    ("Muster GmbH,", "Muster GmbH"),
+])
+func removesTheAddressFromTheSender(answer: String, sender: String) throws {
+    #expect(try parse(.fixture(sender: answer)).metadata.sender == sender)
+}
+
+@Test(arguments: ["N/A", "n/a", "None", "unbekannt", "Unknown", "keiner", "-", "(kein Absender)", "not specified", "NONE"])
+func readsAWordForNothingAsMissing(answer: String) throws {
+    #expect(try parse(.fixture(sender: answer)).metadata.sender == nil)
+}
+
+/// A German document has the day first, an English one can be American.
+@Test func readsAmbiguousDatesOnlyInTheGermanWay() throws {
+    #expect(try parse(.fixture(date: "03.04.2026")).metadata.date?.iso == "2026-04-03")
+    #expect(try parse(.fixture(date: "03-04-2026")).metadata.date?.iso == "2026-04-03")
+    #expect(try parse(.fixture(date: "03/04/2026")).metadata.date == nil)
+    #expect(try parse(.fixture(date: "03/14/2026")).metadata.date == nil)
+    #expect(try parse(.fixture(date: "03/03/2026")).metadata.date?.iso == "2026-03-03")
 }
 
 @Test(arguments: [("1899", nil), ("1900", 1900), ("2100", 2100), ("2101", nil), ("2025/26", nil), (" 2025 ", 2025)])
