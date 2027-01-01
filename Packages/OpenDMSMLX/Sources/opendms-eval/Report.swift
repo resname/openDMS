@@ -12,6 +12,9 @@ struct Report {
         let results: [DocumentResult]
         /// The highest value after any document, in bytes.
         let memory: Int
+
+        /// The name without the quality.
+        fileprivate var model: Substring { name.prefix { $0 != " " } }
     }
 
     let rows: [Row]
@@ -28,8 +31,19 @@ struct Report {
             ["Model", "Asked", "Of these all right", "Filed alone and right", "Filed alone and WRONG", "Failed"], rows.map(\.ruleCells))
         let notes = rows.flatMap { $0.notes(knowsAllFields: knowsAllFields) }
         return (["If the checks alone decided:"] + checks
-            + (knowsAllFields ? ["", "With the complete rule for automatic filing:"] + rule : [])
+            + (knowsAllFields ? ["", "With the complete rule for automatic filing:"] + rule + differentWrong : [])
             + [""] + notes + ["", legend]).joined(separator: "\n")
+    }
+
+    /// One letter in two qualities is one mistake. Only if a model has several rows.
+    private var differentWrong: [String] {
+        let models = rows.map(\.model).reduce(into: [Substring]()) { if !$0.contains($1) { $0.append($1) } }
+        guard models.count < rows.count else { return [] }
+        let counts = models.map { model in
+            let wrong = rows.filter { $0.model == model }.flatMap(\.results).filter { $0.automaticVerdict == .filedWrong }
+            return "\(model) \(Set(wrong.map(\.name)).count)"
+        }
+        return ["Different documents filed alone and WRONG in any quality: \(counts.joined(separator: ", "))"]
     }
 
     private static func table(_ titles: [String], _ rows: [[String]]) -> [String] {

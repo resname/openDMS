@@ -237,6 +237,25 @@ private func cells(_ text: String, below title: String = "If the checks alone de
     #expect(try cells(text)["Filed and WRONG"] == "2")
 }
 
+/// The gate of E2 counts a letter once, in however many qualities it is filed wrong.
+@Test func countsDifferentLettersFiledAloneAndWrong() {
+    func letter(_ name: String, isWrong: Bool) -> DocumentResult {
+        let analysis = result(folder: isWrong ? "Behörden" : "Auto", isConfirmedKind: true).outcome
+        return DocumentResult(name: name, kind: "", expectation: known, outcome: analysis, repeats: 0, folders: folders)
+    }
+    func row(_ name: String, wrong: Set<String>) -> Report.Row {
+        .init(name: name, results: ["Geheim-1", "Geheim-2", "Geheim-3"].map { letter($0, isWrong: wrong.contains($0)) }, memory: 0)
+    }
+    let rows = [
+        row("4b clean", wrong: ["Geheim-1"]), row("4b photo", wrong: ["Geheim-1", "Geheim-3"]), row("4b worn", wrong: []),
+        row("9b clean", wrong: []), row("9b photo", wrong: []),
+    ]
+    let text = Report(rows: rows, knowsAllFields: true).text
+    #expect(text.contains("\nDifferent documents filed alone and WRONG in any quality: 4b 2, 9b 0\n"))
+    #expect(!text.contains("Geheim"))
+    #expect(!Report(rows: [rows[0]], knowsAllFields: true).text.contains("Different documents filed"))
+}
+
 @Test func theSimulatedUserDecidesRightly() throws {
     var user = SimulatedUser()
     user.decide(result(), folders: folders)
