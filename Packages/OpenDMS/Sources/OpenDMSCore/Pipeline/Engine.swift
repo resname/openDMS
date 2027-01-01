@@ -20,6 +20,8 @@ public actor Engine {
     private var upkeep: Upkeep
     private var isWaitingForMainFolders = false
 
+    /// What the app has asked for last.
+    private(set) var wantsToRun = false
     private var loop: Task<Void, Never>?
     private var listeners: [Task<Void, Never>] = []
     private var work: Task<DocumentProcessor.Outcome, any Error>?
@@ -73,9 +75,13 @@ public actor Engine {
     public nonisolated var changes: AsyncStream<Void> { changesBroadcast.stream() }
 
     /// Settles interrupted moves, looks for the folders, and then scans the inbox. Returns at once. Does
-    /// nothing if it runs already.
+    /// nothing if it runs already. While `stop` still waits, it begins after that.
     public func start() {
-        guard loop == nil else { return }
+        wantsToRun = true
+        if loop == nil { begin() }
+    }
+
+    private func begin() {
         // Nothing may happen unnoticed between the first scan and the first event.
         let triggers = parts.watcher.triggers(), lowMemory = parts.lowMemory()
         listeners = [
@@ -97,6 +103,7 @@ public actor Engine {
     /// A move that has begun is finished first. It can wait without a limit for another app, so do not
     /// wait for this when the app ends: `Recovery` settles what is left.
     public func stop() async {
+        wantsToRun = false
         guard let loop else { return }
         loop.cancel()
         work?.cancel()
@@ -238,6 +245,7 @@ public actor Engine {
         if currentStatus != .databaseDamaged { show(.idle) }
         loop = nil
         parts.log(.stopped)
+        if wantsToRun { begin() }
     }
 
     /// - Returns: False if there is nothing to do now.
@@ -282,6 +290,7 @@ public actor Engine {
             setAlarm(.pause, .seconds(60))
         case StoreError.damaged:
             show(.databaseDamaged)
+            wantsToRun = false
             return false
         default:
             show(error as? StoreError == .noSpace ? .diskFull : .databaseUnavailable)

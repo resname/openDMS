@@ -247,6 +247,37 @@ func readsAnEditedDocumentAgain(atomically: Bool) async throws {
 
 // MARK: Starting and stopping
 
+/// The user switches the app off and on again, and the old work needs a moment to end.
+@Test(arguments: [["start"], ["start", "stop"], ["start", "stop", "start"], ["start", "start"]])
+func countsOnlyTheLastWish(_ wishes: [String]) async throws {
+    let library = try TestLibrary(), gate = Gate()
+    let recognizer = PlainTextRecognizer { _, number in if number == 1 { await gate.wait() } }, scene = library.scene(recognizer: recognizer)
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    scene.time.advance(by: 5)
+    try await until("it reads") { recognizer.names.count == 1 }
+    var stopping = [Task { await scene.engine.stop() }]
+    try await until("it is told to stop") { await scene.engine.isStopping }
+    for wish in wishes {
+        if wish == "start" { await scene.engine.start() } else { stopping.append(Task { await scene.engine.stop() }) }
+        try await until("it knows") { await scene.engine.wantsToRun == (wish == "start") }
+    }
+    gate.open()
+    for task in stopping { await task.value }
+    let mustRun = wishes.last == "start"
+    if mustRun { try await scene.rest() }
+    #expect(await (scene.engine.numberOfAlarms > 0) == mustRun)
+    await scene.engine.triggered(.fileEvent)
+    try await scene.rest()
+    #expect(try scene.document("Scan 1.pdf").state == (mustRun ? .review : .pending))
+    // It can still be started.
+    await scene.engine.start()
+    try await scene.rest()
+    #expect(try scene.document("Scan 1.pdf").state == .review)
+    await scene.engine.stop()
+    #expect(await scene.engine.numberOfAlarms == 0 && scene.time.clock.sleepers == 0)
+}
+
 @Test func settlesInterruptedMovesBeforeItScans() async throws {
     let library = try TestLibrary(), scene = library.scene()
     let user = try await library.addDocument(at: .inbox(name: "a.pdf"))
