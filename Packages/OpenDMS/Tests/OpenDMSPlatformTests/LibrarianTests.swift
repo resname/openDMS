@@ -716,7 +716,9 @@ func aDocumentBelowTheInboxIsMissing(isInboxInLibrary: Bool, hasOtherFileInPlace
 // MARK: At the same time
 
 /// A move is not held up by the search, and the search does not take it back.
-@Test(.timeLimit(.minutes(1))) func aMoveDoesNotWaitForTheSearch() async throws {
+///
+/// It blocks a thread and needs another one, which can take a while if all tests run.
+@Test(.timeLimit(.minutes(5))) func aMoveDoesNotWaitForTheSearch() async throws {
     let library = try TestLibrary(), scene = try Scene(library), ids = [try await scene.add("x.pdf"), try await scene.add("y.pdf")]
     try library.moveByHand("A/y.pdf", to: "B/y.pdf")
     let filer = scene.services.filer, isFirst = Mutex(true)

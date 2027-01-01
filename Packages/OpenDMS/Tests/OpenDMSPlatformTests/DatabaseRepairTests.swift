@@ -52,6 +52,9 @@ private final class Databases {
     /// With two folders, many documents that have a text, and something in every other table.
     func fill(closing: Bool = true, documents: Int = 200) throws -> SQLiteStore {
         let store = try SQLiteStore(url: url)
+        // Otherwise hundreds of writes wait for the disk, and these tests keep the threads that others need.
+        try store.database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = OFF") }
+        defer { try? store.database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") } }
         for folder in [a, lost] { try store.save(folder) }
         for number in 0..<documents { try add(number, to: store) }
         let first = try #require(try store.documents(in: [.filed]).first)
