@@ -108,3 +108,17 @@ func returnsTheConfiguredFolderNameWhateverItsUnicodeForm(configured: String, an
     let name = try #require(try parse(.fixture(folder: answered), folderNames: ["Auto", configured]).folderName)
     #expect(Array(name.unicodeScalars) == Array(configured.unicodeScalars))
 }
+
+/// A folder from Finder can have spaces at its ends or a line break in its name. The model sees it
+/// trimmed and on one line.
+@Test(arguments: ["Mein  Auto\n", " Mein Auto", "Mein\nAuto"], ["Mein Auto", " Mein\nAuto "])
+func findsAFolderWithAnUntidyName(configured: String, answered: String) throws {
+    #expect(try parse(.fixture(folder: answered), folderNames: ["Bank", configured]).folderName == configured)
+}
+
+/// Nobody knows which one the model means, so the user decides.
+@Test func choosesNoFolderIfTwoLookTheSame() throws {
+    #expect(try parse(.fixture(folder: "Auto"), folderNames: ["Auto", "Auto "]).folderName == nil)
+    #expect(try parse(.fixture(folder: "Auto"), folderNames: ["Auto", "Auto"]).folderName == "Auto")
+    #expect(try parse(.fixture(folder: "NONE"), folderNames: ["NONE"]).folderName == nil)
+}

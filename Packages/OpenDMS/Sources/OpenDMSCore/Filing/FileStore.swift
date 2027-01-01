@@ -66,7 +66,8 @@ public protocol FileStore: Sendable {
     func names(in directory: URL) throws -> [String]
     /// `nil` if nothing is there. Never downloads. Does not follow a link at the end of `url`.
     func entry(at url: URL) throws -> FileEntry?
-    /// Asks iCloud for the content and returns at once.
+    /// Asks iCloud for the content and returns at once. For a folder, only for what is directly in
+    /// it, without the content of these items.
     func requestDownload(_ url: URL) throws
     /// Reads the content through a file coordinator. Throws `.notLocal` for a placeholder, and if
     /// another app keeps the file for 30 seconds or the task is cancelled before the read begins.

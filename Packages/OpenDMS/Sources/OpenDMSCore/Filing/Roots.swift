@@ -56,6 +56,13 @@ public struct Roots: Sendable {
         // Most volumes do not distinguish upper and lower case.
         return inbox.names.map { $0.lowercased() }.starts(with: path.names.map { $0.lowercased() })
     }
+
+    /// True if this is the inbox or something in it.
+    func isInInbox(_ path: RelativePath) -> Bool {
+        guard let library = RelativePath(absolute: library), let inbox = RelativePath(absolute: inbox)?.rest(after: library)
+        else { return false }
+        return path.lowercased.rest(after: inbox.lowercased) != nil
+    }
 }
 
 extension Location {
@@ -103,6 +110,18 @@ public struct FolderPathChange: Sendable {
         guard let rest = RelativePath(of: location, folders: folders)?.rest(after: old), !rest.names.isEmpty
         else { return nil }
         return .folder(folder.id, path: rest.text)
+    }
+}
+
+extension [Folder] {
+    /// In the order for `Store.finishCheck`: one that was inside another one comes before it.
+    ///
+    /// - Parameter folders: All folders with their old paths.
+    func innermostFirst(in folders: [Folder]) -> [Folder] {
+        func depth(_ folder: Folder) -> Int {
+            folders.first { $0.id == folder.id }.flatMap { RelativePath($0.path) }?.names.count ?? 0
+        }
+        return sorted { depth($0) > depth($1) }
     }
 }
 

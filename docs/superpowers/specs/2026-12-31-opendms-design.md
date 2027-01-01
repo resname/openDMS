@@ -186,11 +186,17 @@ The starter names follow the interface language and are stored as translations. 
 Rules:
 
 - The user can add, rename, describe and remove folders in settings. Removing one only takes it out of the list. The folder and its files stay.
-- Renaming in settings renames the real folder, so the app and Finder always show the same name. **[Call]** This is a single rename with `RENAME_EXCL`, has its own journal entry and can be undone. It is refused if the name is taken. Documents store their folder's ID and a path relative to it, so their entries stay valid.
+- Renaming in settings renames the real folder, so the app and Finder always show the same name. **[Call]** This is a single rename with `RENAME_EXCL`, has its own journal entry and can be undone. It is refused if the name is taken or looks the same to the model as another one. Documents store their folder's ID and a path relative to it, so their entries stay valid.
 - The AI chooses only from this list or says that nothing fits. It never creates a folder.
 - In review it may suggest a new folder name. The folder is created only when the user accepts.
 - A folder can have the option "one subfolder per year". The year comes from the document's `referenceYear`. The app creates that subfolder when needed. If the year is missing, the document goes to review.
-- If a folder was renamed outside the app, the app recognizes it by its file ID and takes over the new name. If it cannot find the folder, filing into it stops and settings ask the user to point to it again.
+- If a folder was renamed or moved outside the app, the app recognizes it by its file ID and takes over the new place. If folders have swapped their names, all of them are corrected in one step. If it cannot find the folder, filing into it stops and settings ask the user to point to it again. **[Call]** A folder in the trash, in a hidden folder or in the inbox counts as not found. If another folder has its place by now, it leaves the list and has no path, and settings keep asking. The app never puts a folder back into the list on its own.
+- If a folder with a new file ID has the name of one in the list, and the known one is nowhere, it is the same folder: iCloud can change the ID, and the user can create a folder again. If the known one is somewhere else, nothing goes into the new one. **[Call]**
+- One folder that the app cannot find or check never stops filing into the others. **[Call]** If a folder cannot be read or is only in iCloud, the app takes over the places that it did find. The others stay in the list as they were and count as "not checked", which is not the same as missing. A folder that was found also waits if it has the place of one that is not checked.
+- Some folders need an answer from the user: there is a folder in the old place, but it has another file ID, and the known one is somewhere else under another name or cannot be ruled out. The user has renamed the folder and made a new one, or the library was restored from a backup and has new IDs. Nothing is filed into such a folder. Settings name it and offer "This is the right folder" for the one in the old place, or the user points to another one. **[Call]**
+- Creating the starter set again completes one that was interrupted. It does not bring back a folder that the user has removed, and does not create one again that is missing on the disk, because settings already ask for it. A starter name that a file has is reported and does not stop the others. **[Call]**
+- A folder that the user adds again after removing it is the same folder, with its documents. **[Call]**
+- The name `NONE` is refused, because it is how the model says that no folder fits. If two folders look the same to the model, for example because one has a space at the end, the document goes to review. **[Call]**
 
 ## 6. From inbox to folder
 
@@ -285,6 +291,7 @@ Review shows the reason in plain words. The thresholds are starting values and a
 
 - A folder that matters cannot be read: the entry is closed without a move, and the app says so. An open entry would block other moves for good.
 - A folder that has to be checked is only in iCloud, or the file of a confirmed move that has to be repeated: the app requests the download. The entry stays `planned` until recovery runs again.
+- The user has to confirm the folder of the target first (section 5): the entry is closed without a move, also if only iCloud is missing. An open entry would block that answer.
 - Any other file that is only in iCloud is recognized by its file ID, without a download. If iCloud gave it a new ID, its content cannot be compared. At the target it then counts as a different file, and the app requests the download for the review. In the inbox it counts as neither.
 - Library or inbox is not accessible: all entries stay `planned`.
 
@@ -344,7 +351,7 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 
 | Table | Content |
 |---|---|
-| `folder` | ID, path relative to the library, file ID, description, "one subfolder per year", active |
+| `folder` | ID, path relative to the library, file ID, description, "one subfolder per year", active, last path of a folder that the app has lost |
 | `document` | ID, folder ID, path relative to that folder, original name, file ID, size, SHA-256, state, review reasons, type, sender, date, reference year, title, tags, chosen folder, timestamps |
 | `document_text` | Recognized text per page and a full-text index (SQLite FTS5) over text, title, sender, type and tags |
 | `suggestion` | What the AI answered, model and prompt version, duration |
@@ -358,7 +365,7 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 **Building a new index. [Call]** This is a repair function, not an import. It goes through the configured folders and adds every supported file. Date, sender and title come from the file name if it has the app's format. Text is read again from files that are already on the Mac, for the search only. The AI is not used and nothing is moved, renamed or downloaded. Files that exist only in iCloud are added by name. This is the one case in which files placed by hand become searchable.
 
-**Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files.
+**Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files. If a folder is only in iCloud, it asks for the names in it, not for their content.
 
 **One Mac.** Only one Mac may process an inbox. Two would compete for the same files. Setup says so.
 

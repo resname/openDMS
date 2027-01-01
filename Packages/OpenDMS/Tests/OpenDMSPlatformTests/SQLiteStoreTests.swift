@@ -27,6 +27,7 @@ private func entry(
     folder.details = "Details"
     folder.subfolderPerYear = true
     folder.isActive = false
+    folder.lostPath = "Alt/Behörden"
     try store.save(folder)
     #expect(try store.folders() == [folder, library.b])
     #expect(try store.folders()[0].path.unicodeScalars.elementsEqual("Beh\u{F6}rden/Steuer".unicodeScalars))

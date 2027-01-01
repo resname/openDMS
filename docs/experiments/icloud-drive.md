@@ -10,6 +10,7 @@ measured by this project. Every point names how good its source is.
 | Devices learn of changes through push notifications. These are "best-effort and can be lost", and a device catches up when it is online again | Apple's engineers about CloudKit, 2018 [1] | An event only starts a scan. Scans also run at launch, after wake and every 10 minutes |
 | A file can be on the Mac with its name only. Reading it, or a path below a folder like that, starts a download | Apple [2] | Checks the `SF_DATALESS` flag and switches automatic downloads off while it looks, reads and moves. Apple describes both ways |
 | With downloads switched off, access fails with `EDEADLK` | Apple [2] | Treats it as "not on this Mac yet", requests the download and tries again later |
+| A program that reads the names in a folder that is only in iCloud makes the system load this one level. What is inside stays without content | Apple's `FileProvider` headers in the macOS 27 SDK | Loads missing folders this way, and only these: reads their names with downloads switched on for that one thread. Does it only if a file or folder has to be searched, and not for hidden folders |
 | A file keeps its file ID when its content is removed and downloaded again | Mac specialist, confirmed by one reader, not promised by Apple [3] | Recognizes files by ID first, then by size and checksum |
 | A move on the same volume keeps the file ID | Same specialist [4] | Same |
 | If two files get the same name, iCloud's server may rename the newer one | Apple's engineers, 2018 [1] | Never replaces a file. Finds a renamed file by its ID |
@@ -24,6 +25,14 @@ measured by this project. Every point names how good its source is.
   folders. openDMS moves only files that are on the Mac.
 - **Does a download fill the visible file step by step?** openDMS waits until the flag is
   gone, size and date have not changed for 5 seconds, and the file opens.
+- **How much does `startDownloadingUbiquitousItem` load for a folder?** Its description names
+  files and folders, but not whether everything inside comes along. openDMS does not use it
+  for folders.
+- **Does reading the names of a folder without its content work in iCloud Drive as the
+  headers say?** The VM has no such folder, so only the setting of the thread is tested. If
+  it does not work, such a folder stays "not checked" until the user opens it in Finder. How
+  long it takes, and whether it waits or fails without internet, is unknown as well. openDMS
+  waits in threads of its own, for 4 folders at a time.
 - **How long does a scan take from the iPhone to the Mac?** Apple promises no time.
 
 ## Why the VM cannot imitate iCloud completely

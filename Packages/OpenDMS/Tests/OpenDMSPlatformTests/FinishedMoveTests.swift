@@ -437,7 +437,7 @@ private struct Ring {
     #expect(seen == [["C/2", "C/1"], ["A/2", "A/1"], ["A/1", "A/2"]])
 }
 
-enum Occupant: CaseIterable, Sendable { case withoutID, gone, elsewhere, inactive, sameID }
+enum Occupant: CaseIterable, Sendable { case withoutID, gone, elsewhere, inactive, inactiveElsewhere, sameID }
 
 /// `A` is at its old place, but by now the index has another folder there. The directory has the ID
 /// of `A`, so the other one is somewhere else or gone.
@@ -456,12 +456,13 @@ enum Occupant: CaseIterable, Sendable { case withoutID, gone, elsewhere, inactiv
     let fileID: UInt64? = switch occupant {
     case .withoutID: nil
     case .gone, .inactive: 4711
-    case .elsewhere: try library.files.entry(at: library.url.appending(path: "B/other"))?.fileID
+    case .elsewhere, .inactiveElsewhere: try library.files.entry(at: library.url.appending(path: "B/other"))?.fileID
     case .sameID: renames[0].fileID
     }
     // One with only a different case, and one that would be in it.
+    let isInactive = [.inactive, .inactiveElsewhere].contains(occupant)
     let other = Folder(
-        id: FolderID(), path: "a", fileID: fileID, details: "", subfolderPerYear: false, isActive: occupant != .inactive)
+        id: FolderID(), path: "a", fileID: fileID, details: "", subfolderPerYear: false, isActive: !isInactive)
     let inside = Folder(id: FolderID(), path: "a/N", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
     try library.store.save(other)
     try library.store.save(inside)
@@ -471,10 +472,18 @@ enum Occupant: CaseIterable, Sendable { case withoutID, gone, elsewhere, inactiv
 
     let leaves = [RecoveryOutcome.folderNotFound(other.id, path: "a"), .folderNotFound(inside.id, path: "a/N")]
     #expect(outcomes.filter { !leaves.contains($0) } == renames.map { .foundAtOldPlace($0.id) })
-    #expect(outcomes.contains(leaves[0]) == ![.elsewhere, .inactive].contains(occupant) && outcomes.contains(leaves[1]))
+    #expect(outcomes.contains(leaves[0]) == [.withoutID, .gone].contains(occupant) && outcomes.contains(leaves[1]))
     let folders = try store.folders()
-    #expect(folders.map(\.path) == ["A", "B", "A/N", occupant == .elsewhere ? "B/other" : "", ""])
-    #expect(folders.map(\.isActive) == [true, true, true, occupant == .elsewhere, false])
+    // The same directory in the list twice has one path.
+    let otherPath = switch occupant {
+    case .elsewhere, .inactiveElsewhere: "B/other"
+    case .sameID: "A"
+    case .withoutID, .gone, .inactive: ""
+    }
+    #expect(folders.map(\.path) == ["A", "B", "A/N", otherPath, ""])
+    #expect(folders.map(\.isActive) == [true, true, true, [.elsewhere, .sameID].contains(occupant), false])
+    // Only what the app lost can be located again, not what the user had removed.
+    #expect(folders.map(\.lostPath) == [nil, nil, nil, [.withoutID, .gone].contains(occupant) ? "a" : nil, "a/N"])
     try library.expectConsistentIndex(store, [id], folders: folders.filter(\.isActive))
     #expect(library.paths() == paths)
     #expect(try await services.recovery.run() == [] && library.restartedStore().entriesToCheck().isEmpty)

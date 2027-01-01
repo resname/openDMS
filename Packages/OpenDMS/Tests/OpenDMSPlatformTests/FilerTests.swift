@@ -619,6 +619,21 @@ private struct TestLibraryWithDeepInbox {
     #expect(library.checksums() == before)
 }
 
+/// The folder from which the document came has no place anymore. Its new one is put on the disk.
+@Test func flushesTheTargetWithoutAPlaceForTheSource() async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), state: .filed)
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "x.pdf"), kind: .correction)
+    try library.moveByHand("A/x.pdf", to: "B/x.pdf")
+    var lost = library.a
+    lost.path = ""
+    lost.isActive = false
+    try library.store.save(lost)
+    #expect(try await library.services().recovery.run() == [.completed(entry.id)])
+    let flushed = library.files.state.withLock { $0.flushes }.flatMap { $0 }.map(RelativePath.init(absolute:))
+    #expect(flushed == ["B/x.pdf", "", "B"].map { RelativePath(absolute: library.url.appending(path: $0)) })
+}
+
 /// The file has moved. Reporting a failure would be wrong.
 @Test func finishesAMoveThatCannotBeFlushed() async throws {
     let library = try TestLibrary(), services = library.services()
