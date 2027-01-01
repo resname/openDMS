@@ -257,3 +257,41 @@ func aFileInASubfolderOfTheInboxIsMissing(inboxInside: Bool, isLeft: Bool) async
     let back = try office.scene.document("Scan 1.pdf")
     #expect(back.id == id && back.state == .review && (!isLeft || back.reasons.contains(.returnedByUndo)))
 }
+
+/// Otherwise nobody would hear of the first one again: its name is there, but the file is the second document.
+@Test(arguments: ["B/by hand.pdf", "_Inbox/Sub/Scan 1.pdf", ".Trash/Scan 1.pdf"], [DocumentState.pending, .review, .leftInInbox])
+func noticesThatAnotherDocumentHasItsName(target: String, state: DocumentState) async throws {
+    let library = try TestLibrary(), time = TestTime(), isSaving = Mutex(state == .pending)
+    let parts = library.parts(time: time, conditions: { MachineConditions(lowPowerMode: isSaving.withLock { $0 }, isHot: false) })
+    let scene = EngineScene(library, parts, time), review = ReviewService(parts, storeChanged: {})
+    for folder in ["_Inbox/Sub", ".Trash"] { try library.addFolder(folder) }
+    try await scene.start()
+    for number in 1...2 { try library.addFile("_Inbox/Scan \(number).pdf", letter(number)) }
+    try await scene.look()
+    if state == .leftInInbox { for number in 1...2 { try await review.leaveInInbox(scene.document("Scan \(number).pdf").id) } }
+    #expect(try scene.document("Scan 1.pdf").state == state && scene.document("Scan 2.pdf").state == state)
+
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: target)
+    try library.moveByHand("_Inbox/Scan 2.pdf", to: "_Inbox/Scan 1.pdf")
+    try await scene.look()
+    let first = try scene.document("Scan 1.pdf"), second = try scene.document("Scan 2.pdf")
+    if target.hasPrefix("B") {
+        #expect(first.state == .filed && first.location == .folder(library.b.id, path: "by hand.pdf"))
+    } else {
+        #expect(first.state == .missing)
+    }
+    #expect(second.state == state && second.location == .inbox(name: "Scan 1.pdf"))
+}
+
+/// A file that belongs to nobody can be a new version of the document.
+@Test func aFileOfNobodyWithItsNameKeepsTheDocument() async throws {
+    let library = try TestLibrary(), office = Office(library)
+    try await office.scene.start()
+    let id = try await office.add("Scan 1.pdf").id
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "B/by hand.pdf")
+    try library.addFile("_Inbox/Scan 1.pdf", "still arriving")
+    await office.scene.engine.triggered(.fileEvent)
+    try await office.scene.rest()
+    let document = try #require(try office.store.document(id))
+    #expect(document.state == .review && document.location == .inbox(name: "Scan 1.pdf"))
+}

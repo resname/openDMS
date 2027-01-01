@@ -336,11 +336,13 @@ struct IntakePass {
 
     private mutating func dropMissing(present: Set<String>) throws {
         for document in inInbox where [.pending, .waitingForICloud, .unsupported, .review, .leftInInbox].contains(document.state) {
-            guard case .inbox(let name) = document.location, !present.contains(name), !planned.contains(document.id),
+            guard case .inbox(let name) = document.location, !planned.contains(document.id),
                   let url = roots.url(for: document.location, folders: folders)
             else { continue }
             do {
-                guard try finder.entry(at: url) == nil else { continue }
+                if try !isOfAnother(url, than: document) {
+                    guard !present.contains(name), try finder.entry(at: url) == nil else { continue }
+                }
                 // Throws if it is not certain that it is gone.
                 let file = try finder.file(withID: document.fileID)
                 // Perhaps it only has another name and a new ID.
@@ -350,6 +352,13 @@ struct IntakePass {
                 findings.lost.append(url)
             }
         }
+    }
+
+    /// True if the file with the name of this document is a known one, but another document. One that belongs to
+    /// nobody can be a new version of this document, and one that cannot be read says nothing.
+    private func isOfAnother(_ url: URL, than document: Document) throws -> Bool {
+        guard let file = try? finder.entry(at: url), let owner = try store.document(fileID: file.fileID) else { return false }
+        return owner.id != document.id
     }
 
     /// - Parameter file: Where the file of the document is now. `nil` if it is gone.
