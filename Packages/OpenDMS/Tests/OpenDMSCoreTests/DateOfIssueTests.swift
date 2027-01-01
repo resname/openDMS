@@ -15,6 +15,7 @@ private func expectOnly(_ right: String, others: [String], in text: String) {
 @Test(arguments: [
     "Bonn, 12.03.2026", "Bonn, den 12.03.2026", "Bonn, den 12. März 2026", "Bad Muster, 12.3.26", "00123 Musterstadt, 12.03.2026",
     "Datum: 12.03.2026", "Datum 12.03.2026 Kunde 4711", "Datum\n12.03.2026", "Rechnungsdatum: 12.03.2026", "Rechnungsdatum\n12.03.2026",
+    "Rechnungs-Datum: 12.03.2026", "Kunde 4711 - Datum: 12.03.2026",
     "Kunde 4711 Ausstellungsdatum 12.03.2026", "Erstellt am 12.03.2026", "ausgestellt am: 12.03.2026", "Invoice date: 12 March 2026",
     "Date: 2026-03-12", "Date of issue: March 12, 2026", "Issued on 12/03/2026", "Bonn, 12.03.2026|",
     "Erstelldatum: 12.03.2026", "Datum: Donnerstag, 12.03.2026", "Neustadt in Holstein, 12.03.2026",
@@ -29,7 +30,9 @@ func knowsHowADateOfIssueIsMarked(line: String) {
 @Test(arguments: [
     "Musterstadt, Donnerstag, 12. März 2026", "Musterstadt, Donnerstag, den 12.03.2026", "Bad Muster, Do., 12.03.2026",
     "Angebotsdatum 12.03.2026", "Abrechnungsdatum: 12.03.2026", "Berichtsdatum: 12.03.2026", "Befunddatum: 12.03.2026",
-    "Mahndatum\n12.03.2026", "Tagesdatum: 12.03.2026",
+    "Mahndatum\n12.03.2026", "Tagesdatum: 12.03.2026", "Dokumentdatum: 12.03.2026", "Dokumentendatum 12.03.2026",
+    "Ausgabedatum: 12.03.2026", "Schreibdatum\n12.03.2026", "Erstellt: 12.03.2026", "Ausgestellt: 12.03.2026",
+    "Datum der Rechnung: 12.03.2026", "Mahn-Datum: 12.03.2026",
 ])
 func takesAWeakMarkOnlyIfNothingContradicts(line: String) {
     let end = "Ihr Vertrag vom 01.02.2020\nBitte zahlen Sie bis zum 30.03.2026.\nHerr Muster, geb. 03.04.1980"
@@ -47,13 +50,41 @@ func takesAWeakMarkOnlyIfNothingContradicts(line: String) {
 func doubtsAnEventWithAWeekday(line: String) {
     let text = "Muster\n12.03.2026\nWir laden Sie ein.\n\(line)\n19 Uhr"
     #expect(isDoubtful("2026-04-14", text) && isDoubtful("2026-03-12", text))
-    expectOnly("2026-03-12", others: ["2026-04-14"], in: "Muster\nMusterstadt, 12.03.2026\n\(line)\n19 Uhr")
+    // Before the event, the letter is accepted. Later, the event could as well be the date of the letter.
+    let invitation = "Muster\nMusterstadt, 12.03.2026\n\(line)\n19 Uhr"
+    #expect(!isDoubtful("2026-03-12", today: "2026-03-20", invitation) && isDoubtful("2026-04-14", today: "2026-03-20", invitation))
+    #expect(isDoubtful("2026-03-12", invitation) && isDoubtful("2026-04-14", invitation))
+}
+
+/// Otherwise a reminder gets the date of the invoice that it names.
+@Test(arguments: [
+    "Mahndatum: 12.03.2026\nRechnungsdatum: 10.02.2026", "Berichtsdatum: 12.03.2026\nDatum: 10.02.2026",
+    "12.03.2026\nRechnungsdatum: 10.02.2026", "Rechnungsdatum: 10.02.2026\nMahnung\n12.03.2026",
+])
+func doubtsAClearMarkIfAnotherDateIsNewer(lines: String) {
+    let text = "Muster GmbH\n\(lines)\nBitte zahlen Sie."
+    #expect(isDoubtful("2026-03-12", text) && isDoubtful("2026-02-10", text))
+    // What is still to come is not the date of a letter.
+    #expect(!isDoubtful("2026-02-10", today: "2026-02-15", text))
+}
+
+@Test(arguments: ["Angebotsdatum: 10.02.2026", "Abrechnungsdatum: 10.02.2026", "10.02.2026"])
+func takesAClearMarkIfTheOtherDateIsOlder(line: String) {
+    expectOnly("2026-03-12", others: ["2026-02-10"], in: "Muster GmbH\nRechnungsdatum: 12.03.2026\n\(line)\nBitte zahlen Sie.")
+}
+
+@Test func doubtsAWeakMarkIfASentenceNamesANewerDate() {
+    let text = "Muster GmbH\nAngebotsdatum: 10.02.2026\nWir haben Ihren Auftrag am 12.03.2026 erhalten."
+    #expect(isDoubtful("2026-02-10", text) && isDoubtful("2026-03-12", text))
+    #expect(!isDoubtful("2026-02-10", today: "2026-03-01", text))
+    // A date alone at the top is no weak mark.
+    #expect(!isDoubtful("2026-02-10", "Muster GmbH\n10.02.2026\nWir haben Ihren Auftrag am 12.03.2026 erhalten."))
 }
 
 /// Labels for another date must not count, although they look similar.
 @Test(arguments: [
     "Geburtsdatum: 12.03.2026", "Lieferdatum\n12.03.2026", "Fälligkeitsdatum 12.03.2026", "Leistungsdatum: 12.03.2026",
-    "Bestelldatum: 12.03.2026", "Your contract dated 12 March 2026", "Due date: 12 March 2026", "Delivery date\n12 March 2026", "Eingegangen am 12.03.2026",
+    "Bestelldatum: 12.03.2026", "Liefer-Datum: 12.03.2026", "Liefer-Datum\n12.03.2026", "Your contract dated 12 March 2026", "Due date: 12 March 2026", "Delivery date\n12 March 2026", "Eingegangen am 12.03.2026",
     "Freitag, 12.03.2026", "Donnerstag, den 12.03.2026", "Mittwoch, 12.03.2026", "Do., 12.03.2026", "Mittwoch, den 12. März 2026",
     "Ihr Termin, Donnerstag, 12.03.2026", "Nächster Termin in Musterstadt, 12.03.2026", "Thursday, 12 March 2026", "fällig am\n12.03.2026", "Termin: 12.03.2026", "Zahlbar bis: 12.03.2026",
 ])

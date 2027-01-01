@@ -18,17 +18,29 @@ public enum DateOfIssue {
     /// 12.03.2026`, which looks like `Elternabend, Dienstag, 12.03.2026`. Such a date counts as much
     /// as 2 and 3, so that none of them wins against another one.
     ///
-    /// - Parameter today: Later dates, such as the end of a contract, do not tell how old a letter is.
+    /// A letter can name older dates, but hardly a newer one. So a newer date with a weaker mark
+    /// makes the better one doubtful: a reminder can give the `Rechnungsdatum` of the invoice.
+    ///
+    /// - Parameter today: Later dates, such as the end of a contract, say nothing about the letter.
     public static func isDoubtful(_ date: CalendarDate, in text: String, today: CalendarDate) -> Bool {
         let mentions = mentions(in: text, today: today)
         guard !mentions.isEmpty else { return false }
-        let equals: [[Mention.Place]] = mentions.contains { $0.place == .weaklyMarked }
-            ? [[.marked], [.weaklyMarked, .top, .alone], [.sentence]] : [[.marked], [.top], [.alone], [.sentence]]
-        for places in equals {
-            let dates = Set(mentions.filter { places.contains($0.place) }.map(\.date))
+        func dates(_ places: [Mention.Place]) -> Set<CalendarDate> {
+            Set(mentions.filter { places.contains($0.place) }.map(\.date))
+        }
+        func isNewerDate(_ places: [Mention.Place]) -> Bool { dates(places).contains { $0 > date && $0 <= today } }
+
+        let marked = dates([.marked])
+        if !marked.isEmpty { return marked != [date] || isNewerDate([.weaklyMarked, .top]) }
+        // Either this is the date of issue or a date of birth. Nothing weaker can settle it.
+        if !dates([.townOrName]).isEmpty { return true }
+        if !dates([.weaklyMarked]).isEmpty {
+            return dates([.weaklyMarked, .top, .alone]) != [date]
+                || dates([.top, .alone]).isEmpty && isNewerDate([.sentence])
+        }
+        for place in [Mention.Place.top, .alone, .sentence] {
+            let dates = dates([place])
             if !dates.isEmpty { return dates != [date] }
-            // Either this is the date of issue or a date of birth. Nothing weaker can settle it.
-            if places == [.marked], mentions.contains(where: { $0.place == .townOrName }) { return true }
         }
         return true
     }
@@ -105,7 +117,7 @@ public enum DateOfIssue {
     // All in the form of `foldedForComparison`, and for what stands before the date.
 
     private static let issueLabel = """
-        (?:(?:^|[^\\p{L}])(?:(?:rechnungs|ausstellungs|beleg|bescheid|brief|erstell(?:ungs)?|auszugs|druck)-?)?datum\
+        (?:(?:^|[^\\p{L}])(?:(?:rechnungs|ausstellungs|beleg|bescheid|brief|erstell(?:ungs)?|auszugs|druck)-?|(?<!\\p{L}-))datum\
         |rechnungs(?:-|datum)?\\h?(?:=|/|und|gleich)\\h?(?:liefer|leistungs)-?datum\
         |(?:^|[^\\p{L}])(?:erstellt|ausgestellt|ausgefertigt|gedruckt)\\ham\
         |(?:^|[^\\p{L}\\h]\\h{0,3})(?:(?:invoice|issue|letter|statement|receipt)\\h)?date(?:\\hof\\hissue)?\
@@ -114,15 +126,17 @@ public enum DateOfIssue {
         """
 
     /// Can also be the date of another document: of the offer in an order, or of the first reminder.
-    private static let weakLabel =
-        "(?:^|[^\\p{L}])(?:angebots|abrechnungs|berichts|befund|mahn|tages)-?datum\\h{0,2}[:.]?\\h{0,3}$"
+    private static let weakLabel = """
+        (?:^|[^\\p{L}])(?:(?:angebots|abrechnungs|berichts|befund|mahn|tages|dokument(?:en)?|ausgabe|schreib)-?datum\\h{0,2}[:.]?\
+        |(?:erstellt|ausgestellt|datum\\hder\\hrechnung)\\h?:)\\h{0,3}$
+        """
 
     /// Labels that never belong to the date of issue.
     private static let otherLabel = """
         (?:(?:^|[^\\p{L}])(?:geb\\.?|geboren|fallig|zahlbar|spatestens|eingegangen|gultig|lieferung|leistung|due|until|born|expires)\
         (?:\\h(?:am|ab|bis|zum|on|by)){0,2}\
         |(?:^|[^\\p{L}])bis(?:\\hzum)?\
-        |\\p{L}{3}datum|(?:due|delivery|order|service|payment|start|end|birth|expiry)\\hdate|date\\hof\\hbirth\
+        |\\p{L}{3}-?datum|(?:due|delivery|order|service|payment|start|end|birth|expiry)\\hdate|date\\hof\\hbirth\
         |(?:termin|frist|beginn|zeitraum)(?:\\ham)?\
         |termin\\h(?:in|im|bei|beim|mit)\\h[^0-9]*\
         |\\p{L}{2,}tag|samstag|sonnabend|\\p{L}{3,}day)\
