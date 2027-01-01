@@ -65,3 +65,58 @@ private func isClose(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.01 }
         context.draw(layer, in: CGRect(x: 0, y: 0, width: 600, height: 400))
     }, 0.5))
 }
+
+// MARK: Forms that Core Graphics does not write
+
+/// A PDF whose page draws `X`, object 4. `objects` are the first ones after the page.
+private func handmadePDF(_ objects: [String]) throws -> CGPDFDocument {
+    func stream(_ properties: String, _ content: String) -> String {
+        "<<\(properties)/Length \(content.utf8.count)>>\nstream\n\(content)\nendstream"
+    }
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 5 0 R/Resources<</XObject<</X 6 0 R/I 4 0 R>>>>>>",
+        stream("/Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray", "0"),
+        stream("", "/X Do"),
+    ] + objects.map { object in
+        let parts = object.split(separator: "|", omittingEmptySubsequences: false)
+        return stream("/Type/XObject/Subtype/Form/BBox[0 0 600 800]\(parts[0])", String(parts[1]))
+    }
+    var text = "%PDF-1.5\n", offsets: [Int] = []
+    for (index, object) in objects.enumerated() {
+        offsets.append(text.utf8.count)
+        text += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+    }
+    let table = text.utf8.count
+    text += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+    for offset in offsets { text += String(repeating: "0", count: 10 - "\(offset)".count) + "\(offset) 00000 n \n" }
+    text += "trailer <</Size \(objects.count + 1)/Root 1 0 R>>\nstartxref\n\(table)\n%%EOF\n"
+    let provider = try #require(CGDataProvider(data: Data(text.utf8) as CFData))
+    return try #require(CGPDFDocument(provider))
+}
+
+@Test func usesTheResourcesOfThePageForAFormWithout() throws {
+    let document = try handmadePDF(["|q 600 0 0 400 0 0 cm /I Do Q"])
+    #expect(try isClose(PageImages.share(of: #require(document.page(at: 1))), 0.5))
+}
+
+/// Ten times itself, on eight levels: a hundred million forms.
+@Test(.timeLimit(.minutes(1)))
+func endsForAFormThatContainsItself() throws {
+    let content = String(repeating: "/X Do ", count: 10)
+    let document = try handmadePDF(["/Resources<</XObject<</X 6 0 R>>>>|\(content)"])
+    let page = try #require(document.page(at: 1))
+    var share = 1.0
+    let time = ContinuousClock().measure { share = PageImages.share(of: page) }
+    #expect(share == 0 && time < .seconds(2))
+}
+
+@Test func stopsLookingWhenCancelled() async throws {
+    let isEmpty = try await Task {
+        let document = try handmadePDF(["|q 600 0 0 400 0 0 cm /I Do Q"])
+        let page = try #require(document.page(at: 1))
+        withUnsafeCurrentTask { $0?.cancel() }
+        return PageImages.share(of: page) == 0
+    }.value
+    #expect(isEmpty)
+}

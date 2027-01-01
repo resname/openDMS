@@ -14,9 +14,9 @@ enum PageImages {
         // The end of an image that is part of the page description itself.
         CGPDFOperatorTableSetCallback(table, "EI") { _, info in PageImages.state(info).addImage() }
 
-        let state = State(visible: visible, table: table)
         let content = CGPDFContentStreamCreateWithPage(page)
         defer { CGPDFContentStreamRelease(content) }
+        let state = State(visible: visible, table: table, page: content)
         state.scan(content)
         return min(state.area / (visible.width * visible.height), 1)
     }
@@ -29,13 +29,17 @@ enum PageImages {
         private(set) var area = 0.0
         private let visible: CGRect
         private let table: CGPDFOperatorTableRef
+        private let page: CGPDFContentStreamRef
         private var matrix = CGAffineTransform.identity
         private var saved: [CGAffineTransform] = []
         private var depth = 0
+        /// Enough for a scan in thin strips.
+        private var objectsLeft = 10_000
 
-        init(visible: CGRect, table: CGPDFOperatorTableRef) {
+        init(visible: CGRect, table: CGPDFOperatorTableRef, page: CGPDFContentStreamRef) {
             self.visible = visible
             self.table = table
+            self.page = page
         }
 
         func scan(_ content: CGPDFContentStreamRef) {
@@ -64,10 +68,14 @@ enum PageImages {
         }
 
         func drawObject(_ scanner: CGPDFScannerRef) {
+            guard objectsLeft > 0, !Task.isCancelled else { return CGPDFScannerStop(scanner) }
+            objectsLeft -= 1
             let content = CGPDFScannerGetContentStream(scanner)
             var name: UnsafePointer<CChar>?, stream: CGPDFStreamRef?, kind: UnsafePointer<CChar>?
             guard CGPDFScannerPopName(scanner, &name), let name,
-                  let object = CGPDFContentStreamGetResource(content, "XObject", name),
+                  // Old forms leave their resources out. Then those of the page count.
+                  let object = CGPDFContentStreamGetResource(content, "XObject", name)
+                      ?? CGPDFContentStreamGetResource(page, "XObject", name),
                   CGPDFObjectGetValue(object, .stream, &stream), let stream,
                   let properties = CGPDFStreamGetDictionary(stream),
                   CGPDFDictionaryGetName(properties, "Subtype", &kind), let kind
@@ -79,7 +87,8 @@ enum PageImages {
             }
         }
 
-        /// A form is a page within a page. It could contain itself, so there is a limit.
+        /// A form is a page within a page. It could contain itself, so there are limits for the
+        /// depth and for the number of objects.
         private func drawForm(_ stream: CGPDFStreamRef, _ properties: CGPDFDictionaryRef, in parent: CGPDFContentStreamRef) {
             guard depth < 8 else { return }
             let outside = (matrix, saved)
@@ -95,7 +104,6 @@ enum PageImages {
                     matrix = Self.matrix(numbers).concatenating(matrix)
                 }
             }
-            // Old files leave the resources out. Then those of the page count.
             var resources: CGPDFDictionaryRef?
             CGPDFDictionaryGetDictionary(properties, "Resources", &resources)
             let content = CGPDFContentStreamCreateWithStream(stream, resources ?? properties, parent)

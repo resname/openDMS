@@ -77,3 +77,10 @@ func acceptsDataBehindTheImage(type: UTType) throws {
         #expect(!ImageEnd.isMissing(in: data))
     }
 }
+
+/// Other formats use the same boxes, but describe their content in a different place.
+@Test func acceptsBoxesWithoutADescription() {
+    let raw = box("ftyp", Data("crx ".utf8)) + box("moov", Data(count: 20)) + box("mdat", Data(count: 30))
+    #expect(!ImageEnd.isMissing(in: raw))
+    #expect(ImageEnd.isMissing(in: raw.dropLast()))
+}

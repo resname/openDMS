@@ -5,17 +5,18 @@ import Foundation
 /// Vision works with the graphics processor. The system takes that memory back as soon as
 /// a processor has time for it. While other programs keep all of them busy, that can take more
 /// than a minute, and until then every page adds a few megabytes. Neither a reused buffer nor
-/// a higher priority changes that, so this waits.
+/// a higher priority changes that, so this waits, but not for long: a slow document is worse
+/// than one that needs more memory for a while.
 struct MemoryBrake {
     /// In MB, above what is normal after the first page.
     private static let limit = 150.0, enough = 100.0
-    /// Five minutes.
-    private static let maximumPauses = 1200
 
     private let footprint: @Sendable () -> Double
     private let pause: @Sendable () async throws -> Void
     private var pages = 0
     private var normal = 0.0
+    /// 30 seconds for the whole file.
+    private var pausesLeft = 120
 
     /// - Parameters:
     ///   - footprint: In MB. Replaced in tests, like `pause`.
@@ -34,12 +35,11 @@ struct MemoryBrake {
         // The first page loads the models, which stay.
         if pages == 2 { normal = footprint() }
         guard pages > 2, footprint() > normal + Self.limit else { return }
-        for _ in 0..<Self.maximumPauses {
+        while pausesLeft > 0 {
+            pausesLeft -= 1
             try await pause()
             if footprint() < normal + Self.enough { return }
         }
-        // Then the memory belongs to something else, such as another part of the app.
-        normal = footprint()
     }
 
     /// The number that Activity Monitor shows as memory, in MB.

@@ -36,22 +36,29 @@ private final class Memory: Sendable {
 }
 
 /// The memory can also belong to another part of the app.
-@Test func waitsOnlyOnceForMemoryThatStays() async throws {
+@Test func waitsThirtySecondsAtMostForAFile() async throws {
     let memory = Memory([200, 1000])
     var brake = memory.brake()
-    try await brake.beforeNextPage()
-    try await brake.beforeNextPage()
-    try await brake.beforeNextPage()
-    let pauses = memory.pauses
-    #expect(pauses == 1200)
     for _ in 1...10 { try await brake.beforeNextPage() }
-    #expect(memory.pauses == pauses)
+    #expect(memory.pauses == 120)
 }
 
-@Test func measuresTheMemoryOfThisProcess() {
-    let before = MemoryBrake.footprint()
-    #expect(before > 1 && before < 100_000)
-    let block = [UInt8](repeating: 1, count: 200_000_000)
-    #expect(MemoryBrake.footprint() > before + 100)
-    withExtendedLifetime(block) {}
+/// The limit is for all pages together.
+@Test func addsUpThePausesOfAllPages() async throws {
+    let slow = [351.0] + Array(repeating: 351, count: 49) + [200]
+    let memory = Memory([200] + slow + slow + slow + slow)
+    var brake = memory.brake()
+    for _ in 1...10 { try await brake.beforeNextPage() }
+    #expect(memory.pauses == 120)
+}
+
+/// In a process of its own, because other tests give back memory at the same time.
+@Test func measuresTheMemoryOfThisProcess() async {
+    await #expect(processExitsWith: .success) {
+        let before = MemoryBrake.footprint()
+        #expect(before > 1 && before < 100_000)
+        let block = [UInt8](repeating: 1, count: 200_000_000)
+        #expect(MemoryBrake.footprint() > before + 150)
+        withExtendedLifetime(block) {}
+    }
 }

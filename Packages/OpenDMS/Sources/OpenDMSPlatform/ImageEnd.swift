@@ -4,12 +4,13 @@ import Foundation
 /// without an error and leaves the rest of the picture blank.
 enum ImageEnd {
     /// True only if the image itself is incomplete. What follows it, such as the film of a
-    /// motion photo, does not matter. Always false for formats other than JPEG, PNG and HEIC.
+    /// motion photo, does not matter. Knows JPEG, PNG, and HEIC with all formats that use the
+    /// same boxes, such as AVIF. Always false for others.
     static func isMissing(in data: Data) -> Bool {
         data.withUnsafeBytes { bytes in
             if bytes.starts(with: [0xFF, 0xD8]) { return !hasEndOfJPEG(bytes) }
             if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return !hasEndOfPNG(bytes) }
-            if name(in: bytes, at: 4) == "ftyp" { return !hasAllOfHEIC(bytes) }
+            if name(in: bytes, at: 4) == "ftyp" { return !hasAllBoxes(bytes) }
             return false
         }
     }
@@ -47,19 +48,18 @@ enum ImageEnd {
     }
 
     /// The parts that make up the photo must be there completely.
-    private static func hasAllOfHEIC(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        var position = 0, hasDescription = false
+    private static func hasAllBoxes(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        var position = 0
         while var length = number(in: bytes, at: position, count: 4), let name = name(in: bytes, at: position + 4) {
             if length == 0 { length = bytes.count - position }
             if length == 1 { length = number(in: bytes, at: position + 8, count: 8) ?? .max }
             let isComplete = length <= bytes.count - position
             if ["ftyp", "meta", "mdat"].contains(name), !isComplete { return false }
-            if name == "meta" { hasDescription = true }
             // Anything else that does not fit is not part of the photo.
             guard isComplete, length >= 8 else { break }
             position += length
         }
-        return hasDescription
+        return true
     }
 
     /// Big-endian. `nil` beyond the end.
