@@ -17,6 +17,10 @@ enum Schema {
         // Depends only on v1, so it can come before or after any other.
         migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
         migrator.registerMigration("engine") { try $0.execute(sql: engine) }
+        // Depends only on v1. Nothing in the app saved a decision before.
+        migrator.registerMigration("decision-needs-move") {
+            try $0.execute(sql: "ALTER TABLE decision ADD COLUMN needs_move INTEGER NOT NULL DEFAULT 0")
+        }
         return migrator
     }
 

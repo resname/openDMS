@@ -153,6 +153,11 @@ public actor Filer {
         document.fileID = file.fileID
         document.size = file.size
         document.sha256 = sha256
+        // Not before the move: if that fails, name and metadata still go together. Also after a crash.
+        if entry.trigger == .user, entry.kind == .filing || entry.kind == .correction,
+           let decision = try store.latestDecision(for: id), decision.needsMove, decision.folderID == document.folderID {
+            document.metadata = decision.metadata
+        }
         if entry.target.isInInbox {
             document.state = .review
             document.reasons = [.returnedByUndo]
@@ -183,7 +188,9 @@ public actor Filer {
 
     /// In the inbox, only the content that was processed is accepted. Elsewhere the user may
     /// have edited the file, and the entry gets what is there now.
-    private func readFile(
+    ///
+    /// Only inside `exclusively`.
+    func readFile(
         of document: Document, at url: URL, isConfirmed: Bool, _ folders: [Folder]
     ) async throws -> (FileEntry, sha256: String) {
         // Not if it was moved by hand: then the file at this place is a stranger.

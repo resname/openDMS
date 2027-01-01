@@ -116,6 +116,7 @@ extension SQLiteStore {
                 "metadata": try JSON.text(decision.metadata), "folder_correct": decision.folderCorrect,
                 "date_correct": decision.dateCorrect, "sender_correct": decision.senderCorrect,
                 "decided_at": decision.decidedAt.timeIntervalSinceReferenceDate, "is_active": decision.isActive,
+                "needs_move": decision.needsMove,
                 "after_sequence": try Int64.fetchOne(db, sql: "SELECT max(sequence) FROM journal") ?? 0,
             ], db)
         }
@@ -144,12 +145,25 @@ extension SQLiteStore {
                 SELECT 1 FROM journal WHERE journal.document_id = document.id AND (
                     journal.state = 'planned'
                     OR journal.state = 'done' AND journal.cause = 'automatic' AND journal.sequence > decision.after_sequence))
+            AND (NOT decision.needs_move OR EXISTS (
+                SELECT 1 FROM journal AS move
+                WHERE move.document_id = document.id AND move.sequence > decision.after_sequence AND move.state = 'done'
+                    AND move.cause = 'user' AND move.undoes IS NULL AND move.target_folder_id = decision.folder_id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM decision AS next WHERE next.document_id = document.id
+                            AND next.number > decision.number AND next.after_sequence < move.sequence)))
         """
 
-    public func decisions() throws -> [Decision] {
+    public func decisions() throws -> [Decision] { try decisions("ORDER BY number") }
+
+    public func latestDecision(for id: DocumentID) throws -> Decision? {
+        try decisions("WHERE document_id = ? ORDER BY number DESC LIMIT 1", [id.rawValue.uuidString]).first
+    }
+
+    private func decisions(_ condition: String, _ arguments: StatementArguments = []) throws -> [Decision] {
         try read { db in
             try Row.fetchAll(
-                db, sql: "SELECT *, number IN (\(Self.counting)) AS counts FROM decision ORDER BY number"
+                db, sql: "SELECT *, number IN (\(Self.counting)) AS counts FROM decision \(condition)", arguments: arguments
             ).map { row in
                 Decision(
                     documentID: DocumentID(rawValue: try row.value("document_id")),
@@ -157,7 +171,7 @@ extension SQLiteStore {
                     folderCorrect: try row.value("folder_correct"), dateCorrect: try row.value("date_correct"),
                     senderCorrect: try row.value("sender_correct"),
                     decidedAt: Date(timeIntervalSinceReferenceDate: try row.value("decided_at")),
-                    isActive: try row.value("counts"))
+                    needsMove: try row.value("needs_move"), isActive: try row.value("counts"))
             }
         }
     }

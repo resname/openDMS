@@ -288,10 +288,20 @@ final class Power: Sendable {
 
     init(calls: Int = .max) { state = Mutex((calls, true, [])) }
     func cut() { state.withLock { $0.isOn = false } }
+    private let singleFailure = Mutex<(callsLeft: Int, error: any Error & Sendable)?>(nil)
+    /// Whether the call of `failOnce` was reached.
+    var hasFailedOnce: Bool { singleFailure.withLock { ($0?.callsLeft ?? 0) < 0 } }
+    /// Only this call throws, counted from 1. All others work.
+    func failOnce(at call: Int, with error: any Error & Sendable) { singleFailure.withLock { $0 = (call - 1, error) } }
     /// Every call throws this until it is set to `nil`.
     func fail(with error: (any Error & Sendable)?) { failure.withLock { $0 = error } }
     func use(_ call: String = #function) throws {
         if let failure = failure.withLock({ $0 }) { throw failure }
+        try singleFailure.withLock { failure in
+            guard let (callsLeft, error) = failure, callsLeft >= 0 else { return }
+            failure?.callsLeft -= 1
+            if callsLeft == 0 { throw error }
+        }
         try state.withLock {
             if $0.callsLeft == 0 { $0.isOn = false }
             guard $0.isOn else { throw Cut() }
@@ -360,6 +370,7 @@ struct PoweredStore: Store {
     }
     func save(_ decision: Decision) throws { try power.use(); try base.save(decision) }
     func decisions() throws -> [Decision] { try power.use(); return try base.decisions() }
+    func latestDecision(for id: DocumentID) throws -> Decision? { try power.use(); return try base.latestDecision(for: id) }
     func confirmedFilings() throws -> [ConfirmedFiling] { try power.use(); return try base.confirmedFilings() }
     func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
         try power.use()

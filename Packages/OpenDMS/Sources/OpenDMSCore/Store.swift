@@ -78,6 +78,8 @@ public protocol Store: Sendable {
     func save(_ decision: Decision) throws
     /// Oldest first, also those that do not count.
     func decisions() throws -> [Decision]
+    /// The newest one about this document, also if it does not count, for example because its move failed.
+    func latestDecision(for id: DocumentID) throws -> Decision?
     /// What the app learns from, newest first: the decisions that count, without folders that the
     /// user took out of the list.
     func confirmedFilings() throws -> [ConfirmedFiling]
@@ -149,6 +151,9 @@ public struct Decision: Codable, Equatable, Sendable {
     /// Whether the suggestion was right without a correction.
     public let folderCorrect, dateCorrect, senderCorrect: Bool
     public let decidedAt: Date
+    /// Whether the file has to be moved or renamed for it. Then it counts only after that has happened,
+    /// also if the document is in the right folder already.
+    public let needsMove: Bool
     /// Whether it counts. When reading, the store finds out: it is the newest decision about the
     /// document whose move was not undone, the document is filed in its folder, no move is open, and
     /// the document was not filed automatically since.
@@ -159,7 +164,7 @@ public struct Decision: Codable, Equatable, Sendable {
 
     public init(
         documentID: DocumentID, folderID: FolderID, metadata: DocumentMetadata, folderCorrect: Bool, dateCorrect: Bool,
-        senderCorrect: Bool, decidedAt: Date, isActive: Bool = true
+        senderCorrect: Bool, decidedAt: Date, needsMove: Bool = false, isActive: Bool = true
     ) {
         self.documentID = documentID
         self.folderID = folderID
@@ -168,6 +173,7 @@ public struct Decision: Codable, Equatable, Sendable {
         self.dateCorrect = dateCorrect
         self.senderCorrect = senderCorrect
         self.decidedAt = decidedAt
+        self.needsMove = needsMove
         self.isActive = isActive
     }
 }
