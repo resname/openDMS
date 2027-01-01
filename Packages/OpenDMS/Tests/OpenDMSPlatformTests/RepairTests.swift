@@ -58,6 +58,27 @@ private struct Repair {
     func document(named name: String) throws -> Document { try #require(try documents().first { $0.originalName == name }) }
 }
 
+/// As the app makes it. One file must not keep the repair from its end.
+@Test func theRepairGivesUpOnATextThatNeverEnds() async throws {
+    let gate = Gate(), time = TestTime(), repair = try Repair(Reader { file in
+        if file.lastPathComponent == "1.pdf" { await gate.wait() }
+    })
+    for number in 1...2 { try repair.library.addFile("A/\(number).pdf", "text \(number)") }
+    let librarian = Librarian(repair.library.parts(recognizer: repair.reader, time: time))
+    let end = Task { try await librarian.rebuildIndex { _ in } }
+    try await until("the text is read") { repair.reader.read.withLock { $0 } == ["1.pdf"] }
+    // First the limit, then the time in which cancelled work may end.
+    for _ in 1...2 {
+        try await until("somebody looks at the clock") { time.clock.sleepers > 0 }
+        time.advance(by: 30 * 60)
+        try await Task.sleep(for: .milliseconds(30))
+    }
+    let report = try await end.value
+    #expect(report.added == 2 && report.withoutText == 1 && report.isComplete)
+    #expect(try repair.store.text(of: repair.document(named: "2.pdf").id).map(\.text) == ["text 2"])
+    gate.open()
+}
+
 @Test func buildsTheIndexFromTheNames() async throws {
     let repair = try Repair(), library = repair.library
     try library.addFolder("A/2025")

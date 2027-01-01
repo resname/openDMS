@@ -32,10 +32,31 @@ public struct Librarian: Sendable {
     private let filer: Filer
     private let recognizer: any TextRecognizer
     private let clock: @Sendable () -> Date
+    private let openedText: Locked<FileEntry?>
 
     public init(
         files: any FileStore, store: any Store, roots: Roots, filer: Filer, recognizer: any TextRecognizer,
         clock: @escaping @Sendable () -> Date
+    ) {
+        self.init(
+            files: files, store: store, roots: roots, filer: filer, recognizer: recognizer, clock: clock, openedText: Locked(nil))
+    }
+
+    /// For a repair in the app. Gives up on a file that takes too long, as the engine does.
+    ///
+    /// - Parameter parts: Those of the engine, which must not run meanwhile.
+    public init(_ parts: EngineParts) {
+        let folders = FolderService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
+        self.init(
+            files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer,
+            recognizer: DocumentProcessor(parts, folders: folders).recognizer(DocumentProcessor.Hooks()), clock: parts.now)
+    }
+
+    /// - Parameter openedText: Gets the file whose text is being read, so that whoever ends the app can say that
+    ///   this was no crash.
+    init(
+        files: any FileStore, store: any Store, roots: Roots, filer: Filer, recognizer: any TextRecognizer,
+        clock: @escaping @Sendable () -> Date, openedText: Locked<FileEntry?>
     ) {
         self.files = files
         self.store = store
@@ -43,6 +64,7 @@ public struct Librarian: Sendable {
         self.filer = filer
         self.recognizer = recognizer
         self.clock = clock
+        self.openedText = openedText
     }
 
     /// Compares the index with the library. Run it after `Recovery` and `FolderService.refresh`, at
@@ -69,6 +91,9 @@ public struct Librarian: Sendable {
     /// Adds every supported file in the folders of the list that has no document yet. This is a repair
     /// after `SQLiteStore.setAsideAndCreate`, and can be repeated: then it adds what is still missing.
     /// Runs `compare` first.
+    ///
+    /// The engine must not run meanwhile: this has no turn among its steps, so both could read a text at the same
+    /// time, and both would compare the library. Stop the engine and wait for the end of `stop` before.
     ///
     /// Run it after `FolderService.refresh`. If some folders could not be saved either, the user adds
     /// them first.
@@ -106,5 +131,7 @@ public struct Librarian: Sendable {
         }
     }
 
-    private var texts: TextReading { TextReading(files: files, store: store, roots: roots, filer: filer, recognizer: recognizer) }
+    private var texts: TextReading {
+        TextReading(files: files, store: store, roots: roots, filer: filer, recognizer: recognizer, opened: openedText)
+    }
 }

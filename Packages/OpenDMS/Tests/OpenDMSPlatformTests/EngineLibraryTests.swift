@@ -183,6 +183,66 @@ private let hour: TimeInterval = 60 * 60
     try library.expectConsistentIndex(library.store, [id])
 }
 
+/// Ending the app is no crash. Otherwise three times would be enough, and nobody would read the file again.
+@Test func quittingWhileATextIsReadCountsAsNoCrash() async throws {
+    let library = try TestLibrary(), gate = Gate(), recognizer = PlainTextRecognizer { _, _ in await gate.wait() }
+    let scene = library.scene(recognizer: recognizer)
+    _ = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: letter(1), state: .filed)
+    let file = try #require(try library.files.entry(at: library.url.appending(path: "A/x.pdf")))
+    await scene.engine.start()
+    try await until("the text is read") { recognizer.names == ["x.pdf"] }
+    #expect(try library.store.openings(of: file) == 1)
+    // Nobody waits for the end of it, because the app ends before.
+    let end = Task { await scene.engine.stop() }
+    try await until("the count is taken back") { try library.store.openings(of: file) == 0 }
+    #expect(recognizer.names == ["x.pdf"])
+    gate.open()
+    await end.value
+    #expect(try library.store.openings(of: file) == 0)
+}
+
+private struct UnknownProblem: Error {}
+
+/// The real recognizer has no such error. One mistake there must not keep all other texts from the search.
+@Test func oneTextWithAnUnknownProblemHoldsUpNoOther() async throws {
+    let library = try TestLibrary()
+    let recognizer = PlainTextRecognizer { file, _ in if file.lastPathComponent == "1.pdf" { throw UnknownProblem() } }
+    let scene = library.scene(recognizer: recognizer)
+    var ids: [DocumentID] = []
+    for number in 1...3 {
+        ids.append(try await library.addDocument(
+            at: .folder(library.a.id, path: "\(number).pdf"), content: letter(number), state: .filed))
+    }
+    try await scene.start()
+    #expect(recognizer.names == ["1.pdf", "2.pdf", "3.pdf"])
+    #expect(try ids.map { try library.store.text(of: $0).isEmpty } == [true, false, false])
+    // And it gets another chance, but not at once.
+    try await scene.advance(by: hour)
+    #expect(recognizer.names == ["1.pdf", "2.pdf", "3.pdf", "1.pdf"])
+}
+
+/// The user has just settled it, so the app must not go on showing it.
+@Test func aSettledDocumentIsNotUncheckedAnymore() async throws {
+    let library = try TestLibrary(), desk = ReviewDesk(library), scene = library.scene()
+    let review = ReviewService(desk.parts) { await scene.engine.storeChanged(after: $0) }
+    var ids: [DocumentID] = []
+    for number in 1...2 {
+        let id = try await library.addDocument(at: .folder(library.a.id, path: "\(number).pdf"), content: letter(number), state: .filed)
+        try desk.change(id) { $0.metadata = letterMetadata() }
+        ids.append(id)
+    }
+    try await scene.start()
+    for number in 1...2 { try Data(letter(number + 5).utf8).write(to: library.url.appending(path: "A/\(number).pdf")) }
+    library.files.state.withLock { $0.held = ["1.pdf", "2.pdf"] }
+    try await scene.advance(by: hour)
+    #expect(await scene.engine.uncheckedDocuments == ids)
+    library.files.state.withLock { $0.held = ["2.pdf"] }
+    _ = try await review.correct(ids[0], Confirmation(folder: .existing(library.b.id), metadata: letterMetadata()))
+    try await scene.rest()
+    #expect(await scene.engine.uncheckedDocuments == [ids[1]])
+    #expect(try library.store.text(of: ids[0]).map(\.text) == [letter(6)])
+}
+
 /// Somebody saves a letter that the app has just filed alone. Whenever that happens, the search finds the new
 /// content in the end, or the user is asked.
 @Test(arguments: 0...24, [false, true])
@@ -206,7 +266,7 @@ func readsALetterAgainThatWasEditedRightAfterItsMove(access: Int, intoNewFile: B
     try await scene.start()
     try await scene.advance(by: 5)
     for _ in 1...3 { try await scene.advance(by: hour) }
-    guard edited.withLock({ $0 }) != nil else { return }
+    try #require(edited.withLock { $0 } != nil, "There were fewer accesses, so this case tests nothing")
     let document = try scene.document("Scan 1.pdf")
     if access == 0, intoNewFile {
         // Nobody knows whether this is the file that was moved, so the user has to say it.

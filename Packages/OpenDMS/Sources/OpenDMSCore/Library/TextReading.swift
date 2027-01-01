@@ -17,13 +17,16 @@ struct TextReading {
     private let filer: Filer
     private let recognizer: any TextRecognizer
     private let finder: FileFinder
+    /// The file that is being parsed now.
+    private let opened: Locked<FileEntry?>
 
-    init(files: any FileStore, store: any Store, roots: Roots, filer: Filer, recognizer: any TextRecognizer) {
+    init(files: any FileStore, store: any Store, roots: Roots, filer: Filer, recognizer: any TextRecognizer, opened: Locked<FileEntry?>) {
         self.files = files
         self.store = store
         self.roots = roots
         self.filer = filer
         self.recognizer = recognizer
+        self.opened = opened
         finder = FileFinder(files: files, store: store, roots: roots)
     }
 
@@ -52,7 +55,13 @@ struct TextReading {
             guard try store.openings(of: item) < CarefulProbe.maximumAttempts else { return false }
             sha256 = try await files.sha256(of: url)
             _ = try store.countOpening(of: item)
-            defer { try? store.forgetOpenings(of: item) }
+            opened.withLock { $0 = item }
+            defer {
+                opened.withLock { $0 = nil }
+                try? store.forgetOpenings(of: item)
+            }
+            // Whoever ends the app cancels this first and then looks whether something is open.
+            try Task.checkCancellation()
             pages = try await recognizer.recognize(url)
             // Otherwise the text could be the one of another file.
             guard try files.entry(at: url) == item else { return false }

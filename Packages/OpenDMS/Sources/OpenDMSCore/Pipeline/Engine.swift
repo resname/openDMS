@@ -46,6 +46,8 @@ public actor Engine {
     /// Since the last comparison, nobody has looked at all documents without a text.
     private var mustReadTexts = false
     private var lastText: DocumentID?
+    /// The file of the library whose text is being read.
+    private let openedText = Locked<FileEntry?>(nil)
     /// The last step was a scan.
     private var hasScanned = false
     private var userAskedNow = false
@@ -119,6 +121,7 @@ public actor Engine {
         // At once: the app can end before the work does, and then it would look as if the document had
         // ended the app.
         if let attempt { try? parts.store.setAttempts(attempt.number - 1, for: attempt.id) }
+        if let file = openedText.withLock({ $0 }) { try? parts.store.forgetOpenings(of: file) }
         wakeUp()
         await loop.value
     }
@@ -139,14 +142,17 @@ public actor Engine {
     /// ends no pause, except that of a failed document whose attempts somebody has set back to 0.
     ///
     /// - Parameter error: If the decision or the undo has failed. After `FilingError.fileOfAnotherDocument`,
-    ///   this also compares the library, and then the user can try it again.
+    ///   this also compares the library, and then the user can try it again. It does so as well after one of the
+    ///   `uncheckedDocuments` has changed.
     public func storeChanged(after error: (any Error)? = nil) {
         for id in failed where (try? parts.store.attempts(for: id)) == 0 {
             failed.remove(id)
             alarms.cancel(.document(id))
         }
         (mustCheckFolders, mustScan) = (true, true)
-        if error as? FilingError == .fileOfAnotherDocument { mustCompare = true }
+        let count = unchecked.count
+        unchecked.removeAll { old in (try? parts.store.document(old.id)).map { $0 != old } ?? false }
+        if unchecked.count < count || error as? FilingError == .fileOfAnotherDocument { mustCompare = true }
         wakeUp()
     }
 
@@ -183,7 +189,9 @@ public actor Engine {
 
     /// Filed documents of which the last comparison with the library could not say where their file is, or
     /// whether it still has the same content. The next one looks again.
-    public private(set) var uncheckedDocuments: [DocumentID] = []
+    public var uncheckedDocuments: [DocumentID] { unchecked.map(\.id) }
+    /// As they were then.
+    private var unchecked: [Document] = []
 
     // MARK: Events
 
@@ -378,7 +386,7 @@ public actor Engine {
         setAlarm(.comparison, .seconds(60 * 60))
         do {
             let report = try await librarian(parts.recognizer).compare()
-            uncheckedDocuments = report.unchecked
+            unchecked = try report.unchecked.compactMap { try parts.store.document($0) }
             // Only a scan knows what to do with them.
             if !report.inInbox.isEmpty { mustScan = true }
             (mustReadTexts, lastText) = (true, nil)
@@ -388,7 +396,9 @@ public actor Engine {
     }
 
     private func librarian(_ recognizer: any TextRecognizer) -> Librarian {
-        Librarian(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer, recognizer: recognizer, clock: parts.now)
+        Librarian(
+            files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer, recognizer: recognizer,
+            clock: parts.now, openedText: openedText)
     }
 
     /// Reads one document of the library for the search. Only if nothing else can be done, so that a new letter
@@ -408,13 +418,20 @@ public actor Engine {
         let hooks = DocumentProcessor.Hooks(neverEnds: { [weak self, modelNumber] in await self?.neverEnds(next.id, $0, $1, of: modelNumber) })
         do {
             try await makeRoomForText(next.id)
+        } catch where !(error is CancellationError) && !error.concernsEverything {
+            // The model does not free its memory, and every text would need that. The next comparison tries again.
+            parts.log(.failed(String(describingWithoutContent: error)))
+            mustReadTexts = false
+            return true
+        }
+        do {
             let portion = try await librarian(processor.recognizer(hooks)).readTexts(after: lastText, atMost: 1)
             lastText = portion.last
             if portion.last == nil { mustReadTexts = false }
         } catch where !(error is CancellationError) && !error.concernsEverything {
-            // Also if the model does not free its memory. The next comparison tries it again.
+            // The others must not wait for this one. The next comparison tries it again.
             parts.log(.failed(String(describingWithoutContent: error)))
-            mustReadTexts = false
+            lastText = next.id
         }
         return true
     }
