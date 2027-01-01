@@ -327,9 +327,13 @@ Review shows the reason in plain words. The thresholds are starting values and a
 - The decision is saved before the move. It counts for learning and for filing alone only when the file is where the user wanted it, also if only its name had to change. The metadata change together with the move, so that after a failed one they still match the name of the file.
 - A decision can come at any time. It waits for a running move, and then nothing of the engine gets in between. What the engine finds out about the document afterwards does not count.
 - Before anything is created or moved, the app looks for the file. Renamed in the inbox: the app follows it. Moved into the library by hand: it counts as filed there, nothing is moved, and this is no decision, because nobody confirmed sender and type. Deleted or in the trash: the entry disappears. Changed since it was read: the app reads it again and says so.
+- If a decision fails, for example because the folder name is not allowed or the disk is full, the document goes on as before: it is still analyzed, or it still stays in the inbox. But the user has decided about it, so the app never files it alone, also not with new content.
+- The same search runs before a document is left in the inbox, and a document that was left still follows its file: renamed, moved into the library, or deleted.
+- A folder inside the inbox is neither inbox nor library, wherever the inbox is. A file that is moved there counts as missing. If it comes back, its file ID brings the document back.
+- Folders are looked for first, so that one that was renamed in Finder does not seem to be another one.
 - A correction that changes only the tags moves nothing and is no decision. If folder and year stay the same, the file stays in its subfolder. A name that the user has given in Finder stays until something changes that is part of the name.
 - If a folder has one subfolder per year and the user leaves the year empty, the file goes directly into the folder.
-- A new folder that was created for a move that failed stays. Confirming again uses it.
+- A new folder that was created for a move that failed stays. Confirming again uses it. Its name follows the same rules as the names of documents: characters that are not allowed are replaced.
 
 ### 6.7 Undo
 
@@ -340,6 +344,8 @@ Every move can be undone, including weeks later and independently of other docum
 - A document that returns to a library folder stays filed there. A document that returns to the inbox goes to review and is never filed automatically again.
 - An undo is itself a journal entry and uses the same steps as 6.6.
 - Undo follows folders that were renamed in the app since that move. **[Call]**
+- **[Call]** The journal entry of a move inside the library also stores what the document was before it. An undo that leaves the document in the library brings back sender, date, year, title and type, so that they match the name again. The tags stay. The same happens if the check after a restart finds that such a move was lost. If the undo returns the document to the inbox, what the user has typed stays as the suggestion.
+- If the user has changed something without a move since the undone one, for example the type, no decision counts after the undo, and the app asks once more.
 
 If the file was moved or renamed outside the app, the app looks for it by file ID, then by size and checksum among files that are already downloaded. If it finds nothing, it says so and changes nothing.
 
@@ -374,7 +380,7 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 | `document_text` | Recognized text per page and a full-text index (SQLite FTS5) over text, title, sender, type and tags |
 | `suggestion` | What the AI answered, model and prompt version, duration |
 | `decision` | What the user confirmed or changed, and whether the file has to be moved for it |
-| `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
+| `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Moves inside the library also store the metadata before them. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
 | `attempt` | How often the work on a waiting document has begun. Written before the work, so that it also counts if the work ended the app |
 | `noted_move` | Interrupted moves of which the user has to hear if they did not happen. A row disappears when that is settled or read |
 | `waiting_file` | Files in the inbox that are not ready, why, and since when |
