@@ -401,6 +401,7 @@ Principle: when in doubt, leave the file where it is and say so.
 | File disappears during processing | Drop the job, no error message |
 | File changes during processing | Compare checksum before the move, start over |
 | Damaged or password-protected PDF | Review, with the reason |
+| A part of a page could not be read | Review, with the reason and the suggestion |
 | Model missing, download failed or not enough memory | Files wait. The menu bar shows the problem and the fix |
 | Apple's model refuses an answer | Review |
 | HTTP model not reachable | Files wait. Retry after 1, 5 and 30 minutes, then hourly |

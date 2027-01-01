@@ -19,4 +19,6 @@ public enum ReviewReason: Codable, Hashable, Sendable {
     case firstOfItsKind
     /// Even half of the usual excerpt was too long for the model.
     case textTooLong
+    /// A part of a page could not be read.
+    case textIncomplete
 }

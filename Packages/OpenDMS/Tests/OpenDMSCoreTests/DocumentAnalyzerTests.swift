@@ -20,6 +20,8 @@ private struct StubRecognizer: TextRecognizer {
         result = .success(texts.enumerated().map { PageText(page: $0.offset + 1, text: $0.element, source: .ocr) })
     }
 
+    init(pages: [PageText]) { result = .success(pages) }
+
     init(failure: any Error) { result = .failure(failure) }
 
     func recognize(_ file: URL) async throws -> [PageText] { try result.get() }
@@ -201,6 +203,31 @@ func leavesAnUnreadableFileForReview(error: TextRecognitionError, reason: Review
     #expect(try await analyze(StubRecognizer(""), with: classifier, context: known).reasons == [.tooLittleText] + more)
     let damaged = StubRecognizer(failure: TextRecognitionError.damaged)
     #expect(try await analyze(damaged, with: classifier, context: known).reasons == [.damaged] + more)
+}
+
+/// What is missing could be the very thing that a check looks for.
+@Test(arguments: [1, 2])
+func neverFilesADocumentAloneThatWasNotReadCompletely(incompletePage: Int) async throws {
+    func pages(incomplete: Int?) -> StubRecognizer {
+        StubRecognizer(pages: [letter, "Allgemeine Bedingungen"].enumerated().map {
+            PageText(page: $0.offset + 1, text: $0.element, source: .ocr, isComplete: $0.offset + 1 != incomplete)
+        })
+    }
+    let usual = context { _, _ in EarlierFilings(confirming: [insurance.id, insurance.id], possible: []) }
+    let complete = try await analyze(pages(incomplete: nil), with: ScriptedClassifier(answers: [answer()]), context: usual)
+    #expect(complete.reasonsToAsk(automaticFiling: true) == [])
+
+    let analysis = try await analyze(
+        pages(incomplete: incompletePage), with: ScriptedClassifier(answers: [answer()]), context: usual)
+    #expect(analysis.reasons == [.textIncomplete])
+    #expect(analysis.reasonsToAsk(automaticFiling: true) == [.textIncomplete])
+    // The user still gets the suggestion.
+    #expect(analysis.suggestion?.folderName == "Versicherungen")
+}
+
+@Test func namesIncompleteTextWithoutASuggestionToo() async throws {
+    let faint = StubRecognizer(pages: [PageText(page: 1, text: "", source: .ocr, isComplete: false)])
+    #expect(try await analyze(faint, with: ScriptedClassifier(answers: [])).reasons == [.tooLittleText, .textIncomplete])
 }
 
 // MARK: Problems that are not the document's

@@ -256,6 +256,9 @@ words, which is closest to a bad scan.
 - The date check was changed once more after these runs: a newer date with a weaker mark makes a
   clearly marked one doubtful, as in a reminder that names the `Rechnungsdatum` of the invoice.
   This change is only covered by unit tests so far.
+- All numbers in this table are from before the improved text recognition, which also joins labels
+  with the values beside them. Since then a document also goes to review if a part of a page could
+  not be read. Neither has been measured with the models yet.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
   filing as long as the user has not confirmed the same misspelled name twice.

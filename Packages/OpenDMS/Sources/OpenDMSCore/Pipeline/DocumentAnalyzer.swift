@@ -71,7 +71,8 @@ public struct DocumentAnalyzer: Sendable {
         var attempts = 0
         func analysis(_ pages: [PageText], _ suggestion: Suggestion?, _ reasons: [ReviewReason], isConfirmedKind: Bool = false) -> Analysis {
             Analysis(
-                pages: pages, suggestion: suggestion, reasons: reasons, isConfirmedKind: isConfirmedKind,
+                pages: pages, suggestion: suggestion,
+                reasons: reasons + (pages.allSatisfy(\.isComplete) ? [] : [.textIncomplete]), isConfirmedKind: isConfirmedKind,
                 attempts: attempts, duration: ContinuousClock.now - start)
         }
         /// For a document without a suggestion. What is known about the file still counts.

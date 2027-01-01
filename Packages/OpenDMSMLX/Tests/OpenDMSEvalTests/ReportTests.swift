@@ -77,6 +77,14 @@ private func cells(_ text: String, below title: String = "If the checks alone de
         "\nAnswers right (4b photo): sender 5, of these misspelled 0, date 5; in review although everything was right: 1\n"))
 }
 
+/// Everything else about the document is right, and its kind is confirmed.
+@Test func countsIncompleteTextLikeEveryOtherReason() throws {
+    let text = report([result(isConfirmedKind: true), result(reasons: [.textIncomplete], isConfirmedKind: true)])
+    #expect(try cells(text)["To review"] == "1")
+    #expect(try cells(text)["Filed and right"] == "1")
+    #expect(text.contains("\nReview reasons (4b photo): textIncomplete 1\n"))
+}
+
 @Test func showsNothingFromADocument() {
     let results = [
         result(), result(folder: "Behörden"), result(sender: "Geheimsender", reasons: [.senderNotInText]),
