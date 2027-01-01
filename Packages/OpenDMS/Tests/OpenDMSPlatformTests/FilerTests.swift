@@ -100,7 +100,9 @@ private func folder(_ path: String, isActive: Bool = true) -> Folder {
 
 @Test func createsAMissingSubfolder() async throws {
     let library = try TestLibrary()
-    let ids = [try await library.addDocument(), try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))]
+    let ids = [
+        try await library.addDocument(state: .pending), try await library.addDocument(at: .inbox(name: "Scan 2.pdf"), state: .pending),
+    ]
     let before = library.checksums(), filer = library.services().filer
     for id in ids {
         _ = try await filer.move(id, to: library.a.id, subfolder: "2025", name: "Name.pdf", kind: .filing, trigger: .automatic)

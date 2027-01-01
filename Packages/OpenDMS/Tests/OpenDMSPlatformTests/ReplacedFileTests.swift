@@ -154,14 +154,14 @@ enum Seen: CaseIterable, Sendable { case unchanged, sameContent, another }
     #expect(library.checksums() == before)
 }
 
-/// The original is back where the other file was. Then even an automatic move is allowed.
+/// The original is back where the other file was. Then an undo is allowed.
 @Test func movesTheOriginalWithoutConfirmation() async throws {
     let (library, id) = try await libraryWithAReplacedFile()
     try library.moveByHand("A/Name.pdf", to: "A/other.pdf")
     try FileManager.default.moveItem(at: library.root.appending(path: "x.pdf"), to: library.url.appending(path: "A/Name.pdf"))
-    let filed = try await library.services().filer
-        .move(id, to: library.b.id, subfolder: nil, name: "y.pdf", kind: .filing, trigger: .automatic)
-    #expect(filed.reasons.isEmpty && library.paths() == ["A/other.pdf", "B/y.pdf"])
+    let undo = library.services().undo, entry = try #require(try undo.undoableEntry(for: id))
+    _ = try await undo.undo(entry.id)
+    #expect(try library.store.document(id)?.reasons == [.returnedByUndo] && library.paths() == ["A/other.pdf", "_Inbox/Scan 1.pdf"])
     try library.expectConsistentIndex(library.store, [id])
 }
 
