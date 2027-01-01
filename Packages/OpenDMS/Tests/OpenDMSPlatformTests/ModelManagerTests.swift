@@ -175,6 +175,21 @@ private final class Fixture: Sendable {
         #expect(fixture.log.all == ["load 4b", "think 4b", "answer 4b", "unload 4b"])
     }
 
+    @Test func lowMemoryGoesBeforeWaitingDocuments() async throws {
+        let fixture = Fixture()
+        try await fixture.manager.select(.qwen4B)
+        let answer = try await fixture.startLongAnswer()
+        let next = Task { try await fixture.manager.classify(request) }
+        try await fixture.until { await fixture.manager.numberWaiting == 1 }
+        let unloading = Task { await fixture.manager.unload() }
+        try await fixture.until { await fixture.manager.numberWaiting == 2 }
+
+        await fixture.middle.release()
+        _ = try await (answer.value, next.value)
+        await unloading.value
+        #expect(fixture.log.all == ["load 4b", "think 4b", "answer 4b", "unload 4b", "load 4b", "answer 4b"])
+    }
+
     @Test func selectingWaitsForTheAnswerAndUnloadsTheOldModel() async throws {
         let fixture = Fixture()
         try await fixture.manager.select(.qwen4B)
@@ -194,6 +209,38 @@ private final class Fixture: Sendable {
         #expect(fixture.manager.descriptor.id == "2b")
         #expect(await fixture.manager.selected == .qwen2B)
         #expect(fixture.log.all == ["load 4b", "think 4b", "answer 4b", "unload 4b", "load 2b", "answer 2b"])
+    }
+
+    @Test func removesTheFilesOfALoadedModelOnlyAfterUnloading() async throws {
+        let fixture = Fixture()
+        let root = URL.temporaryDirectory.appending(path: "ModelManagerTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let downloader = ModelDownloader(root: root, session: URLSession(configuration: .ephemeral))
+        func model(_ id: String) async throws -> LocalModel {
+            let model = LocalModel(
+                descriptor: ModelDescriptor(id: id, displayName: id, contextTokens: 4096),
+                repository: "test/\(id)", revision: "1", files: [ModelFile(path: "weights", size: 1, sha256: "")])
+            let folder = await downloader.directory(for: model)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(count: 1).write(to: folder.appending(path: "weights"))
+            return model
+        }
+        let small = try await model("2b"), middle = try await model("4b")
+        try await fixture.manager.select(.qwen4B)
+        let answer = try await fixture.startLongAnswer()
+        let removing = Task {
+            try await fixture.manager.removeFiles(of: small, with: downloader)
+            #expect(fixture.log.all.last == "answer 4b", "another model stays in memory")
+            try await fixture.manager.removeFiles(of: middle, with: downloader)
+        }
+        try await fixture.until { await fixture.manager.numberWaiting == 1 }
+        #expect(await downloader.storedModels(of: [small, middle]).count == 2)
+
+        await fixture.middle.release()
+        _ = try await answer.value
+        try await removing.value
+        #expect(fixture.log.all.last == "unload 4b")
+        #expect(await downloader.storedModels(of: [small, middle]).isEmpty)
     }
 
     @Test func keepsTheOldModelIfTheNewOneCannotBeMade() async throws {

@@ -12,6 +12,10 @@ final class StubServer: Sendable {
         case status(Int)
         /// Sends this many bytes, then nothing more until `breakConnection()`.
         case stall(after: Int)
+        /// A page of its own with status 200, whatever was asked for.
+        case page(Data)
+        /// Sends these bytes without saying how many there are, and never ends.
+        case endless(Data)
     }
 
     private struct State {
@@ -98,8 +102,13 @@ private final class StubProtocol: URLProtocol {
         default: break
         }
 
-        let body = Data(file.dropFirst(start))
+        var body = Data(file.dropFirst(start))
+        switch behavior {
+        case .page(let data), .endless(let data): (body, status) = (data, 200)
+        default: break
+        }
         var headers = ["Content-Length": "\(body.count)"]
+        if case .endless = behavior { headers = [:] }
         if status == 206 { headers["Content-Range"] = "bytes \(start)-\(file.count - 1)/\(file.count)" }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -111,6 +120,8 @@ private final class StubProtocol: URLProtocol {
                 connection.client?.urlProtocol(connection, didFailWithError: URLError(.networkConnectionLost))
             }
             client?.urlProtocol(self, didLoad: Data(body.prefix(count)))
+        case .endless:
+            client?.urlProtocol(self, didLoad: body)
         default:
             client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)

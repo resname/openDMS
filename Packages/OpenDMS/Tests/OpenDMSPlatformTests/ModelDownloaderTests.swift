@@ -9,10 +9,20 @@ private let revision = "0123456789abcdef0123456789abcdef01234567"
 private let config = Data("{\"model_type\": \"stub\"}".utf8)
 private let weights = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
 
+extension String {
+    fileprivate func trimmingSuffix(_ suffix: String) -> String {
+        hasSuffix(suffix) ? String(dropLast(suffix.count)) : self
+    }
+}
+
 /// A stub server with two files, a model that describes them, and an empty folder.
 private final class Fixture {
     let server = StubServer(files: ["config.json": config, "model.safetensors": weights])
-    let root = URL.temporaryDirectory.appending(path: "ModelDownloaderTests-\(UUID().uuidString)")
+    let root: URL
+
+    init(root: URL = .temporaryDirectory.appending(path: "ModelDownloaderTests-\(UUID().uuidString)")) {
+        self.root = root
+    }
 
     var model: LocalModel {
         func file(_ path: String, _ data: Data) -> ModelFile {
@@ -117,6 +127,57 @@ private final class Fixture {
     try? await fixture.interruptedDownload()
     fixture.server.set(.ignoresRanges, for: "model.safetensors")
     let directory = try await fixture.downloader().download(fixture.model) { _ in }
+    #expect(try Data(contentsOf: directory.appending(path: "model.safetensors")) == weights)
+}
+
+/// For example the page of a hotel network that wants a login.
+@Test func aWrongAnswerDoesNotCostTheProgress() async throws {
+    let fixture = Fixture()
+    try? await fixture.interruptedDownload()
+    fixture.server.set(.page(Data("<html>Welcome</html>".utf8)), for: "model.safetensors")
+    await #expect(throws: URLError(.badServerResponse)) {
+        try await fixture.downloader().download(fixture.model) { _ in }
+    }
+
+    fixture.server.set(.normal, for: "model.safetensors")
+    let directory = try await fixture.downloader().download(fixture.model) { _ in }
+    #expect(fixture.server.requests.last?.value(forHTTPHeaderField: "Range") == "bytes=40000-")
+    #expect(try Data(contentsOf: directory.appending(path: "model.safetensors")) == weights)
+}
+
+@Test(.timeLimit(.minutes(1))) func stopsAtTheExpectedSize() async throws {
+    let fixture = Fixture()
+    fixture.server.set(.endless(Data(count: weights.count + 1)), for: "model.safetensors")
+    await #expect(throws: DownloadError.checksumMismatch("model.safetensors")) {
+        try await fixture.downloader().download(fixture.model) { #expect($0 <= 1) }
+    }
+    // What comes after the right bytes does no harm.
+    fixture.server.set(.endless(weights + Data(count: 1)), for: "model.safetensors")
+    let directory = try await fixture.downloader().download(fixture.model) { #expect($0 <= 1) }
+    #expect(try Data(contentsOf: directory.appending(path: "model.safetensors")) == weights)
+}
+
+@Test(.timeLimit(.minutes(1))) func keepsThePartialFileWhenTheDiskFillsUp() async throws {
+    let volume = try SmallVolume()
+    defer { volume.eject() }
+    let fixture = Fixture(root: volume.url.appending(path: "Models"))
+    try await fixture.placePartialWeights(weights.prefix(40_000))
+    try volume.fill(leaving: 20_000)
+
+    let error = await #expect(throws: DownloadError.self) {
+        // There was enough space at the start. Something else used it up meanwhile.
+        try await fixture.downloader().download(fixture.model) { _ in }
+    }
+    guard case .notEnoughDiskSpace(let needed) = error else {
+        Issue.record("\(String(describing: error))")
+        return
+    }
+    #expect(needed > 0 && needed < 73_000, "counts only what is still missing")
+
+    try volume.makeRoom()
+    let directory = try await fixture.downloader().download(fixture.model) { _ in }
+    let range = try #require(fixture.server.requests.last?.value(forHTTPHeaderField: "Range"))
+    #expect(range.hasPrefix("bytes=") && range != "bytes=0-")
     #expect(try Data(contentsOf: directory.appending(path: "model.safetensors")) == weights)
 }
 
@@ -231,8 +292,80 @@ private final class Fixture {
     #expect(try ModelDownloader.freeSpace(at: .temporaryDirectory) > 0)
 }
 
+@Test func listsAndRemovesOneModel() async throws {
+    let fixture = Fixture(), other = Fixture(root: fixture.root)
+    let downloader = fixture.downloader(), catalog = [fixture.model, other.model]
+    #expect(await downloader.storedModels(of: catalog).isEmpty)
+    let directory = try await downloader.download(fixture.model) { _ in }
+    try await other.placePartialWeights(Data(count: 40_000))
+    let foreign = directory.appending(path: "notes.txt")
+    try Data("not from the catalog".utf8).write(to: foreign)
+
+    let stored = await downloader.storedModels(of: catalog)
+    #expect(stored.map(\.model.repository) == [fixture.model.repository, other.model.repository])
+    #expect(stored.map(\.size) == [Int64(config.count + weights.count), 40_000])
+    #expect(stored.map(\.isComplete) == [true, false])
+
+    try await downloader.remove(other.model)
+    #expect(await downloader.storedModels(of: catalog).map(\.isComplete) == [true])
+    try await downloader.remove(fixture.model)
+    #expect(await downloader.storedModels(of: catalog).isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path()) == ["notes.txt"])
+    try await downloader.remove(fixture.model)  // Nothing is left, and that is fine.
+    _ = try await downloader.download(fixture.model) { _ in }
+}
+
+@Test func neverRemovesThroughASymbolicLink() async throws {
+    let fixture = Fixture(), elsewhere = Fixture()
+    defer { withExtendedLifetime(elsewhere) {} }
+    let target = try await elsewhere.downloader().download(elsewhere.model) { _ in }
+    let directory = await fixture.downloader().directory(for: fixture.model)
+    let files = FileManager.default
+
+    // The folder of the model is a link, and after that the folder above it.
+    for (link, destination) in [
+        (directory, target), (directory.deletingLastPathComponent(), target.deletingLastPathComponent()),
+    ] {
+        try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createSymbolicLink(
+            atPath: link.path(percentEncoded: false).trimmingSuffix("/"),
+            withDestinationPath: destination.path(percentEncoded: false))
+        #expect(await fixture.downloader().storedModels(of: [fixture.model]).isEmpty)
+        await #expect(throws: POSIXError.self) { try await fixture.downloader().remove(fixture.model) }
+        try files.removeItem(at: fixture.root)
+    }
+
+    // A file is a link. Only the link goes.
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    try files.createSymbolicLink(
+        at: directory.appending(path: "model.safetensors"), withDestinationURL: target.appending(path: "model.safetensors"))
+    try await fixture.downloader().remove(fixture.model)
+    #expect(try files.contentsOfDirectory(atPath: directory.path()).isEmpty)
+    #expect(await elsewhere.downloader().isComplete(elsewhere.model))
+}
+
+@Test(.timeLimit(.minutes(1))) func doesNotRemoveWhatIsBeingDownloaded() async throws {
+    let fixture = Fixture()
+    fixture.server.set(.stall(after: 40_000), for: "model.safetensors")
+    let (arrived, continuation) = AsyncStream<Void>.makeStream()
+    let model = fixture.model, downloader = fixture.downloader()
+    let download = Task { try await downloader.download(model) { if $0 > 0.3 { continuation.yield() } } }
+    for await _ in arrived { break }
+    await #expect(throws: DownloadError.alreadyRunning) { try await downloader.remove(model) }
+    #expect(await downloader.storedModels(of: [model]).map(\.size) == [Int64(config.count + 40_000)])
+
+    download.cancel()
+    _ = try? await download.value
+    try await downloader.remove(model)
+    #expect(await downloader.storedModels(of: [model]).isEmpty)
+}
+
 @Test func theCatalogNamesPinnedFiles() {
-    for model in [ModelCatalog.qwen2B, ModelCatalog.qwen4B, ModelCatalog.qwen9B] {
+    #expect(ModelCatalog.all.count == 3)
+    for model in ModelCatalog.all {
+        // `remove` relies on this: a path could lead out of the folder of the model.
+        #expect(model.files.allSatisfy { !$0.path.contains("/") && !$0.path.hasPrefix(".") && !$0.path.isEmpty })
+        #expect(model.repository.wholeMatch(of: /[\w-]+\/[\w-][\w.-]*/) != nil)
         #expect(model.revision.wholeMatch(of: /[0-9a-f]{40}/) != nil)
         #expect(model.files.allSatisfy { $0.sha256.wholeMatch(of: /[0-9a-f]{64}/) != nil && $0.size > 0 })
         #expect(Set(model.files.map(\.path)).isSuperset(of: ["config.json", "tokenizer.json", "tokenizer_config.json"]))

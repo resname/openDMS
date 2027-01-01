@@ -25,3 +25,31 @@ func reportsTheConditionsNowAndAfterEachChange(name: Notification.Name) async {
     center.post(name: name, object: nil)
     #expect(await conditions.next() == MachineConditions(lowPowerMode: true, isHot: true))
 }
+
+@Test(.timeLimit(.minutes(1))) func stopsObservingWhenTheStreamEnds() async throws {
+    let center = CountingCenter()
+    let monitor = MachineMonitor(center: center) { MachineConditions(lowPowerMode: false, isHot: false) }
+    let reading = Task { for await _ in monitor.conditions {} }
+    while center.observers != 2 { try await Task.sleep(for: .milliseconds(1)) }
+    reading.cancel()
+    await reading.value
+    while center.observers != 0 { try await Task.sleep(for: .milliseconds(1)) }
+}
+
+private final class CountingCenter: NotificationCenter, @unchecked Sendable {
+    private let count = Mutex(0)
+    var observers: Int { count.withLock { $0 } }
+
+    override func addObserver(
+        forName name: NSNotification.Name?, object: Any?, queue: OperationQueue?,
+        using block: @escaping @Sendable (Notification) -> Void
+    ) -> any NSObjectProtocol {
+        count.withLock { $0 += 1 }
+        return super.addObserver(forName: name, object: object, queue: queue, using: block)
+    }
+
+    override func removeObserver(_ observer: Any) {
+        count.withLock { $0 -= 1 }
+        super.removeObserver(observer)
+    }
+}

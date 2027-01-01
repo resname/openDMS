@@ -5,12 +5,17 @@ import Synchronization
 /// The model that the user chose, in memory only while there is work.
 ///
 /// Answers, changes of the model and unloading happen one after the other. So a model is
-/// never unloaded during an answer, and two models are never in memory together.
+/// never unloaded during an answer, and openDMS never holds two models in memory.
+///
+/// This is about models that openDMS loads itself. Ollama manages its own memory and is not
+/// asked to unload anything, because another program may be using the same model.
 ///
 /// What the caller has to do:
 /// - Call `classify` only when no text is being recognized. The model is loaded in there,
 ///   and together both need several gigabytes. The manager cannot see the recognition.
 /// - Call `unload` for every element of `MachineMonitor.lowMemory`.
+/// - After low memory, wait some minutes before the next `classify`. It would load the model
+///   again at once.
 /// - Let the user start a download with `ModelDownloader`. The manager never does. Without
 ///   the files, a model reports `.notDownloaded`.
 ///
@@ -66,6 +71,19 @@ public actor ModelManager: DocumentClassifier {
         currentDescriptor.withLock { $0 = new.descriptor }
     }
 
+    /// Deletes the files of a model, also those of an unfinished download. Waits for a running
+    /// answer and unloads the model first if it is the chosen one. It stays chosen and then
+    /// reports `.notDownloaded`.
+    ///
+    /// - Throws: `DownloadError.alreadyRunning` while the model is downloaded,
+    ///   `CancellationError`, or the error of the disk.
+    public func removeFiles(of model: LocalModel, with downloader: ModelDownloader) async throws {
+        try await takeTurn()
+        defer { endTurn() }
+        if descriptor.id == model.descriptor.id { await freeMemory() }
+        try await downloader.remove(model)
+    }
+
     /// Never loads the model.
     public func availability() async throws -> ClassifierAvailability {
         guard let classifier else { return .unavailable(.notChosen) }
@@ -82,12 +100,12 @@ public actor ModelManager: DocumentClassifier {
         return try await classifier.classify(request)
     }
 
-    /// Frees the memory at once, or right after the running answer. The next document loads
-    /// the model again.
+    /// Frees the memory at once, or right after the running answer and before all who wait.
+    /// The next document loads the model again.
     public func unload() async {
         // In a task of its own, so it also happens if the caller is cancelled.
         await Task {
-            guard (try? await takeTurn()) != nil else { return }
+            guard (try? await takeTurn(first: true)) != nil else { return }
             defer { endTurn() }
             await freeMemory()
         }.value
@@ -122,8 +140,9 @@ public actor ModelManager: DocumentClassifier {
 
     /// Waits until nobody else works with the model. `endTurn` has to follow.
     ///
+    /// - Parameter first: Goes before all who wait already.
     /// - Throws: `CancellationError`. The caller then has no turn.
-    private func takeTurn() async throws {
+    private func takeTurn(first: Bool = false) async throws {
         try Task.checkCancellation()
         guard isBusy else {
             isBusy = true
@@ -131,7 +150,7 @@ public actor ModelManager: DocumentClassifier {
         }
         let id = UUID()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { waiting.append((id, $0)) }
+            try await withCheckedThrowingContinuation { waiting.insert((id, $0), at: first ? 0 : waiting.count) }
         } onCancel: {
             Task { await leaveLine(id) }
         }
