@@ -129,7 +129,7 @@ public enum DateOfIssue {
     /// So can any other word with `-Datum`, except those that are known to be something else.
     private static let weakLabel = """
         (?:^|[^\\p{L}])(?:(?:angebots|abrechnungs|berichts|befund|mahn|tages|dokument(?:en)?|ausgabe|schreib)-?datum\\h{0,2}[:.]?\
-        |(?!(?:liefer|leistungs|bestell|geburts|falligkeits|versand|auftrags|kauf|zustell|buchungs)-)\\p{L}+-datum\\h{0,2}[:.]?\
+        |(?!(?:liefer|leistungs|bestell|geburts|falligkeits|versand|auftrags|kauf|zustell|buchungs|eingangs|ablauf)-)\\p{L}+-datum\\h{0,2}[:.]?\
         |(?:erstellt|ausgestellt|datum\\hder\\hrechnung)\\h?:)\\h{0,3}$
         """
 

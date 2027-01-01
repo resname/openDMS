@@ -97,7 +97,7 @@ func takesAClearMarkIfTheOtherDateIsOlder(line: String) {
 /// Labels for another date must not count, although they look similar.
 @Test(arguments: [
     "Geburtsdatum: 12.03.2026", "Lieferdatum\n12.03.2026", "Fälligkeitsdatum 12.03.2026", "Leistungsdatum: 12.03.2026",
-    "Bestelldatum: 12.03.2026", "Liefer-Datum: 12.03.2026", "Liefer-Datum\n12.03.2026", "Your contract dated 12 March 2026", "Due date: 12 March 2026", "Delivery date\n12 March 2026", "Eingegangen am 12.03.2026",
+    "Bestelldatum: 12.03.2026", "Liefer-Datum: 12.03.2026", "Liefer-Datum\n12.03.2026", "Eingangs-Datum: 12.03.2026", "Ablauf-Datum: 12.03.2026", "Your contract dated 12 March 2026", "Due date: 12 March 2026", "Delivery date\n12 March 2026", "Eingegangen am 12.03.2026",
     "Freitag, 12.03.2026", "Donnerstag, den 12.03.2026", "Mittwoch, 12.03.2026", "Do., 12.03.2026", "Mittwoch, den 12. März 2026",
     "Ihr Termin, Donnerstag, 12.03.2026", "Nächster Termin in Musterstadt, 12.03.2026", "Thursday, 12 March 2026", "fällig am\n12.03.2026", "Termin: 12.03.2026", "Zahlbar bis: 12.03.2026",
 ])
