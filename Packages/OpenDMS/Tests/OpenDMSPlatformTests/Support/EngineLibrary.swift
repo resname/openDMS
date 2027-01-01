@@ -21,6 +21,7 @@ func letterAnswer(
 /// Takes the content of a file for its text. The files in these tests are no real documents.
 final class PlainTextRecognizer: TextRecognizer {
     private let before: @Sendable (_ file: URL, _ number: Int) async throws -> Void
+    private let after: @Sendable () async throws -> Void
     private let isComplete: Bool
     private let pages: Int?
     private let read = Mutex<[String]>([])
@@ -28,7 +29,11 @@ final class PlainTextRecognizer: TextRecognizer {
     var names: [String] { read.withLock { $0 } }
 
     /// - Parameter before: Gets the number of the call, counted from 1.
-    init(isComplete: Bool = true, pages: Int? = nil, before: @escaping @Sendable (URL, Int) async throws -> Void = { _, _ in }) {
+    init(
+        isComplete: Bool = true, pages: Int? = nil, before: @escaping @Sendable (URL, Int) async throws -> Void = { _, _ in },
+        after: @escaping @Sendable () async throws -> Void = {}
+    ) {
+        self.after = after
         self.isComplete = isComplete
         self.pages = pages
         self.before = before
@@ -38,7 +43,9 @@ final class PlainTextRecognizer: TextRecognizer {
     func recognize(_ file: URL) async throws -> [PageText] {
         let number = read.withLock { $0.append(file.lastPathComponent); return $0.count }
         try await before(file, number)
-        return [PageText(page: 1, text: try String(contentsOf: file, encoding: .utf8), source: .ocr, isComplete: isComplete)]
+        let text = try String(contentsOf: file, encoding: .utf8)
+        try await after()
+        return [PageText(page: 1, text: text, source: .ocr, isComplete: isComplete)]
     }
 }
 

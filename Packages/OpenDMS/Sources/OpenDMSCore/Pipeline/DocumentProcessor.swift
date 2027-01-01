@@ -93,6 +93,12 @@ public struct DocumentProcessor: Sendable {
         let text = try await ReadText { try await recognize(url, hooks) }
         try Task.checkCancellation()
         try await hooks.beforeModel()
+        func discard() async throws -> Outcome {
+            try await keepText(try? text.pages, of: sha256, for: document.id)
+            return .changed
+        }
+        // The user was faster, so nobody needs an answer.
+        guard try store.document(document.id) == document else { return try await discard() }
         let folders = try store.folders(), decisions = try earlierDecisions()
         let known = try knownDocument(like: sha256, than: document.id)
         let analysis = try await DocumentAnalyzer(recognizer: text, classifier: classifier, checker: DocumentChecker()).analyze(
@@ -102,7 +108,7 @@ public struct DocumentProcessor: Sendable {
                 sameSenderAndType: decisions.folders))
         // All of that took time, and it is worth something only for this content.
         guard try files.entry(at: url) == file, try await files.sha256(of: url) == sha256, try files.entry(at: url) == file
-        else { return .changed }
+        else { return try await discard() }
         // Otherwise nobody can say which one has answered.
         guard classifier.descriptor.id == model.id else { return .changed }
 
@@ -118,7 +124,7 @@ public struct DocumentProcessor: Sendable {
         let folder = folders.first { $0.isActive && $0.path == analysis.suggestion?.folderName }?.id
         analyzed.reasons = kept + (kept.isEmpty ? try reasonsToAsk(analysis, by: model, analyzed, folder) : analysis.reasons)
         analyzed.state = analyzed.reasons.isEmpty ? .pending : .review
-        guard try await save(analyzed, replacing: document, analysis, by: model) else { return .changed }
+        guard try await save(analyzed, replacing: document, analysis, by: model) else { return try await discard() }
         guard analyzed.reasons.isEmpty, let folder else { return .review }
         return try await fileAlone(analyzed, analysis, by: model, into: folder)
     }
@@ -261,6 +267,16 @@ public struct DocumentProcessor: Sendable {
         }
     }
 
+    /// The user has settled the document while the app was busy with it. If it still has this content, the
+    /// search needs its text. Everything else is as the user wants it.
+    private func keepText(_ pages: [PageText]?, of sha256: String, for id: DocumentID) async throws {
+        guard let pages else { return }
+        try await parts.filer.exclusively {
+            guard let current = try store.document(id), current.state != .pending, current.sha256 == sha256 else { return }
+            try store.saveText(pages, for: id)
+        }
+    }
+
     // MARK: Errors
 
     /// Tells an error that is about the document from one that is about everything.
@@ -357,7 +373,8 @@ private struct FolderNotLoaded: Error { let id: FolderID }
 /// The text of a document that was read already, or the reason why it could not be read.
 private struct ReadText: TextRecognizer {
     private let result: Result<[PageText], any Error>
-    var whole: String { ((try? result.get()) ?? []).map(\.text).joined(separator: "\n") }
+    var pages: [PageText] { get throws { try result.get() } }
+    var whole: String { ((try? pages) ?? []).map(\.text).joined(separator: "\n") }
 
     /// Throws only what says nothing about the content.
     init(_ read: () async throws -> [PageText]) async throws {
@@ -368,5 +385,5 @@ private struct ReadText: TextRecognizer {
         }
     }
 
-    func recognize(_ file: URL) async throws -> [PageText] { try result.get() }
+    func recognize(_ file: URL) async throws -> [PageText] { try pages }
 }

@@ -225,3 +225,35 @@ func filerMovesOnlyPendingDocumentsAlone(state: DocumentState, isInInbox: Bool) 
     }
     #expect(try store.document(id)?.state == .leftInInbox && store.journal(for: id).isEmpty)
 }
+
+/// The user is faster than the app. The text is still right, and without it nobody would ever find the
+/// document by its content.
+@Test(arguments: Work.allCases, [false, true])
+func keepsTheTextOfADocumentThatTheUserFiledMeanwhile(during work: Work, isEdited: Bool) async throws {
+    let library = try TestLibrary(), store = library.store, filer = Mutex<Filer?>(nil)
+    let file = library.inbox.appending(path: "Scan 1.pdf")
+    @Sendable func decide(_ now: Work) async throws {
+        guard now == work else { return }
+        let id = try #require(try store.documents(in: [.pending]).first).id
+        // Another document than the one that was read.
+        if isEdited { try Data(letter(9).utf8).write(to: file) }
+        _ = try await filer.withLock { $0! }.move(
+            id, to: library.b.id, subfolder: nil, name: "mine.pdf", kind: .filing, trigger: .user)
+    }
+    let recognizer = PlainTextRecognizer(after: { try await decide(.text) }), model = ModelStub { _ in
+        try await decide(.model)
+        return letterAnswer()
+    }
+    let time = TestTime(), parts = library.parts(recognizer: recognizer, model: model, time: time)
+    filer.withLock { $0 = parts.filer }
+    let engine = EngineScene(library, parts, time)
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await engine.start()
+    try await engine.advance(by: 5)
+    let document = try engine.document("Scan 1.pdf")
+    #expect(document.state == .filed && document.location == .folder(library.b.id, path: "mine.pdf"))
+    #expect(try store.text(of: document.id).map(\.text) == (isEdited ? [] : [letter()]))
+    #expect(try document.metadata == nil && store.latestSuggestion(for: document.id) == nil)
+    #expect(try store.journal(for: document.id).map(\.trigger) == [.user])
+    #expect(model.requests.count == (work == .text ? 0 : 1))
+}

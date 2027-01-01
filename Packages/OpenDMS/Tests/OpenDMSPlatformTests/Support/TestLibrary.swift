@@ -366,6 +366,7 @@ struct PoweredStore: Store {
         return try base.similarFiled(to: text, limit: limit)
     }
     func countAttempt(for id: DocumentID) throws -> Int { try power.use(); return try base.countAttempt(for: id) }
+    func attempts(for id: DocumentID) throws -> Int { try power.use(); return try base.attempts(for: id) }
     func setAttempts(_ count: Int, for id: DocumentID) throws { try power.use(); try base.setAttempts(count, for: id) }
     func noteMoves(_ entries: [JournalID]) throws { try power.use(); try base.noteMoves(entries) }
     func notedMoves() throws -> [JournalEntry] { try power.use(); return try base.notedMoves() }

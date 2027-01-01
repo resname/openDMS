@@ -93,11 +93,11 @@ func goesOnIfACallNeverEnds(work: Work) async throws {
     for number in 1...4 { try library.addFile("_Inbox/\(number).pdf", letter(number)) }
     try await scene.start()
     scene.time.advance(by: 5)
-    for _ in 1...100 {
+    try await until("two are given up") {
         scene.time.advance(by: 10 * 60)
-        try await Task.sleep(for: .milliseconds(10))
+        return try await scene.engine.notices().count == 2
     }
-    try await scene.rest()
+    for _ in 1...20 { try await scene.advance(by: 10 * 60) }
     #expect(recognizer.names.count == 2)
     #expect(try await scene.engine.notices().count == 2)
     gate.open()

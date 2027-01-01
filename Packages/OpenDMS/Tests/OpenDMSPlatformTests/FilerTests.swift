@@ -17,13 +17,15 @@ private func folder(_ path: String, isActive: Bool = true) -> Folder {
         ("/L/_Inbox/x.pdf", .inbox(name: "x.pdf")), ("/L/A/x.pdf", .folder(a.id, path: "x.pdf")),
         ("/L/A/2025/x.pdf", .folder(a.id, path: "2025/x.pdf")), ("/L/A/N/x.pdf", .folder(nested.id, path: "x.pdf")),
         ("/L/AN/x.pdf", .library(path: "AN/x.pdf")), ("/L/x.pdf", .library(path: "x.pdf")),
-        ("/L/_Inbox/deeper/x.pdf", .library(path: "_Inbox/deeper/x.pdf")), ("/L/A/N", .library(path: "A/N")),
+        ("/L/A/N", .library(path: "A/N")),
         ("/L/Beho\u{308}rden/Gebu\u{308}hr #1%20?.pdf", .folder(umlaut.id, path: "Geb\u{FC}hr #1%20?.pdf")),
     ]
     for (path, location) in pairs {
         #expect(roots.location(of: URL(filePath: path), folders: folders) == location)
         #expect(roots.url(for: location, folders: folders)?.path(percentEncoded: false) == path)
     }
+    // Nobody files a document there, and the inbox is without its subfolders.
+    for path in ["/L/_Inbox", "/L/_Inbox/deeper/x.pdf"] { #expect(roots.location(of: URL(filePath: path), folders: folders) == nil) }
     guard case .folder(_, let path) = roots.location(of: URL(filePath: pairs.last!.0), folders: folders) else { Issue.record(); return }
     #expect(path.unicodeScalars.contains("\u{FC}"))
 }

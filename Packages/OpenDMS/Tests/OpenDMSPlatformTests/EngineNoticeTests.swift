@@ -305,6 +305,25 @@ private struct MovesWait: FileStore {
     #expect(try scene.document("Scan 1.pdf").state == .review && model.requests.count == 2)
 }
 
+/// It waits after a failure, and the user does not want to wait.
+@Test func readsAFailedDocumentAgainAtOnceIfTheUserSaysSo() async throws {
+    let library = try TestLibrary()
+    let recognizer = PlainTextRecognizer { _, _ in throw TextRecognitionError.failed }
+    let scene = library.scene(recognizer: recognizer)
+    for number in 1...2 { try library.addFile("_Inbox/\(number).pdf", letter(number)) }
+    try await scene.start()
+    try await scene.advance(by: 5)
+    #expect(recognizer.names == ["1.pdf", "2.pdf"])
+    // As "process again" does.
+    try library.store.setAttempts(0, for: try scene.document("2.pdf").id)
+    await scene.engine.storeChanged()
+    try await scene.rest()
+    #expect(recognizer.names == ["1.pdf", "2.pdf", "2.pdf"])
+    await scene.engine.storeChanged()
+    try await scene.rest()
+    #expect(recognizer.names.count == 3)
+}
+
 /// Unlike `processNow`, it neither asks a missing model again nor works with low power.
 @Test func storeChangedKeepsAllPauses() async throws {
     let library = try TestLibrary(), model = ModelStub(), saving = Mutex(false)

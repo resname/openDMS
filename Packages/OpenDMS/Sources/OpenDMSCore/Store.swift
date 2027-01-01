@@ -90,6 +90,7 @@ public protocol Store: Sendable {
     ///
     /// - Returns: How often the work has begun, this time included.
     func countAttempt(for id: DocumentID) throws -> Int
+    func attempts(for id: DocumentID) throws -> Int
     /// Lowers the count after an attempt that says nothing about the document, or after the document
     /// has changed. Does nothing if nothing was counted.
     func setAttempts(_ count: Int, for id: DocumentID) throws

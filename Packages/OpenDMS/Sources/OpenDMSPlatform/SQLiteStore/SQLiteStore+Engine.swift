@@ -9,9 +9,14 @@ extension SQLiteStore {
             try db.execute(
                 sql: "INSERT INTO attempt (document_id, count) VALUES (?, 1) ON CONFLICT (document_id) DO UPDATE SET count = count + 1",
                 arguments: [id.rawValue.uuidString])
-            return try Int.fetchOne(
-                db, sql: "SELECT count FROM attempt WHERE document_id = ?", arguments: [id.rawValue.uuidString]) ?? 1
+            return try Self.attempts(for: id, db)
         }
+    }
+
+    public func attempts(for id: DocumentID) throws -> Int { try read { try Self.attempts(for: id, $0) } }
+
+    private static func attempts(for id: DocumentID, _ db: Database) throws -> Int {
+        try Int.fetchOne(db, sql: "SELECT count FROM attempt WHERE document_id = ?", arguments: [id.rawValue.uuidString]) ?? 0
     }
 
     public func setAttempts(_ count: Int, for id: DocumentID) throws {

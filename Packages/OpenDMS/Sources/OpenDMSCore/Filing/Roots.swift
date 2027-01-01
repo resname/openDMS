@@ -22,11 +22,12 @@ public struct Roots: Sendable {
     }
 
     /// Names are composed. The longest configured folder around the item wins. `nil` for
-    /// everything outside library and inbox, and for the two folders themselves.
+    /// everything outside library and inbox, for the two folders themselves, and for subfolders of the
+    /// inbox with everything in them, wherever the inbox is.
     public func location(of url: URL, folders: [Folder]) -> Location? {
         guard let path = RelativePath(absolute: url) else { return nil }
-        if let inbox = RelativePath(absolute: inbox), let name = path.rest(after: inbox), name.names.count == 1 {
-            return .inbox(name: name.text)
+        if let inbox = RelativePath(absolute: inbox), let name = path.rest(after: inbox) {
+            return name.names.count == 1 ? .inbox(name: name.text) : nil
         }
         guard let library = RelativePath(absolute: library), let path = path.rest(after: library), !path.names.isEmpty
         else { return nil }

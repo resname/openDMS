@@ -39,6 +39,8 @@ public actor Engine {
     private var modelProblem: ClassifierProblem?
     /// How often something failed in a row.
     private var failures: [Alarms.Name: Int] = [:]
+    /// Documents that wait for their next attempt.
+    private var failed: Set<DocumentID> = []
     private(set) var currentStatus = EngineStatus.idle
 
     public init(_ parts: EngineParts) {
@@ -116,8 +118,12 @@ public actor Engine {
 
     /// To be called after the user has settled something in the store, such as a folder or a document that
     /// has to be read again. Looks for the folders and into the inbox at once. Unlike `processNow`, it
-    /// ends no pause.
+    /// ends no pause, except that of a failed document whose attempts somebody has set back to 0.
     public func storeChanged() {
+        for id in failed where (try? parts.store.attempts(for: id)) == 0 {
+            failed.remove(id)
+            alarms.cancel(.document(id))
+        }
         (mustCheckFolders, mustScan) = (true, true)
         wakeUp()
     }
@@ -412,6 +418,7 @@ public actor Engine {
         }
         // Until the next scan, nobody knows what is there now.
         findings.ready[id] = nil
+        failed.remove(id)
         switch outcome {
         case .filed, .review:
             // It does not wait for another app anymore.
@@ -432,6 +439,7 @@ public actor Engine {
         case .failed(let attempts, _):
             // Its file could be read, so it waits for nobody.
             failures[.document(id)] = nil
+            failed.insert(id)
             setAlarm(.document(id), RetrySchedule.delay(afterFailures: attempts))
         case .moveUnfinished:
             mustRecover = true

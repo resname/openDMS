@@ -212,6 +212,22 @@ func readsAnEditedDocumentAgain(atomically: Bool) async throws {
     #expect(try await scene.engine.notices() == [])
 }
 
+/// The app does not look into subfolders of the inbox, so nobody has filed the document there.
+@Test func aSubfolderOfTheInboxIsNoPlaceForADocument() async throws {
+    let library = try TestLibrary(), model = ModelStub(), scene = library.scene(model: model)
+    model.setProblem(.notDownloaded)
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    try await scene.advance(by: 5)
+    try library.addFolder("_Inbox/later")
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "_Inbox/later/Scan 1.pdf")
+    try await scene.look()
+    #expect(try scene.document("Scan 1.pdf").state == .missing)
+    try library.moveByHand("_Inbox/later/Scan 1.pdf", to: "_Inbox/Scan 1.pdf")
+    try await scene.look()
+    #expect(try scene.document("Scan 1.pdf").state == .pending)
+}
+
 @Test func listsOtherFilesAndDamagedOnes() async throws {
     let library = try TestLibrary(), model = ModelStub(), scene = library.scene(model: model)
     try library.addFile("_Inbox/notes.txt", "text")

@@ -8,7 +8,8 @@ import Testing
 
 @Test func countsAttemptsUntilTheWorkIsDone() async throws {
     let library = try TestLibrary(), id = try await library.addDocument(state: .pending)
-    #expect(try library.store.countAttempt(for: id) == 1)
+    #expect(try library.store.attempts(for: id) == 0)
+    #expect(try library.store.countAttempt(for: id) == 1 && library.store.attempts(for: id) == 1)
     #expect(try library.reopenedStore().countAttempt(for: id) == 2)
     try library.store.setAttempts(1, for: id)
     #expect(try library.store.countAttempt(for: id) == 2)
