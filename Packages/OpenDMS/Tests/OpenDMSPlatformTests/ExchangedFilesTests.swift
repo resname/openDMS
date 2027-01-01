@@ -136,3 +136,172 @@ enum Attempt: CaseIterable, Sendable { case move, correct, confirm, changeTheTyp
     try library.expectConsistentIndex(library.store, [first.id, second.id])
     #expect(try library.store.documents(in: Set(DocumentState.allCases)).count == 2)
 }
+
+/// The engine has found out where the files of the inbox are, and waits.
+private func scan(_ library: TestLibrary) async throws {
+    let scene = library.scene(alone: { false })
+    try await scene.start()
+    for _ in 1...2 { try await scene.look() }
+    await scene.engine.stop()
+}
+
+enum Before: CaseIterable, Sendable { case nothing, correction, scan, unsettledMove }
+
+/// One document waits in the inbox, or its last move has to be checked first. The comparison does not look for
+/// its file, but must not give it to another document either.
+@Test(arguments: Before.allCases) func neverTakesTheFileOfADocumentThatIsNotCompared(before: Before) async throws {
+    let desk = try ReviewDesk(), library = desk.library, ids = try await desk.two(), one = ids[0], other = ids[1]
+    let contents = try Dictionary(uniqueKeysWithValues: ids.map { ($0, try desk.document($0).sha256) })
+    var store = library.store
+    if before == .unsettledMove {
+        store = try library.restartedStore()
+        try store.save(try desk.document(one))
+        try store.finishCheck(
+            of: try store.entriesToCheck().filter { $0.documentID == one }.map(\.id), notMoved: [], document: nil, folders: [])
+    } else {
+        // The user files it again in Finder, and the app has not seen that yet.
+        _ = try await desk.undoNewest(other)
+        let scan = try #require(library.roots.url(for: try desk.document(other).location, folders: []))
+        try FileManager.default.moveItem(at: scan, to: library.url.appending(path: "B/y.pdf"))
+    }
+    try desk.exchange("A/x.pdf", "B/y.pdf")
+    switch before {
+    case .nothing, .unsettledMove: break
+    case .correction: try await desk.expectNoMove(FilingError.fileOfAnotherDocument) { try await desk.correct(one, in: library.b) }
+    case .scan: try await scan(library)
+    }
+    let librarian = ReviewDesk(library, store: store).librarian
+    #expect(try await librarian.compare().moved == [one])
+    #expect(try desk.document(one).sha256 == contents[one])
+    // Then the other one is looked for as well.
+    if before == .unsettledMove { _ = try await library.services(store: store).recovery.run() } else { try await scan(library) }
+    _ = try await librarian.compare()
+    try desk.expectOwnFiles(ids, contents)
+}
+
+/// Its own file is gone, and the one in its place is from the inbox.
+@Test func waitsIfTheFileCanBeFromTheInbox() async throws {
+    let desk = try ReviewDesk(), library = desk.library
+    let gone = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: letter(1), state: .filed)
+    let waiting = try await desk.scan("Scan 2.pdf", 2), before = try desk.document(gone)
+    try FileManager.default.removeItem(at: library.url.appending(path: "A/x.pdf"))
+    try library.moveByHand("_Inbox/Scan 2.pdf", to: "A/x.pdf")
+    try desk.renew("A/x.pdf")
+    #expect(try await desk.librarian.compare() == ComparisonReport(unchecked: [gone]))
+    #expect(try desk.document(gone) == before)
+    try await scan(library)
+    #expect(try await desk.librarian.compare() == ComparisonReport(missing: [gone], returned: [waiting]))
+    try library.expectConsistentIndex(desk.store, [waiting])
+}
+
+/// Here the file in the inbox is still there. So the user has saved its content under the name of the other one.
+@Test func takesACopyOfAFileInTheInbox() async throws {
+    let desk = try ReviewDesk(), library = desk.library
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: letter(1), state: .filed)
+    let waiting = try await desk.scan("Scan 2.pdf", 2)
+    try Data(letter(2).utf8).write(to: library.url.appending(path: "A/x.pdf"), options: .atomic)
+    #expect(try await desk.librarian.compare() == ComparisonReport(changed: [id]))
+    try library.expectConsistentIndex(desk.store, [id, waiting])
+}
+
+/// The index was built again, and nobody has read the file since. Unknown is not different.
+@Test(arguments: [false, true]) func takesADuplicateWithoutAChecksum(isOtherNew: Bool) async throws {
+    let desk = try ReviewDesk(), library = desk.library
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: "same", state: .filed)
+    let other = try await library.addDocument(at: .folder(library.b.id, path: "y.pdf"), content: "same", state: .filed)
+    try desk.change(id) { ($0.sha256, $0.modified) = (nil, nil) }
+    try desk.renew("A/x.pdf")
+    if isOtherNew { try desk.renew("B/y.pdf") }
+    #expect(try await desk.librarian.compare().unchecked.isEmpty)
+    try library.expectConsistentIndex(desk.store, [id, other])
+    #expect(try await desk.correct(id, in: library.b).state == .filed)
+}
+
+/// Also if the user gives the file a new name, or if it was away for a while.
+@Test(arguments: [false, true], [false, true]) func aRenamedScanWithANewIDIsTheSame(isLeft: Bool, wasAway: Bool) async throws {
+    let library = try TestLibrary(), model = ModelStub(), scene = library.scene(model: model, alone: { false })
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    try await scene.advance(by: 5)
+    let desk = ReviewDesk(library)
+    if isLeft { try await desk.review.leaveInInbox(try scene.document("Scan 1.pdf").id) }
+    let before = try scene.document("Scan 1.pdf")
+    try desk.renew("_Inbox/Scan 1.pdf")
+    let kept = library.root.appending(path: "kept.pdf")
+    try FileManager.default.moveItem(at: library.inbox.appending(path: "Scan 1.pdf"), to: kept)
+    if wasAway {
+        for _ in 1...2 { try await scene.look() }
+        #expect(try desk.document(before.id).state == .missing)
+    }
+    try FileManager.default.moveItem(at: kept, to: library.inbox.appending(path: "Other.pdf"))
+    for _ in 1...3 { try await scene.look() }
+    let after = try scene.document("Scan 1.pdf")
+    #expect(after.id == before.id && after.location == .inbox(name: "Other.pdf") && after.sha256 == before.sha256)
+    #expect(try library.store.documents(in: Set(DocumentState.allCases)).count == 1)
+    if wasAway {
+        // It is read again, but the decision of the user holds.
+        #expect(after.state == .review && after.reasons.contains(.returnedByUndo) == isLeft)
+    } else {
+        #expect(after.state == before.state && after.reasons == before.reasons && model.requests.count == 1)
+    }
+    try library.expectConsistentIndex(library.store, [after.id])
+}
+
+/// Nobody can say which one it is.
+@Test func takesNoneOfTwoScansThatAreGone() async throws {
+    let library = try TestLibrary(), scene = library.scene(alone: { false })
+    for name in ["Scan 1.pdf", "Scan 2.pdf"] { try library.addFile("_Inbox/\(name)", letter()) }
+    try await scene.start()
+    try await scene.advance(by: 5)
+    for name in ["Scan 1.pdf", "Scan 2.pdf"] { try FileManager.default.removeItem(at: library.inbox.appending(path: name)) }
+    for _ in 1...2 { try await scene.look() }
+    try library.addFile("_Inbox/Other.pdf", letter())
+    for _ in 1...2 { try await scene.look() }
+    #expect(try scene.document("Other.pdf").state == .review)
+    #expect(try library.store.documents(in: [.missing]).count == 2)
+}
+
+/// Each file needs an entry of its own.
+@Test func twoCopiesOfAScanThatIsGoneAreTwoDocuments() async throws {
+    let library = try TestLibrary(), scene = library.scene(alone: { false })
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    try await scene.advance(by: 5)
+    let gone = try scene.document("Scan 1.pdf").id
+    try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
+    for _ in 1...2 { try await scene.look() }
+    for name in ["Copy 1.pdf", "Copy 2.pdf"] { try library.addFile("_Inbox/\(name)", letter()) }
+    for _ in 1...2 { try await scene.look() }
+    let documents = try library.store.documents(in: [.review])
+    // The second one does not take the entry away from the first one.
+    #expect(documents.first { $0.location == .inbox(name: "Copy 1.pdf") }?.id == gone)
+    #expect(Set(documents.map(\.location)) == [.inbox(name: "Copy 1.pdf"), .inbox(name: "Copy 2.pdf")])
+    try library.expectConsistentIndex(library.store, documents.map(\.id))
+}
+
+/// Only a file that is nowhere can be the new one.
+@Test func aNewScanOfTheSameSizeDoesNotHideWhereAnotherOneIs() async throws {
+    let library = try TestLibrary(), scene = library.scene(alone: { false })
+    try library.addFile("_Inbox/Scan 1.pdf", letter(1))
+    try await scene.start()
+    try await scene.advance(by: 5)
+    try library.moveByHand("_Inbox/Scan 1.pdf", to: "A/Scan 1.pdf")
+    try library.addFile("_Inbox/Scan 2.pdf", letter(2))
+    // The new one can still change for 5 seconds.
+    await scene.engine.triggered(.fileEvent)
+    try await scene.rest()
+    #expect(try scene.document("Scan 1.pdf").state == .filed)
+}
+
+/// Two scans of the same paper, and nobody has read them since the index was built again.
+@Test func takesTwoFilesWithNewIDsAndUnknownContent() async throws {
+    let desk = try ReviewDesk(), library = desk.library
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: "same", state: .filed)
+    let other = try await library.addDocument(at: .folder(library.b.id, path: "y.pdf"), content: "same", state: .filed)
+    for (id, path) in [(id, "A/x.pdf"), (other, "B/y.pdf")] {
+        try desk.change(id) { ($0.sha256, $0.modified) = (nil, nil) }
+        try desk.renew(path)
+    }
+    #expect(try await desk.librarian.compare().unchecked.isEmpty)
+    try library.expectConsistentIndex(desk.store, [id, other])
+}

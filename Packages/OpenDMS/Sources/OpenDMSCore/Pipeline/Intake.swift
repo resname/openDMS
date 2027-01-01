@@ -66,7 +66,8 @@ struct Intake: Sendable {
         IntakePass(
             store: store, finder: FileFinder(files: files, store: store, roots: roots), roots: roots, now: now(),
             checksums: checksums, folders: try store.folders(), planned: Set(try store.plannedEntries().compactMap(\.documentID)),
-            inInbox: try store.documents(in: Set(DocumentState.allCases).subtracting([.filed, .missing])).filter(\.location.isInInbox))
+            inInbox: try store.documents(in: Set(DocumentState.allCases).subtracting([.filed, .missing])).filter(\.location.isInInbox),
+            gone: try store.documents(in: [.missing]).filter(\.location.isInInbox))
     }
 
     /// Finds out whether files that nobody will read again were edited. Not inside `Filer.exclusively`,
@@ -79,6 +80,7 @@ struct Intake: Sendable {
         checksums = checksums.filter { isSame($0, $1.file) }
         held = held.filter { isSame($0, $1.file) }
         let documents = try store.documents(in: [.pending, .review, .leftInInbox]).filter(\.location.isInInbox)
+        let gone = try store.documents(in: [.missing]).filter(\.location.isInInbox)
         let unknown = try ready.filter { entry in
             guard checksums[entry.url] == nil else { return false }
             let owner = try store.document(fileID: entry.fileID), place = Location.inbox(name: entry.composedName)
@@ -86,8 +88,8 @@ struct Intake: Sendable {
                 $0.state != .pending && $0.sha256 != nil && $0.size == entry.size
             }
             // Nobody knows its ID, so it can also be the file of another one.
-            let canBeAnother = owner == nil
-                && documents.contains { $0.location != place && $0.sha256 != nil && $0.size == entry.size }
+            let canBeAnother = owner == nil && (documents.filter { $0.location != place } + gone)
+                .contains { $0.sha256 != nil && $0.size == entry.size }
             return canBeEdited == true || canBeAnother
         }
         func next(_ entry: FileEntry) -> TimeInterval { held[entry.url]?.next ?? -.infinity }
@@ -130,11 +132,15 @@ struct IntakePass {
     let planned: Set<DocumentID>
     /// Without missing ones.
     var inInbox: [Document]
+    /// The missing ones that were in the inbox.
+    var gone: [Document]
+    /// Sizes of new files that can still change. Only the next scan can compare their content.
+    private var unsettledSizes: Set<Int64> = []
     private var findings = Intake.Findings()
 
     init(
         store: any Store, finder: FileFinder, roots: Roots, now: Date, checksums: [URL: String], folders: [Folder],
-        planned: Set<DocumentID>, inInbox: [Document]
+        planned: Set<DocumentID>, inInbox: [Document], gone: [Document]
     ) {
         self.store = store
         self.finder = finder
@@ -144,6 +150,7 @@ struct IntakePass {
         self.folders = folders
         self.planned = planned
         self.inInbox = inInbox
+        self.gone = gone
     }
 
     mutating func run(_ scan: ScanResult) throws -> Intake.Findings {
@@ -163,6 +170,7 @@ struct IntakePass {
                 }
             }
         }
+        unsettledSizes = Set(strangers.filter { $0[0].condition == .notYet }.map { $0[0].entry.size })
         for group in strangers { try trying(group) { try $0.takeStranger(group) } }
         try dropMissing(present: Set(items.map(\.entry.composedName) + scan.unreadable.map(finder.composedName)))
         return findings
@@ -246,6 +254,7 @@ struct IntakePass {
             guard try finder.entry(at: entry.url) == entry else { return }
             try store.save(document)
             inInbox.removeAll { $0.id == document.id }
+            gone.removeAll { $0.id == document.id }
             if document.location.isInInbox { inInbox.append(document) }
         }
         if item.condition == .ready, document.state == .pending { findings.ready[document.id] = entry }
@@ -289,16 +298,19 @@ struct IntakePass {
         try apply(item, to: document, from: nil)
     }
 
-    /// The document whose own file is gone, and whose content is in this one under another name. Files can have
-    /// new IDs and exchanged names, and then the one in the place of a document is not its own.
+    /// The only document whose own file is gone, and whose content is in this one under another name. Files can
+    /// have new IDs and exchanged names, and then the one in the place of a document is not its own.
+    ///
+    /// It can have been missing for a while. Then the user has put it back, and what was decided about it holds.
     private func document(withContentOf file: FileEntry) throws -> Document? {
         guard let sha256 = checksums[file.url] else { return nil }
-        let same = inInbox.filter { $0.sha256 == sha256 && $0.size == file.size }
-        guard !same.contains(where: { $0.location == .inbox(name: file.composedName) }),
-              let owner = same.first(where: { !planned.contains($0.id) && !$0.reasons.contains(.fileReplaced) }),
-              try finder.file(withID: owner.fileID) == nil
-        else { return nil }
-        return owner
+        func isSame(_ document: Document) -> Bool { document.sha256 == sha256 && document.size == file.size }
+        if inInbox.contains(where: { isSame($0) && $0.location == .inbox(name: file.composedName) }) { return nil }
+        let owners = try (inInbox + gone).filter {
+            try isSame($0) && !planned.contains($0.id) && !$0.reasons.contains(.fileReplaced)
+                && finder.file(withID: $0.fileID) == nil
+        }
+        return owners.count == 1 ? owners[0] : nil
     }
 
     /// An app has saved the document into a new file, iCloud has given it a new ID, or it is the next
@@ -330,7 +342,10 @@ struct IntakePass {
             do {
                 guard try finder.entry(at: url) == nil else { continue }
                 // Throws if it is not certain that it is gone.
-                try follow(document, to: try finder.file(withID: document.fileID))
+                let file = try finder.file(withID: document.fileID)
+                // Perhaps it only has another name and a new ID.
+                if file == nil, document.sha256 != nil, unsettledSizes.contains(document.size) { continue }
+                try follow(document, to: file)
             } catch is FileStoreError {
                 findings.lost.append(url)
             }

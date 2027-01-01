@@ -228,8 +228,14 @@ enum Moment: CaseIterable, Sendable { case recognizing, asking, moving }
     #expect(try office.scene.document("moved.pdf").location == .folder(library.b.id, path: "by hand.pdf"))
     #expect(try office.scene.document("renamed.pdf").state == .leftInInbox)
     #expect(try office.scene.document("renamed.pdf").location == .inbox(name: "other.pdf"))
-    let again = try await office.add("again.pdf", 0)
-    #expect(again.state == .review && !again.reasons.contains { if case .duplicate = $0 { true } else { false } })
+    // Exactly the same content is the document that was gone, not a second one.
+    let gone = try office.scene.document("gone.pdf").id
+    try library.addFile("_Inbox/again.pdf", letter(0))
+    try await office.scene.look()
+    let again = try office.scene.document("gone.pdf")
+    #expect(again.id == gone && again.location == .inbox(name: "again.pdf") && again.state == .review)
+    #expect(!again.reasons.contains { if case .duplicate = $0 { true } else { false } })
+    #expect(try office.store.documents(in: Set(DocumentState.allCases)).count == 3)
 }
 
 /// The app never looks there, and it is not the library either, wherever the inbox is.

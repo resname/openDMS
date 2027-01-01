@@ -226,7 +226,7 @@ Files are read through `NSFileCoordinator`, so the app does not read while iClou
 **Which document a file is. [Call]** The file ID counts first, then the place.
 
 - A file that was renamed in the inbox keeps its entry. So does one that an app has saved into a new file with the same name.
-- A new file ID with exactly the content of a document in the inbox whose own file is gone is that document, also under another name. So two files with new IDs and exchanged names keep their documents.
+- A new file ID with exactly the content of a document in the inbox whose own file is gone is that document, also under another name, and also if it was already marked as missing. So two files with new IDs and exchanged names keep their documents, and a document left in the inbox stays left. If more than one document fits, the file gets an entry of its own.
 - A document in review is read again if its content has changed. What only the user can settle, for example that it was returned by undo, stays, and it is never filed automatically.
 - A document that the user has left in the inbox stays as it is when an app saves it with the same content. If its content has changed, it is read again and goes to review, like one that was returned.
 - A filed document that the user moves back into the inbox by hand goes to review, like after an undo.
@@ -421,7 +421,8 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 - **Recognized** means: the file ID at the place in the index, then the file ID with the same content, then the same content at that place, then a new file at that place if the old one is nowhere, then the same content anywhere, then the file ID alone. An edited file that was moved and has a new ID as well cannot be recognized.
 - **Edited** documents keep their place, date, sender and title. Their text is removed in the same step, so that no search shows words that are gone, and read again from files that are on the Mac. The same happens if a move finds the edit first. Another size or another date of the last change leads to one look at the content, and only other content counts as an edit. If the content is only in iCloud, a new date alone changes nothing, and nothing is downloaded: the app looks when the file is here.
 - **Missing** means: two complete searches found nothing that could be the document. The trash counts as missing, and so does a subfolder of the inbox, because nobody looks for documents there. If the file comes back, its ID brings the document back. If a folder cannot be read, or if the user has not settled where a folder is, its documents keep their state.
-- **In doubt, nothing changes.** This is the case if two files could be the document, or if two documents have a claim to one file. The next comparison looks again.
+- **In doubt, nothing changes.** This is the case if two files could be the document, or if two documents have a claim to one file. A document in the inbox, or one whose last move is not settled, has such a claim as long as its own file is nowhere. The next comparison looks again.
+- **A copy of a filed document** in the place of another one is not taken for it if that one is known to have other content. If its checksum is not known and the size fits, the file in its place counts as its own, unless the other document is without a file.
 - A document whose file is back in the inbox is left to the inbox.
 
 **One Mac.** Only one Mac may process an inbox. Two would compete for the same files. Setup says so.

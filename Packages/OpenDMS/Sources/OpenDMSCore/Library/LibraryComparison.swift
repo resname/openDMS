@@ -34,7 +34,7 @@ struct LibraryComparison {
     /// Those that are compared, in the order of the index.
     private var documents: [Document] = []
     /// The others, by their file ID. Their files cannot belong to one that is compared.
-    private var others: [UInt64: [Document]] = [:]
+    private var others: [UInt64: [Document]] = [:], othersBySize: [Int64: [Document]] = [:]
     private var folders: [Folder] = []
     /// The file ID of every document, as the index had it, and the other way round.
     private var knownIDs: [DocumentID: UInt64] = [:], owners: [UInt64: [DocumentID]] = [:]
@@ -73,6 +73,7 @@ struct LibraryComparison {
 
         open = Set(documents.map(\.id))
         documentsBySize = Dictionary(grouping: documents, by: \.size)
+        othersBySize = Dictionary(grouping: others.values.joined(), by: \.size)
         documentsByPlace = Dictionary(grouping: documents.filter { $0.state != .missing }) { place(of: $0) ?? "" }
         try await takeFilesInPlace()
         try await takeFilesWithIDAndContent()
@@ -176,11 +177,20 @@ struct LibraryComparison {
         return false
     }
 
-    /// True if another document has this content, or an open one could have it.
+    /// True if this content belongs to another document, or if one without a file could have it.
     private mutating func isContentOfAnother(_ file: File, than document: Document) async throws -> Bool {
+        // Nobody knows the content of this document, and the size fits. Unknown is not different, so only a
+        // document that is certainly the one without its file comes first.
+        let canBeItsOwn = document.sha256 == nil && document.size == file.entry.size
         for other in documentsBySize[file.entry.size, default: []] where other.id != document.id {
+            let content = try await content(of: file, comparedTo: other), isOpen = open.contains(other.id)
+            if content == .same ? isOpen || !canBeItsOwn : isOpen && !canBeItsOwn && content != .different { return true }
+        }
+        // Nobody looks for the files of those that are not compared. If one of them has no file anywhere, this
+        // can be it: the user has moved it out of the inbox, and no scan has seen that yet.
+        for other in othersBySize[file.entry.size, default: []] where isNowhere(other) {
             let content = try await content(of: file, comparedTo: other)
-            if content == .same || (content != .different && open.contains(other.id)) { return true }
+            if content == .same || !canBeItsOwn && content != .different { return true }
         }
         return false
     }
