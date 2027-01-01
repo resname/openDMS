@@ -306,3 +306,32 @@ enum Before: CaseIterable, Sendable { case nothing, correction, scan, unsettledM
     #expect(try await desk.librarian.compare().unchecked.isEmpty)
     try library.expectConsistentIndex(desk.store, [id, other])
 }
+
+/// A scan that went before anybody read it. Nobody knows its content, so it can never claim a file, whatever
+/// the size says.
+@Test func neverWaitsForAMissingScanThatNobodyHasRead() async throws {
+    let desk = try ReviewDesk(), library = desk.library
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: letter(1), state: .filed)
+    let gone = try await desk.scan("Scan 2.pdf", 2)
+    try desk.change(gone) { ($0.state, $0.sha256, $0.modified) = (.missing, nil, nil) }
+    try FileManager.default.removeItem(at: library.url.appending(path: "_Inbox/Scan 2.pdf"))
+    try Data(letter(3).utf8).write(to: library.url.appending(path: "A/x.pdf"), options: .atomic)
+    let report = try await desk.librarian.compare()
+    #expect(report.changed == [id] && report.unchecked.isEmpty)
+    try library.expectConsistentIndex(desk.store, [id])
+    #expect(try desk.document(gone).state == .missing)
+}
+
+/// The search finds the old text until then, whatever size the new content has.
+@Test(arguments: [letter(2), "longer than before: \(letter(2))"])
+func saysThatAnEditedFileCannotBeRead(content: String) async throws {
+    let desk = try ReviewDesk(), library = desk.library
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), content: letter(1), state: .filed)
+    let first = try await desk.librarian.compare()
+    #expect(first == ComparisonReport())
+    try Data(content.utf8).write(to: library.url.appending(path: "A/x.pdf"))
+    library.files.state.withLock { _ = $0.held.insert("x.pdf") }
+    #expect(try await desk.librarian.compare() == ComparisonReport(unchecked: [id]))
+    library.files.state.withLock { $0.held = [] }
+    #expect(try await desk.librarian.compare() == ComparisonReport(changed: [id]))
+}

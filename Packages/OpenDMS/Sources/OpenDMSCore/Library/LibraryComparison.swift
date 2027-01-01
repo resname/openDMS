@@ -182,7 +182,7 @@ struct LibraryComparison {
         // Nobody knows the content of this document, and the size fits. Unknown is not different, so only a
         // document that is certainly the one without its file comes first.
         let canBeItsOwn = document.sha256 == nil && document.size == file.entry.size
-        for other in documentsBySize[file.entry.size, default: []] where other.id != document.id {
+        for other in documentsBySize[file.entry.size, default: []] where other.id != document.id && !isGoneUnread(other) {
             let content = try await content(of: file, comparedTo: other), isOpen = open.contains(other.id)
             if content == .same ? isOpen || !canBeItsOwn : isOpen && !canBeItsOwn && content != .different { return true }
         }
@@ -193,6 +193,12 @@ struct LibraryComparison {
             if content == .same || !canBeItsOwn && content != .different { return true }
         }
         return false
+    }
+
+    /// Most often a scan that disappeared before anybody read it. Without its content, no later step can give it a
+    /// file with another ID, so waiting for it would never end.
+    private func isGoneUnread(_ document: Document) -> Bool {
+        document.state == .missing && document.sha256 == nil && failedMoves[document.id, default: []].isEmpty
     }
 
     private func isIDOfAnother(_ file: File, than document: Document) -> Bool {
@@ -224,7 +230,7 @@ struct LibraryComparison {
             } else {
                 // It can be read later.
                 try await take(file, for: document)
-                if hasSameSize, document.state != .missing, !report.unchecked.contains(document.id) {
+                if document.state != .missing, !report.unchecked.contains(document.id) {
                     report.unchecked.append(document.id)
                 }
             }
