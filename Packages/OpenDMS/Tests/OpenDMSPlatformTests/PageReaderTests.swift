@@ -248,6 +248,21 @@ func readsColumnsOfShortAmounts(type: (size: Double, digits: Int), offset: Doubl
     #expect(hits * 10 >= amounts.count * 9, "\(hits) of \(amounts.count)")
 }
 
+/// Amounts such as "11,11" are only strokes, but they belong to the others.
+@Test func readsAmountsOfStrokes() async throws {
+    let amounts = (0..<65).map { row in "\((row * 7) % 90 + 10),\(String(format: "%02d", (row * 29 + 7) % 100))" }
+    let image = try page(CGSize(width: 3024, height: 4032)) { sheet in
+        for (row, amount) in amounts.enumerated() {
+            let y = 250 + Double(row) * 54
+            sheet.write("Artikel Nummer \(1000 + row * 7)", size: 36, x: 1000, y: y)
+            sheet.write(amount, size: 36, right: 2126, y: y)
+        }
+    }
+    let found = Set(try await PageReader().read(image).text.split(whereSeparator: \.isWhitespace).map(String.init))
+    let hits = amounts.count { found.contains($0) }
+    #expect(hits * 10 >= amounts.count * 9, "\(hits) of \(amounts.count)")
+}
+
 /// The general terms beside a letter must not run into its sentences.
 @Test func keepsSmallPrintBesideALetterTogether() async throws {
     let image = try page { sheet in

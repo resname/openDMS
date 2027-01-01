@@ -35,7 +35,7 @@ struct PageReader {
     func read(_ image: CVPixelBuffer) async throws -> (text: String, isComplete: Bool) {
         let page = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
         let first = try await lines(in: page, of: image, page)
-        let found = WrittenLines.find(in: image), written = found.filter { !$0.isStrokes }
+        let written = WrittenLines.find(in: image)
         let missing = Self.missing(in: written, readAs: first, longSide: max(page.width, page.height))
 
         var read = first
@@ -52,9 +52,9 @@ struct PageReader {
             read = Self.replace(read, with: new, slope: WrittenLines.slope(of: written))
         }
         // Shorter pieces do not count, because they can be anything.
-        let certain = written.filter { $0.isFlat && !$0.isShort }
+        let certain = written.filter { $0.isFlat && !$0.isShort && !$0.isStrokes }
         let lost = certain.count { line in !read.contains { $0.covers(line) } }
-        let isComplete = read.isEmpty ? found.allSatisfy(\.isShort) : lost < 3 || lost * 100 < certain.count * 15
+        let isComplete = read.isEmpty ? written.allSatisfy(\.isShort) : lost < 3 || lost * 100 < certain.count * 15
         return (read.map(\.text).joined(separator: "\n"), isComplete)
     }
 
@@ -70,9 +70,12 @@ struct PageReader {
         }
         guard isMissing.contains(true) else { return [] }
         return blocks(of: written).flatMap { block -> [WrittenLines.Line] in
-            // Short pieces without a line near them are dirt.
-            guard block.contains(where: { !written[$0].isShort }) else { return [] }
-            let missing = block.filter { isMissing[$0] }
+            // Short pieces without a line near them are dirt. An amount such as "11,11" is only
+            // strokes, but the other lines of its block are not.
+            guard block.contains(where: { !written[$0].isShort }),
+                  block.count(where: { written[$0].isStrokes }) * 2 < block.count
+            else { return [] }
+            let missing = block.filter { isMissing[$0] && !written[$0].isStrokes }
             return (missing.count * 10 >= block.count ? block : missing).map { written[$0] }
         }
     }
