@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Remembers which file is being parsed, so that one that crashes the parser does not end the app at every
 /// start. After three attempts without an end, such a file counts as damaged and is not parsed anymore,
@@ -14,7 +13,7 @@ struct CarefulProbe: ReadabilityProbe {
     func opens(_ url: URL, as kind: FileKind, beforeParsing: @Sendable () throws -> Void) async throws -> Bool {
         guard let file = try files.entry(at: url) else { throw FileStoreError.notFound }
         if try store.openings(of: file) >= Self.maximumAttempts { return false }
-        let isNoted = Mutex(false)
+        let isNoted = Locked(false)
         // Earlier attempts do not matter anymore once one has come to an end.
         func end() throws { if isNoted.withLock({ $0 }) { try store.forgetOpenings(of: file) } }
         let opens: Bool

@@ -108,7 +108,11 @@ func anotherModelWorksAfterOneThatNeverAnswers(atOnce: Bool) async throws {
     try await scene.advance(by: 5)
     #expect(other.requests.count == 2 && model.requests.count == 1)
     gate.open()
-    try await until("all are done") { try library.store.documents(in: [.review]).count == 3 }
+    try await until("all are done") {
+        // The first one waits for its next attempt.
+        scene.time.advance(by: 60)
+        return try library.store.documents(in: [.review]).count == 3
+    }
 }
 
 /// Every one of them keeps a thread and memory for ever.
@@ -126,7 +130,10 @@ func anotherModelWorksAfterOneThatNeverAnswers(atOnce: Bool) async throws {
     #expect(recognizer.names.count == 2)
     #expect(try await scene.engine.notices().count == 2)
     gate.open()
-    try await until("all are done") { try library.store.documents(in: [.review]).count == 4 }
+    try await until("all are done") {
+        scene.time.advance(by: 60)
+        return try library.store.documents(in: [.review]).count == 4
+    }
 }
 
 /// While the Mac sleeps, nobody works.

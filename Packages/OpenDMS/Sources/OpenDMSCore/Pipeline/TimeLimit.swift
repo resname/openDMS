@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Ends work that takes too long, and stops waiting for work that does not end.
 struct TimeLimit: Sendable {
@@ -27,7 +26,7 @@ struct TimeLimit: Sendable {
             _ = await task.result
             race.finish(.over)
         }
-        let isLate = Mutex(false)
+        let isLate = Locked(false)
         @Sendable func cancel() {
             task.cancel()
             let end = uptime()
@@ -68,7 +67,7 @@ private final class Race: Sendable {
         var continuation: CheckedContinuation<Result, Never>?
         var timers: [Task<Void, Never>] = []
     }
-    private let state = Mutex(State())
+    private let state = Locked(State())
 
     /// Cancelled as soon as there is a result.
     func keep(_ timer: Task<Void, Never>) {
