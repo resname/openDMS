@@ -1,7 +1,19 @@
 import Foundation
 
+/// Why the store could not do something. It never says anything about the content.
+public enum StoreError: Error, Equatable {
+    /// The database cannot be read anymore, or something in it cannot. Keep it and build a new one.
+    case damaged
+    /// The disk is full. Nothing was changed.
+    case noSpace
+    /// It cannot be reached now, for example because another program uses it or it may not be read.
+    case unavailable(Int32)
+    /// It works, but does not take this value.
+    case refused(Int32)
+}
+
 /// The index and the journal. Every method is one transaction, and what it wrote is on the
-/// disk when it returns.
+/// disk when it returns. Methods throw `StoreError` if the database is the reason.
 public protocol Store: Sendable {
     /// Also those that the user took out of the list, because documents refer to them.
     func folders() throws -> [Folder]
@@ -72,6 +84,27 @@ public protocol Store: Sendable {
     /// The documents of `confirmedFilings` that have the most unusual words in common with the
     /// text. Best first.
     func similarFiled(to text: String, limit: Int) throws -> [DocumentID]
+
+    /// To be called before a document is processed, so that the count is there even if the work ends
+    /// the app. It is gone as soon as the document is saved in another state than `pending`.
+    ///
+    /// - Returns: How often the work has begun, this time included.
+    func countAttempt(for id: DocumentID) throws -> Int
+    /// Lowers the count after an attempt that says nothing about the document, or after the document
+    /// has changed. Does nothing if nothing was counted.
+    func setAttempts(_ count: Int, for id: DocumentID) throws
+
+    /// Remembers moves that the user has to hear about if they did not happen. To be called before
+    /// `Recovery` closes their entries, so that nothing is missed if the app ends in between.
+    func noteMoves(_ entries: [JournalID]) throws
+    /// Newest first, as the journal has them now.
+    func notedMoves() throws -> [JournalEntry]
+    func forgetMoves(_ entries: [JournalID]) throws
+
+    /// In the order in which they were saved.
+    func waitingFiles() throws -> [WaitingFile]
+    /// Replaces all of them.
+    func save(_ waitingFiles: [WaitingFile]) throws
 }
 
 public struct SearchHit: Equatable, Sendable {

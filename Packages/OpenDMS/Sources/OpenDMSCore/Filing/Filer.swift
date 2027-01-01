@@ -121,6 +121,8 @@ public actor Filer {
         // Filing or correcting it is how the user confirms a replaced file.
         let isConfirmed = trigger == .user && (kind == .filing || kind == .correction)
         let (file, sha256) = try await readFile(of: document, at: source, isConfirmed: isConfirmed, folders)
+        // The same content in another file can be another scan, and nobody has looked at it.
+        if trigger == .automatic, file.fileID != document.fileID { throw FilingError.contentChanged }
         if let repeated, document.reasons.contains(.fileReplaced), file.fileID != repeated.fileID, sha256 != repeated.sha256 {
             throw FilingError.fileNotConfirmed
         }

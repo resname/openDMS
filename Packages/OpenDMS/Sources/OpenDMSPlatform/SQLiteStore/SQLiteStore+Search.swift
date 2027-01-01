@@ -7,7 +7,7 @@ extension SQLiteStore {
     // MARK: Text and search
 
     public func saveText(_ pages: [PageText], for id: DocumentID) throws {
-        try database.write { db in
+        try write { db in
             try db.execute(sql: "DELETE FROM document_text WHERE document_id = ?", arguments: [id.rawValue.uuidString])
             for page in pages {
                 try Self.insert(into: "document_text", [
@@ -20,7 +20,7 @@ extension SQLiteStore {
     }
 
     public func text(of id: DocumentID) throws -> [PageText] {
-        try database.read { db in
+        try read { db in
             try Row.fetchAll(
                 db, sql: "SELECT * FROM document_text WHERE document_id = ? ORDER BY page",
                 arguments: [id.rawValue.uuidString]
@@ -29,6 +29,10 @@ extension SQLiteStore {
     }
 
     public func search(_ query: String, limit: Int) async throws -> [SearchHit] {
+        do { return try await find(query, limit) } catch { throw Self.publicError(error) }
+    }
+
+    private func find(_ query: String, _ limit: Int) async throws -> [SearchHit] {
         try await searches.read { db in
             let words = try WordFinder(db), parts = try SearchText.parts(of: query, words)
             guard !parts.isEmpty else { return [] }
@@ -81,7 +85,7 @@ extension SQLiteStore {
     // MARK: Learning
 
     public func save(_ suggestion: StoredSuggestion) throws {
-        try database.write { db in
+        try write { db in
             try Self.insert(into: "suggestion", [
                 "document_id": suggestion.documentID.rawValue.uuidString, "answer": try suggestion.suggestion.map(JSON.text),
                 "model_id": suggestion.modelID, "prompt_version": suggestion.promptVersion, "seconds": suggestion.seconds,
@@ -91,7 +95,7 @@ extension SQLiteStore {
     }
 
     public func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion? {
-        try database.read { db in
+        try read { db in
             try Row.fetchOne(
                 db, sql: "SELECT * FROM suggestion WHERE document_id = ? ORDER BY number DESC LIMIT 1",
                 arguments: [id.rawValue.uuidString]
@@ -106,7 +110,7 @@ extension SQLiteStore {
     }
 
     public func save(_ decision: Decision) throws {
-        try database.write { db in
+        try write { db in
             try Self.insert(into: "decision", [
                 "document_id": decision.documentID.rawValue.uuidString, "folder_id": decision.folderID.rawValue.uuidString,
                 "metadata": try JSON.text(decision.metadata), "folder_correct": decision.folderCorrect,
@@ -143,7 +147,7 @@ extension SQLiteStore {
         """
 
     public func decisions() throws -> [Decision] {
-        try database.read { db in
+        try read { db in
             try Row.fetchAll(
                 db, sql: "SELECT *, number IN (\(Self.counting)) AS counts FROM decision ORDER BY number"
             ).map { row in
@@ -159,7 +163,7 @@ extension SQLiteStore {
     }
 
     public func confirmedFilings() throws -> [ConfirmedFiling] {
-        try database.read { db in
+        try read { db in
             try Row.fetchAll(
                 db, sql: """
                     SELECT document_id, folder_id, metadata ->> '$.sender' AS sender,
@@ -177,7 +181,7 @@ extension SQLiteStore {
     }
 
     public func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
-        try database.read { db in
+        try read { db in
             // The beginning says what a document is about, and a long one must not take longer.
             var words = Set<String>()
             for word in try WordFinder(db).words(in: SearchText.prepared(String(text.prefix(10_000))))

@@ -229,7 +229,7 @@ func findsOtherWaysToWriteIt(written: String, query: String, found: String) asyn
     try store.save(StoredSuggestion(
         documentID: id, suggestion: nil, modelID: "m", promptVersion: "1", seconds: 1, createdAt: Date()))
     try await store.database.write { try $0.execute(sql: #"UPDATE suggestion SET answer = '{"metadata": "geheim"'"#) }
-    #expect(throws: SQLiteStore.Failure.unreadable(column: "answer")) { try store.latestSuggestion(for: id) }
+    #expect(throws: StoreError.damaged) { try store.latestSuggestion(for: id) }
 }
 
 /// Everything stays, and what was saved before the search existed is found.

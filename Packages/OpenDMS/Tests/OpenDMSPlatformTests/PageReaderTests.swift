@@ -52,7 +52,7 @@ private struct Layout: CustomTestStringConvertible {
 }
 
 /// Such as bank statements, small print and receipts. Vision alone finds 0 to 80 percent.
-@Test(arguments: [
+@Test(.usesVision, arguments: [
     Layout(columns: 1, rows: 110, type: 24), Layout(columns: 3, rows: 80, type: 28),
     Layout(columns: 2, rows: 80, type: 32), Layout(columns: 2, rows: 80, type: 28, degrees: 1.5),
     Layout(size: CGSize(width: 1333, height: 8000), columns: 1, rows: 155, type: 40),
@@ -79,7 +79,7 @@ private func readsSmallType(layout: Layout) async throws {
 }
 
 /// The long lines of a tilted page reach across the edges of the parts.
-@Test func joinsPartsOfATiltedPage() async throws {
+@Test(.usesVision) func joinsPartsOfATiltedPage() async throws {
     let lines = (1...90).map { row in
         "Posten \(row * 10 + 1000) kostet im Januar \(row * 10 + 2001) Euro und im Februar \(row * 10 + 3002) Euro, "
             + "danach im ganzen Jahr \(row * 10 + 4003) Euro und später noch \(row * 10 + 5004) Euro oder \(row * 10 + 6005) Euro"
@@ -93,7 +93,7 @@ private func readsSmallType(layout: Layout) async throws {
 }
 
 /// The usual bank statement: what it is on the left, the amount on the right.
-@Test(arguments: [0, 1.5])
+@Test(.usesVision, arguments: [0, 1.5])
 func keepsTheRowsOfATable(degrees: Double) async throws {
     let image = try page(degrees: degrees) { sheet in
         for row in 1...60 {
@@ -116,7 +116,7 @@ private final class Parts: Sendable {
 
 private let letter = (1...30).map { "Dies ist die Zeile \($0) eines ganz gewöhnlichen Briefes." }
 
-@Test func readsAnOrdinaryPageOnlyOnce() async throws {
+@Test(.usesVision) func readsAnOrdinaryPageOnlyOnce() async throws {
     let parts = Parts()
     let image = try page { sheet in
         for (row, line) in letter.enumerated() { sheet.write(line, size: 46, x: 250, y: 300 + Double(row) * 70) }
@@ -129,7 +129,7 @@ private let letter = (1...30).map { "Dies ist die Zeile \($0) eines ganz gewöhn
 }
 
 /// The rest of the page stays as it was read at first.
-@Test func readsOnlySmallPrintAgain() async throws {
+@Test(.usesVision) func readsOnlySmallPrintAgain() async throws {
     let parts = Parts()
     let image = try page { sheet in
         for (row, line) in letter.enumerated() { sheet.write(line, size: 46, x: 250, y: 300 + Double(row) * 70) }
@@ -144,13 +144,13 @@ private let letter = (1...30).map { "Dies ist die Zeile \($0) eines ganz gewöhn
 
 // MARK: What cannot be read
 
-@Test func saysThatAnEmptyPageIsComplete() async throws {
+@Test(.usesVision) func saysThatAnEmptyPageIsComplete() async throws {
     let read = try await PageReader().read(page { _ in })
     #expect(read.text.isEmpty && read.isComplete)
 }
 
 /// Looks like writing, but has no letters.
-@Test(arguments: [1, 2, 20])
+@Test(.usesVision, arguments: [1, 2, 20])
 func saysThatWritingWasNotRead(lines: Int) async throws {
     let image = try page { sheet in
         for line in 0..<lines {

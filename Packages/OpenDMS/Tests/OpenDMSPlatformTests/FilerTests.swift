@@ -648,3 +648,18 @@ private struct TestLibraryWithDeepInbox {
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
 }
+
+/// The same content in another file can be another scan. Only the user may file that.
+@Test func filesAloneOnlyTheFileThatWasRead() async throws {
+    let library = try TestLibrary(), id = try await library.addDocument(content: "the same", state: .pending)
+    let file = library.inbox.appending(path: "Scan 1.pdf"), filer = library.services().filer
+    try Data("the same".utf8).write(to: file, options: .atomic)
+    let before = library.checksums()
+    await #expect(throws: FilingError.contentChanged) {
+        try await filer.move(id, to: library.a.id, subfolder: nil, name: "a.pdf", kind: .filing, trigger: .automatic)
+    }
+    #expect(try library.store.journal(for: id).isEmpty)
+    _ = try await filer.move(id, to: library.a.id, subfolder: nil, name: "a.pdf", kind: .filing, trigger: .user)
+    #expect(library.checksums() == before)
+    try library.expectConsistentIndex(library.store, [id])
+}
