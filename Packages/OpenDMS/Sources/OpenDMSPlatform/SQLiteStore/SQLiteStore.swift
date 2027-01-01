@@ -13,6 +13,9 @@ public final class SQLiteStore: Store {
     }
 
     let database: DatabasePool
+    /// Of its own and only for searches, one after the other. However many there are, all others can
+    /// read and write meanwhile.
+    let searches: DatabaseQueue
     private let clock: @Sendable () -> Date
     private let bootSession: String?
 
@@ -41,6 +44,14 @@ public final class SQLiteStore: Store {
         // the entry of a move that happened. Only the one writing connection matters.
         try database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
         try Schema.migrator.migrate(database)
+        configuration.readonly = true
+        searches = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
+    }
+
+    /// For tests that remove the file afterwards.
+    func close() {
+        try? searches.close()
+        try? database.close()
     }
 
     // MARK: Folders
@@ -119,7 +130,13 @@ public final class SQLiteStore: Store {
             "filed_at": document.filedAt?.timeIntervalSinceReferenceDate,
         ]
         values.merge(columns(for: document.location, "location")) { $1 }
+        // Indexing a long text again takes time, and most changes are about the place.
+        let indexed = values.filter { ["id", "type", "sender", "title", "tags"].contains($0.key) }
+        let isUnchanged = try Row.fetchOne(
+            db, sql: "SELECT 1 FROM document WHERE \(indexed.keys.map { "\($0) IS :\($0)" }.joined(separator: " AND "))",
+            arguments: StatementArguments(indexed)) != nil
         try upsert(into: "document", values, db)
+        if !isUnchanged { try index(document.id, db) }
     }
 
     // MARK: Journal
@@ -256,7 +273,7 @@ public final class SQLiteStore: Store {
         ]
     }
 
-    private static func insert(
+    static func insert(
         into table: String, _ values: [String: (any DatabaseValueConvertible)?], _ db: Database, orElse conflict: String = ""
     ) throws {
         let names = values.keys.joined(separator: ", "), places = values.keys.map { ":" + $0 }.joined(separator: ", ")
@@ -273,12 +290,12 @@ public final class SQLiteStore: Store {
     }
 }
 
-private enum JSON {
+enum JSON {
     static func text(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
 }
 
 /// Reading a damaged row throws. The accessors of GRDB would end the app instead.
-private extension Row {
+extension Row {
     func optional<Value: DatabaseValueConvertible>(_ column: String) throws -> Value? {
         guard let value: DatabaseValue = self[column], !value.isNull else { return nil }
         guard let result = Value.fromDatabaseValue(value) else { throw SQLiteStore.Failure.unreadable(column: column) }
@@ -306,7 +323,10 @@ private extension Row {
     }
 
     func json<Value: Decodable>(_ column: String) throws -> Value {
-        try JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        // The error of the decoder can contain parts of the text.
+        guard let value = try? JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        else { throw SQLiteStore.Failure.unreadable(column: column) }
+        return value
     }
 
     func fileID() throws -> UInt64? { (try optional("file_id") as Int64?).map(UInt64.init(bitPattern:)) }

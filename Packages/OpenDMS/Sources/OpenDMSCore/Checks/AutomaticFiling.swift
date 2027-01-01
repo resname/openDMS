@@ -17,10 +17,15 @@ public enum AutomaticFiling {
     /// be somebody else, and another word for the same type is another type: the app then asks once
     /// more.
     public static func isSameKind(_ a: DocumentMetadata, _ b: DocumentMetadata) -> Bool {
-        guard let senderA = a.sender.flatMap(SenderMatcher.filingKey), let senderB = b.sender.flatMap(SenderMatcher.filingKey)
-        else { return false }
-        let type = SenderMatcher.normalize(a.documentType)
-        return senderA == senderB && !type.isEmpty && type == SenderMatcher.normalize(b.documentType)
+        guard let key = kind(sender: a.sender, type: a.documentType) else { return false }
+        return key == kind(sender: b.sender, type: b.documentType)
+    }
+
+    /// `nil` if the sender or the type says nothing. Then no other document is of the same kind.
+    static func kind(sender: String?, type: String) -> [String]? {
+        let type = SenderMatcher.normalize(type)
+        guard let sender = sender.flatMap(SenderMatcher.filingKey), !type.isEmpty else { return nil }
+        return [sender, type]
     }
 }
 

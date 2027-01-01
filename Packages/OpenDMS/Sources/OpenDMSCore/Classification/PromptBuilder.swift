@@ -7,7 +7,7 @@ public enum PromptBuilder {
     /// most likely word would only repeat itself, and the usual cause is an answer that never ends.
     static let secondTry = "\n\nYour last answer could not be used. Fill in every field, and keep every value short."
 
-    private static let maxExamples = 3
+    static let maxExamples = 3
 
     public static func instructions(folders: [FolderChoice], examples: [FilingExample]) -> String {
         let folderLines = folders
