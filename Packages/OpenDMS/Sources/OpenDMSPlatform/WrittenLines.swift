@@ -14,28 +14,17 @@ enum WrittenLines {
         /// only letters such as "n".
         var height: Double { parts.map { Double($0.area.height) }.sorted()[parts.count * 3 / 4] }
 
-        /// Whether the parts are about equally high, lie on a straight line, and are not only
-        /// strokes. Signatures, stamps, pictures, and the boxes of forms are not like that.
-        var isText: Bool {
-            // For example a comma at the end.
-            let height = height, exceptions = max(parts.count / 4, 1)
-            guard parts.count(where: \.isStrokes) * 2 < parts.count,
-                  parts.count(where: { $0.area.height < height / 2 }) <= exceptions
-            else { return false }
-            let x = parts.reduce(0) { $0 + $1.area.midX } / Double(parts.count)
-            let y = parts.reduce(0) { $0 + $1.area.maxY } / Double(parts.count)
-            let square = parts.reduce(0) { $0 + ($1.area.midX - x) * ($1.area.midX - x) }
-            let slope = parts.reduce(0) { $0 + ($1.area.midX - x) * ($1.area.maxY - y) } / max(square, 1)
-            return parts.count { abs($0.area.maxY - y - ($0.area.midX - x) * slope) >= height * 0.3 } <= exceptions
-        }
+        /// The boxes of a form and bar codes.
+        var isStrokes: Bool { parts.count(where: \.isStrokes) * 2 >= parts.count }
 
-        /// Several words, or a long one. What is less flat is often a piece of a picture.
+        /// Several words, or a long one. What is less flat is often a piece of a picture, a stamp
+        /// or a signature.
         var isFlat: Bool { bounds.width >= height * 8 }
     }
 
     struct Part {
         var area: CGRect
-        /// The same from top to bottom, such as the boxes of a form and bar codes.
+        /// The same from top to bottom.
         var isStrokes: Bool
     }
 

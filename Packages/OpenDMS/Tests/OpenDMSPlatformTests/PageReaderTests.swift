@@ -286,16 +286,16 @@ func saysThatWritingWasNotRead(lines: Int) async throws {
     #expect(try await !PageReader().read(image).isComplete)
 }
 
-private func drawLetter(_ sheet: Sheet) {
-    for row in 0..<13 { sheet.write("Zeile \(100 + row) eines gewöhnlichen Briefes", size: 46, x: 250, y: 300 + Double(row) * 80) }
+private func drawLetter(_ sheet: Sheet, lines: Int = 13) {
+    for row in 0..<lines { sheet.write("Zeile \(100 + row) eines gewöhnlichen Briefes", size: 46, x: 250, y: 300 + Double(row) * 80) }
 }
 
-/// Two unread lines do not make a letter unreadable, but a whole block does.
-@Test(arguments: [(2, true), (10, false)])
-func reportsAnUnreadBlock(lines: Int, isComplete: Bool) async throws {
+/// Neither two unread lines nor a small share of a page make it unreadable, but a whole block does.
+@Test(arguments: [(6, 2, true), (26, 3, true), (13, 10, false)])
+func reportsAnUnreadBlock(read: Int, unread: Int, isComplete: Bool) async throws {
     let image = try page { sheet in
-        drawLetter(sheet)
-        drawUnreadable(sheet, lines: lines, y: 1800)
+        drawLetter(sheet, lines: read)
+        drawUnreadable(sheet, lines: unread, y: 2500)
     }
     #expect(try await PageReader().read(image).isComplete == isComplete)
 }
