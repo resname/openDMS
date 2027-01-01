@@ -115,6 +115,152 @@ func anotherModelWorksAfterOneThatNeverAnswers(atOnce: Bool) async throws {
     }
 }
 
+/// Every minute, for whoever looks at the clock again and again.
+private func pass(_ minutes: Int, _ scene: EngineScene) async throws {
+    for _ in 0..<minutes {
+        scene.time.advance(by: 60)
+        try await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+/// As in the app. Nothing that needs the model goes on, and only a new start helps.
+@Test(arguments: [8, 16] as [UInt64], [false, true])
+func waitsForTheSameModelWhateverTheAppSays(gigabytes: UInt64, isBeforeTheLimit: Bool) async throws {
+    let library = try TestLibrary(), gate = Gate(), low = AsyncStream.makeStream(of: Void.self)
+    let model = ModelStub { request in
+        if request.documentText.contains("1001") { await gate.wait() }
+        return letterAnswer()
+    }
+    let manager = ModelManager(factory: { _ in model })
+    try await manager.select(.apple)
+    let scene = library.scene(model: manager, lowMemory: { low.stream }, memory: gigabytes << 30)
+    for number in 1...3 { try library.addFile("_Inbox/\(number).pdf", letter(number)) }
+    try await scene.start()
+    scene.time.advance(by: 5)
+    try await until("the model is asked") { model.requests.count == 1 }
+    let id = try scene.document("1.pdf").id, unloads = model.unloads
+    if !isBeforeTheLimit {
+        try await until("it is given up") {
+            scene.time.advance(by: 10 * 60)
+            return try await !scene.engine.notices().isEmpty
+        }
+    }
+    await scene.engine.setClassifier(manager)
+    low.continuation.yield()
+    try await pass(90, scene)
+    await scene.engine.setClassifier(manager)
+    try await pass(30, scene)
+    try await scene.rest()
+    #expect(await scene.status == .modelProblem(.notReady))
+    #expect(try await scene.engine.notices() == [.workNeverEnds(id)])
+    #expect(model.requests.count == 1 && model.unloads == unloads)
+    for name in ["2.pdf", "3.pdf"] {
+        let document = try scene.document(name)
+        #expect(try document.state == .pending && library.store.attempts(for: document.id) == 0)
+    }
+
+    gate.open()
+    try await until("all are done") {
+        try await pass(1, scene)
+        return try library.store.documents(in: [.review]).count == 3
+    }
+    #expect(try await scene.engine.notices() == [])
+    await scene.engine.stop()
+}
+
+/// The end of an old call says nothing about the one that is stuck now.
+@Test func theStateBelongsToTheCall() async throws {
+    let library = try TestLibrary(), gates = [Gate(), Gate()]
+    let models = gates.map { gate in
+        ModelStub { _ in
+            await gate.wait()
+            return letterAnswer()
+        }
+    }
+    let scene = library.scene(model: models[0])
+    for number in 1...4 { try library.addFile("_Inbox/\(number).pdf", letter(number)) }
+    try await scene.start()
+    scene.time.advance(by: 5)
+    for (number, model) in models.enumerated() {
+        if number == 1 { await scene.engine.setClassifier(model) }
+        try await until("the model is asked") { model.requests.count == 1 }
+        try await pass(15, scene)
+        #expect(await scene.status == .modelProblem(.notReady))
+        #expect(try await scene.engine.notices() == [.workNeverEnds(scene.document("\(number + 1).pdf").id)])
+    }
+    gates[0].open()
+    try await pass(60, scene)
+    #expect(models.map(\.requests.count) == [1, 1])
+    #expect(await scene.status == .modelProblem(.notReady))
+    gates[1].open()
+    try await until("the others are asked") {
+        try await pass(1, scene)
+        return models[1].requests.count >= 3
+    }
+    await scene.engine.stop()
+}
+
+/// A model whose memory cannot be freed.
+private struct Clinging: DocumentClassifier {
+    let base = ModelStub(), gate = Gate(), asked = AsyncStream.makeStream(of: Void.self)
+    var descriptor: ModelDescriptor { base.descriptor }
+    func availability() async throws -> ClassifierAvailability { .available }
+    func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer { try await base.classify(request) }
+    func unload() async {
+        await base.unload()
+        asked.continuation.yield()
+        await gate.wait()
+    }
+}
+
+@Test func doesNotReadIfTheMemoryCannotBeFreed() async throws {
+    let library = try TestLibrary(), model = Clinging(), recognizer = PlainTextRecognizer()
+    let low = AsyncStream.makeStream(of: Void.self)
+    let scene = library.scene(recognizer: recognizer, model: model, lowMemory: { low.stream }, memory: 8 << 30)
+    try library.addFile("_Inbox/a.pdf", letter())
+    try await scene.start()
+    scene.time.advance(by: 5)
+    for await _ in model.asked.stream { break }
+    try await until("it is given up") {
+        try await pass(1, scene)
+        return await scene.status == .modelProblem(.notReady)
+    }
+    low.continuation.yield()
+    try await pass(60, scene)
+    #expect(model.base.unloads == 1)
+    let id = try scene.document("a.pdf").id
+    #expect(try recognizer.names.isEmpty && library.store.attempts(for: id) == 0)
+    #expect(try await scene.engine.notices() == [.workNeverEnds(id)])
+    model.gate.open()
+    try await until("it is done") {
+        try await pass(1, scene)
+        return try scene.document("a.pdf").state == .review
+    }
+    await scene.engine.stop()
+}
+
+/// The time stands still in this test, so `stop` waits for nothing.
+@Test(.timeLimit(.minutes(2))) func stopsWhileTheMemoryIsFreed() async throws {
+    let library = try TestLibrary(), model = Clinging(), scene = library.scene(model: model, memory: 8 << 30)
+    try library.addFile("_Inbox/a.pdf", letter())
+    try await scene.start()
+    scene.time.advance(by: 5)
+    for await _ in model.asked.stream { break }
+    await scene.engine.stop()
+    #expect(try scene.document("a.pdf").state == .pending)
+    model.gate.open()
+}
+
+@Test func beginsNothingIfItIsCancelledAlready() async throws {
+    let time = TestTime(), limit = TimeLimit(clock: time.clock, uptime: { time.uptime }), hasBegun = Mutex(false)
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try await limit.run(60) { hasBegun.withLock { $0 = true } }
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(!hasBegun.withLock { $0 })
+}
+
 /// Every one of them keeps a thread and memory for ever.
 @Test func startsNoMoreWorkAfterTwoCallsThatNeverEnd() async throws {
     let library = try TestLibrary(), gate = Gate(), recognizer = PlainTextRecognizer { _, number in if number <= 4 { await gate.wait() } }

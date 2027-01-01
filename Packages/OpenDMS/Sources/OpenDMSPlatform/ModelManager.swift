@@ -2,6 +2,12 @@ import Foundation
 import OpenDMSCore
 import Synchronization
 
+public enum ModelManagerError: Error, Equatable, Sendable {
+    /// The model works on an answer and does not stop. Nothing was changed. The user can try it again a little
+    /// later. If that does not help, only quitting and opening the app again does.
+    case stillAnswering
+}
+
 /// The model that the user chose, in memory only while there is work.
 ///
 /// Answers, changes of the model and unloading happen one after the other. So a model is
@@ -19,10 +25,15 @@ import Synchronization
 /// - Let the user start a download with `ModelDownloader`. The manager never does. Without
 ///   the files, a model reports `.notDownloaded`.
 ///
+/// Nobody waits longer than a minute behind a running answer, except the next document. See
+/// `ModelManagerError`.
+///
 /// Every problem and error of the chosen model is passed on unchanged.
 public actor ModelManager: DocumentClassifier {
     /// How long a model stays in memory after the last document.
     private static let idleTime = Duration.seconds(5 * 60)
+    /// How long the user waits behind an answer.
+    private static let patience = Duration.seconds(60)
 
     private let factory: @Sendable (ModelChoice) throws -> any DocumentClassifier
     private let clock: any Clock<Duration>
@@ -36,6 +47,8 @@ public actor ModelManager: DocumentClassifier {
     /// Runs from the end of an answer to the start of the next one.
     private var idleTimer: Task<Void, Never>?
 
+    /// Somebody wanted the memory back, but did not wait until the end of the answer.
+    private var mustUnload = false
     private var isBusy = false
     private var waiting: [(id: UUID, turn: CheckedContinuation<Void, any Error>)] = []
     /// For tests.
@@ -56,16 +69,17 @@ public actor ModelManager: DocumentClassifier {
 
     /// Changes the model. The new one is loaded with the next document.
     ///
-    /// Waits for a running answer, which can take minutes with a slow server. To change at
-    /// once, cancel the task with the answer first.
+    /// Waits for a running answer, but not longer than a minute. To change at once, cancel the task
+    /// with the answer first.
     ///
-    /// - Throws: The error of the factory, or `CancellationError`. The old model then stays.
+    /// - Throws: The error of the factory, `ModelManagerError`, or `CancellationError`. The old model
+    ///   then stays.
     public func select(_ choice: ModelChoice) async throws {
         let new = try factory(choice)
-        try await takeTurn()
+        try await takeTurn(atMost: Self.patience)
         defer { endTurn() }
         guard choice != selected else { return }
-        await freeMemory()
+        try await freeMemory()
         classifier = new
         selected = choice
         currentDescriptor.withLock { $0 = new.descriptor }
@@ -75,12 +89,12 @@ public actor ModelManager: DocumentClassifier {
     /// answer and unloads the model first if it is the chosen one. It stays chosen and then
     /// reports `.notDownloaded`.
     ///
-    /// - Throws: `DownloadError.alreadyRunning` while the model is downloaded,
+    /// - Throws: `DownloadError.alreadyRunning` while the model is downloaded, `ModelManagerError`,
     ///   `CancellationError`, or the error of the disk.
     public func removeFiles(of model: LocalModel, with downloader: ModelDownloader) async throws {
-        try await takeTurn()
+        try await takeTurn(atMost: Self.patience)
         defer { endTurn() }
-        if descriptor.id == model.descriptor.id { await freeMemory() }
+        if descriptor.id == model.descriptor.id { try await freeMemory() }
         try await downloader.remove(model)
     }
 
@@ -95,19 +109,29 @@ public actor ModelManager: DocumentClassifier {
         defer { endTurn() }
         guard let classifier else { throw ClassifierError.unavailable(.notChosen) }
         idleTimer?.cancel()
+        let result: Result<ClassificationAnswer, any Error>
+        do { result = .success(try await classifier.classify(request)) } catch { result = .failure(error) }
         // Also after an error, because the model may have been loaded before it.
-        defer { startIdleTimer() }
-        return try await classifier.classify(request)
+        if mustUnload { try? await freeMemory() } else { startIdleTimer() }
+        return try result.get()
     }
 
     /// Frees the memory at once, or right after the running answer and before all who wait.
     /// The next document loads the model again.
-    public func unload() async {
+    ///
+    /// - Throws: `ModelManagerError` if the answer takes longer than a minute. The memory is freed after it
+    ///   all the same.
+    public func unload() async throws {
         // In a task of its own, so it also happens if the caller is cancelled.
-        await Task {
-            guard (try? await takeTurn(first: true)) != nil else { return }
+        try await Task {
+            do {
+                try await takeTurn(first: true, atMost: Self.patience)
+            } catch {
+                mustUnload = true
+                throw error
+            }
             defer { endTurn() }
-            await freeMemory()
+            try await freeMemory()
         }.value
     }
 
@@ -126,39 +150,49 @@ public actor ModelManager: DocumentClassifier {
         isBusy = true
         defer { endTurn() }
         idleTimer = nil  // This task. It must not be cancelled any more.
-        await freeMemory()
+        try? await freeMemory()
     }
 
     /// Only for whoever has the turn.
-    private func freeMemory() async {
+    private func freeMemory() async throws {
+        mustUnload = false
         idleTimer?.cancel()
         idleTimer = nil
-        await classifier?.unload()
+        try await classifier?.unload()
     }
 
     // MARK: One after the other
 
     /// Waits until nobody else works with the model. `endTurn` has to follow.
     ///
-    /// - Parameter first: Goes before all who wait already.
-    /// - Throws: `CancellationError`. The caller then has no turn.
-    private func takeTurn(first: Bool = false) async throws {
+    /// - Parameters:
+    ///   - first: Goes before all who wait already.
+    ///   - limit: `nil` for no limit.
+    /// - Throws: `CancellationError`, or `ModelManagerError` after the limit. The caller then has no turn.
+    private func takeTurn(first: Bool = false, atMost limit: Duration? = nil) async throws {
         try Task.checkCancellation()
         guard isBusy else {
             isBusy = true
             return
         }
         let id = UUID()
+        let timer = limit.map { limit in
+            Task { [clock] in
+                do { try await clock.sleep(for: limit) } catch { return }
+                leaveLine(id, ModelManagerError.stillAnswering)
+            }
+        }
+        defer { timer?.cancel() }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { waiting.insert((id, $0), at: first ? 0 : waiting.count) }
         } onCancel: {
-            Task { await leaveLine(id) }
+            Task { await leaveLine(id, CancellationError()) }
         }
     }
 
-    private func leaveLine(_ id: UUID) {
+    private func leaveLine(_ id: UUID, _ error: any Error) {
         guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
-        waiting.remove(at: index).turn.resume(throwing: CancellationError())
+        waiting.remove(at: index).turn.resume(throwing: error)
     }
 
     private func endTurn() {

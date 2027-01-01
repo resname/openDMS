@@ -7,20 +7,20 @@ struct TimeLimit: Sendable {
         let rest: Task<Void, Never>?
     }
 
-    /// How long cancelled work may take to end, for example until Vision is done with a page.
-    static let patience: TimeInterval = 60
-
     let clock: any Clock<Duration>
     /// Does not go on while the Mac sleeps, because nobody works then. See `EngineParts.uptime`.
     let uptime: @Sendable () -> TimeInterval
+    /// How long cancelled work may take to end, for example until Vision is done with a page.
+    var patience: TimeInterval = 60
 
     /// Cancels the work after the limit, or when the own task is cancelled.
     ///
-    /// - Throws: `Exceeded`, also if the own task is cancelled and the work does not end. Otherwise the
-    ///   error of the work.
+    /// - Throws: `Exceeded`, also if the own task is cancelled and the work does not end. `CancellationError`
+    ///   if it was cancelled before. Otherwise the error of the work.
     func run<Value: Sendable>(
         _ limit: TimeInterval, _ work: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
+        try Task.checkCancellation()
         let start = uptime(), task = Task { try await work() }, race = Race()
         let rest = Task {
             _ = await task.result
@@ -31,7 +31,7 @@ struct TimeLimit: Sendable {
             task.cancel()
             let end = uptime()
             race.keep(Task {
-                try? await wait(Self.patience, since: end)
+                try? await wait(patience, since: end)
                 if !Task.isCancelled { race.finish(.givenUp) }
             })
         }

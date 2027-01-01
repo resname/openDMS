@@ -146,5 +146,6 @@ public protocol DocumentClassifier: Sendable {
     /// Throws only if the task is cancelled.
     func availability() async throws -> ClassifierAvailability
     func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer
-    func unload() async
+    /// Throws if the memory could not be freed now.
+    func unload() async throws
 }

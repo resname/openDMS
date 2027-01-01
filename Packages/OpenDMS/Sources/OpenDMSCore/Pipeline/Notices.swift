@@ -28,8 +28,9 @@ public enum Notice: Equatable, Sendable {
     case fileWaits(WaitingFile)
     /// Another name of a file that is a document already. Only one of them is processed.
     case sameFile(name: String, DocumentID)
-    /// The system or the model works on this document for much too long and does not react. The others go on
-    /// as far as they can. If it does not disappear, only a new start of the app helps.
+    /// The system or the model works on this document for much too long and does not react. If it does not
+    /// disappear, the user has to quit the app and open it again, and the interface should say so. Until then,
+    /// the others go on as far as they can. If it is the model, they wait, and this is the only such notice.
     case workNeverEnds(DocumentID)
     /// Library or inbox is only in iCloud. Its download was requested, and everything waits.
     case waitingForMainFolders

@@ -15,6 +15,8 @@ public actor Engine {
     private let changesBroadcast = Broadcast<Void>()
 
     private var classifier: any DocumentClassifier
+    /// Grows with each other object, so that an old call is not taken for one of this model.
+    private var modelNumber = 0
     private var intake: Intake
     private var findings = Intake.Findings()
     private var upkeep: Upkeep
@@ -29,8 +31,10 @@ public actor Engine {
     private var attempt: (id: DocumentID, number: Int)?
     /// Work that took too long and ignores that it was cancelled.
     private var neverEnding: Set<DocumentID> = []
-    /// The model works on one of them, so it is not asked about another one.
-    private var isModelStuck = false
+    /// The call to the model that does not end, and its document. Until it does, nothing is asked of this
+    /// model, not even to free its memory, because that would wait for the same call. MLX and a server end
+    /// when they are cancelled, so this is the last resort: only a new start of the app helps.
+    private var stuckCall: (id: UUID, document: DocumentID)?
     private var alarms: Alarms
     private var news: CheckedContinuation<Void, Never>?
     private var hasNews = false
@@ -140,20 +144,26 @@ public actor Engine {
     }
 
     /// Uses this model from now on. To be called as well when the same one can work again, for example
-    /// after its download. An answer that is not finished does not count.
+    /// after its download. An answer that is not finished does not count. A call that never ends still blocks
+    /// the same object, and another one works at once.
     public func setClassifier(_ classifier: any DocumentClassifier) {
+        if classifier as AnyObject !== self.classifier as AnyObject {
+            modelNumber += 1
+            stuckCall = nil
+        }
         self.classifier = classifier
         alarms.cancel(.model)
         failures[.model] = nil
         modelProblem = nil
-        isModelStuck = false
         work?.cancel()
         wakeUp()
     }
 
     /// Everything that the user has to know or decide now. Ask again after each element of `changes`.
     public func notices() async throws -> [Notice] {
-        let notices = try await neverEnding.map { .workNeverEnds($0) } + upkeep.notices(findings)
+        // One is enough, because the same helps for all.
+        let stuck = stuckCall.map { [$0.document] } ?? Array(neverEnding)
+        let notices = try await stuck.map { .workNeverEnds($0) } + upkeep.notices(findings)
         return isWaitingForMainFolders ? [.waitingForMainFolders] + notices : notices
     }
 
@@ -177,7 +187,13 @@ public actor Engine {
     private func memoryIsLow() async {
         lastLowMemory = parts.uptime()
         setAlarm(.memory, .seconds(5 * 60))
-        await classifier.unload()
+        // It waits for a running answer. If that is not soon over, the time limit of the answer helps.
+        if stuckCall == nil { try? await freeMemory() }
+    }
+
+    private func freeMemory() async throws {
+        let limit = TimeLimit(clock: parts.clock, uptime: parts.uptime, patience: 0)
+        try await limit.run(60) { [classifier] in try await classifier.unload() }
     }
 
     /// True while nothing happens until an alarm rings or something else calls `wakeUp`.
@@ -362,6 +378,11 @@ public actor Engine {
             mustRecover = true
             return nil
         }
+        // Also if its own document is the only one that waits.
+        if stuckCall != nil {
+            show(.modelProblem(.notReady))
+            return nil
+        }
         let ready = try parts.store.documents(in: [.pending]).filter { document in
             findings.ready[document.id] != nil && !alarms.isSet(.document(document.id)) && !neverEnding.contains(document.id)
                 && !planned.contains { $0.documentID == document.id }
@@ -376,10 +397,6 @@ public actor Engine {
             userAskedNow = false
             failures[.pause] = nil
             show(.idle)
-            return nil
-        }
-        if isModelStuck {
-            show(.modelProblem(.notReady))
             return nil
         }
         // Each of them keeps a thread and memory for ever.
@@ -409,9 +426,9 @@ public actor Engine {
         show(.working(id))
         let hooks = DocumentProcessor.Hooks(
             hasBegun: { [weak self] in await self?.hasBegun(id, $0) },
-            beforeText: { [weak self] in await self?.makeRoomForText() },
+            beforeText: { [weak self] in try await self?.makeRoomForText(id) },
             beforeModel: { [weak self] in try await self?.waitForMemory(id) },
-            neverEnds: { [weak self] in await self?.neverEnds(id, $0, $1) })
+            neverEnds: { [weak self, modelNumber] in await self?.neverEnds(id, $0, $1, of: modelNumber) })
         let task = Task(priority: priority) { [processor, classifier] in
             try await processor.process(id, with: classifier, hooks: hooks)
         }
@@ -466,20 +483,20 @@ public actor Engine {
 
     private func hasBegun(_ id: DocumentID, _ number: Int) { attempt = (id, number) }
 
-    private func neverEnds(_ id: DocumentID, _ work: DocumentProcessor.Work, _ rest: Task<Void, Never>) {
+    /// - Parameter model: Its number, which need not be that of the chosen one anymore.
+    private func neverEnds(_ id: DocumentID, _ work: DocumentProcessor.Work, _ rest: Task<Void, Never>, of model: Int) {
+        let call = UUID()
         neverEnding.insert(id)
-        // Another model is not to blame for it.
-        let isCurrentModel = work == .model && self.work?.isCancelled == false
-        if isCurrentModel { isModelStuck = true }
+        if work == .model, model == modelNumber { stuckCall = (call, id) }
         Task(priority: priority) { [weak self] in
             await rest.value
-            await self?.hasEnded(id, isCurrentModel)
+            await self?.hasEnded(call, id)
         }
     }
 
-    private func hasEnded(_ id: DocumentID, _ wasModel: Bool) {
+    private func hasEnded(_ call: UUID, _ id: DocumentID) {
         neverEnding.remove(id)
-        if wasModel { isModelStuck = false }
+        if stuckCall?.id == call { stuckCall = nil }
         changesBroadcast.send(())
         wakeUp()
     }
@@ -493,9 +510,20 @@ public actor Engine {
 
     /// The model stays in memory for a whole pile, because loading it for each letter would take longer than
     /// everything else. But not if the Mac has hardly room for both.
-    private func makeRoomForText() async {
+    ///
+    /// - Throws: `ClassifierError.unavailable` if the memory cannot be freed. The document waits then, and it
+    ///   is not its fault.
+    private func makeRoomForText(_ id: DocumentID) async throws {
         let wasLow = lastLowMemory.map { parts.uptime() - $0 < 10 * 60 } ?? false
-        if wasLow || parts.memory < 16 << 30 { await classifier.unload() }
+        guard wasLow || parts.memory < 16 << 30 else { return }
+        let model = modelNumber
+        do {
+            try await freeMemory()
+        } catch {
+            try Task.checkCancellation()
+            if let rest = (error as? TimeLimit.Exceeded)?.rest { neverEnds(id, .model, rest, of: model) }
+            throw ClassifierError.unavailable(.notReady)
+        }
     }
 
     /// Recognizing the text has taken a while, and the model needs gigabytes.

@@ -37,7 +37,7 @@ public struct DocumentProcessor: Sendable {
     struct Hooks: Sendable {
         /// This attempt was counted.
         var hasBegun: @Sendable (_ attempt: Int) async -> Void = { _ in }
-        var beforeText: @Sendable () async -> Void = {}
+        var beforeText: @Sendable () async throws -> Void = {}
         /// After the text was read.
         var beforeModel: @Sendable () async throws -> Void = {}
         /// The work took too long, and nobody can end it. `rest` ends when it does.
@@ -87,7 +87,7 @@ public struct DocumentProcessor: Sendable {
         if case .unavailable(let problem) = try await classifier.availability() { return .modelProblem(problem) }
 
         let sha256 = try await files.sha256(of: url)
-        await hooks.beforeText()
+        try await hooks.beforeText()
         // All of it before the model, because both need gigabytes to work, and because the examples depend
         // on the text.
         let text = try await ReadText { try await recognize(url, hooks) }
@@ -361,7 +361,7 @@ private struct Limited: DocumentClassifier {
     func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer {
         try await processor.limited(DocumentProcessor.timeForAnswer, .model, hooks) { try await base.classify(request) }
     }
-    func unload() async { await base.unload() }
+    func unload() async throws { try await base.unload() }
 }
 
 /// It would be filed alone, but at the last moment there is a reason to ask the user.

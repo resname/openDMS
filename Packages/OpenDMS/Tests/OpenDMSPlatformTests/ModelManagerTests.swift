@@ -152,7 +152,7 @@ private final class Fixture: Sendable {
         let fixture = Fixture()
         try await fixture.manager.select(.qwen4B)
         try await fixture.classifyAndRest()
-        await fixture.manager.unload()
+        try await fixture.manager.unload()
         #expect(fixture.log.all.last == "unload 4b")
         #expect(fixture.clock.sleepers == 0)
         _ = try await fixture.manager.classify(request)
@@ -163,7 +163,7 @@ private final class Fixture: Sendable {
         let fixture = Fixture()
         try await fixture.manager.select(.qwen4B)
         let answer = try await fixture.startLongAnswer()
-        let unloading = Task { await fixture.manager.unload() }
+        let unloading = Task { try await fixture.manager.unload() }
         try await fixture.until { await fixture.manager.numberWaiting == 1 }
         // Low memory stays a fact, even if nobody waits for the end any more.
         unloading.cancel()
@@ -171,7 +171,7 @@ private final class Fixture: Sendable {
 
         await fixture.middle.release()
         #expect(try await answer.value.sender == "4b")
-        await unloading.value
+        try await unloading.value
         #expect(fixture.log.all == ["load 4b", "think 4b", "answer 4b", "unload 4b"])
     }
 
@@ -181,12 +181,12 @@ private final class Fixture: Sendable {
         let answer = try await fixture.startLongAnswer()
         let next = Task { try await fixture.manager.classify(request) }
         try await fixture.until { await fixture.manager.numberWaiting == 1 }
-        let unloading = Task { await fixture.manager.unload() }
+        let unloading = Task { try await fixture.manager.unload() }
         try await fixture.until { await fixture.manager.numberWaiting == 2 }
 
         await fixture.middle.release()
         _ = try await (answer.value, next.value)
-        await unloading.value
+        try await unloading.value
         #expect(fixture.log.all == ["load 4b", "think 4b", "answer 4b", "unload 4b", "load 4b", "answer 4b"])
     }
 
@@ -293,7 +293,7 @@ private final class Fixture: Sendable {
         let fixture = Fixture()
         #expect(try await fixture.manager.availability() == .unavailable(.notChosen))
         await #expect(throws: ClassifierError.unavailable(.notChosen)) { try await fixture.manager.classify(request) }
-        await fixture.manager.unload()
+        try await fixture.manager.unload()
         try await fixture.manager.select(.qwen4B)
         #expect(try await fixture.manager.availability() == .available)
         #expect(fixture.log.all.isEmpty, "nothing is loaded before the first document")
@@ -305,5 +305,38 @@ private final class Fixture: Sendable {
         try await fixture.manager.select(ollama)
         #expect(try await fixture.manager.availability() == .unavailable(problem))
         await #expect(throws: ClassifierError.unavailable(problem)) { try await fixture.manager.classify(request) }
+    }
+
+    // MARK: An answer that does not end
+
+    /// The settings must not wait for it for ever.
+    @Test func givesUpBehindAnAnswerThatDoesNotEnd() async throws {
+        let fixture = Fixture(), downloader = ModelDownloader(
+            root: .temporaryDirectory.appending(path: "ModelManagerTests-\(UUID().uuidString)"), session: URLSession(configuration: .ephemeral))
+        let model = LocalModel(
+            descriptor: ModelDescriptor(id: "4b", displayName: "", contextTokens: 4096), repository: "", revision: "", files: [])
+        try await fixture.manager.select(.qwen4B)
+        let answer = try await fixture.startLongAnswer()
+        let requests: [@Sendable () async throws -> Void] = [
+            { try await fixture.manager.select(.qwen2B) }, { try await fixture.manager.unload() },
+            { try await fixture.manager.removeFiles(of: model, with: downloader) },
+        ]
+        let tasks = requests.map { request in Task { try await request() } }
+        try await fixture.until { await fixture.manager.numberWaiting == 3 && fixture.clock.sleepers == 3 }
+        fixture.clock.advance(by: .seconds(59))
+        #expect(await fixture.manager.numberWaiting == 3)
+        fixture.clock.advance(by: .seconds(1))
+        for task in tasks { await #expect(throws: ModelManagerError.stillAnswering) { try await task.value } }
+        #expect(await fixture.manager.numberWaiting == 0)
+        #expect(await fixture.manager.selected == .qwen4B)
+        #expect(fixture.log.all == ["load 4b", "think 4b"])
+
+        // Low memory stays a fact.
+        await fixture.middle.release()
+        #expect(try await answer.value.sender == "4b")
+        #expect(fixture.log.all == ["load 4b", "think 4b", "answer 4b", "unload 4b"])
+        try await fixture.manager.select(.qwen2B)
+        #expect(try await fixture.manager.classify(request).sender == "2b")
+        #expect(!fixture.log.all.suffix(3).contains("unload 2b"))
     }
 }
