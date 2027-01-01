@@ -26,6 +26,8 @@ public actor Engine {
     private var alarms: Alarms
     private var news: CheckedContinuation<Void, Never>?
     private var hasNews = false
+    /// The uptime.
+    private var lastLowMemory: TimeInterval?
     private var memoryIsBack: AsyncStream<Never>.Continuation?
 
     private var mustRecover = false, mustCheckFolders = false, mustScan = false
@@ -105,6 +107,14 @@ public actor Engine {
         wakeUp()
     }
 
+    /// To be called after the user has settled something in the store, such as a folder or a document that
+    /// has to be read again. Looks for the folders and into the inbox at once. Unlike `processNow`, it
+    /// ends no pause.
+    public func storeChanged() {
+        (mustCheckFolders, mustScan) = (true, true)
+        wakeUp()
+    }
+
     /// Uses this model from now on. To be called as well when the same one can work again, for example
     /// after its download. An answer that is not finished does not count.
     public func setClassifier(_ classifier: any DocumentClassifier) {
@@ -140,6 +150,7 @@ public actor Engine {
 
     /// The pause comes first. Otherwise the model would be loaded again at once.
     private func memoryIsLow() async {
+        lastLowMemory = parts.uptime()
         setAlarm(.memory, .seconds(5 * 60))
         await classifier.unload()
     }
@@ -355,8 +366,11 @@ public actor Engine {
 
     private func process(_ id: DocumentID) async throws {
         show(.working(id))
+        let pauses = DocumentProcessor.Pauses(
+            beforeText: { [weak self] in await self?.makeRoomForText() },
+            beforeModel: { [weak self] in try await self?.waitForMemory(id) })
         let task = Task(priority: priority) { [processor, classifier] in
-            try await processor.process(id, with: classifier) { [weak self] in try await self?.waitForMemory(id) }
+            try await processor.process(id, with: classifier, pauses: pauses)
         }
         work = task
         defer { work = nil }
@@ -410,6 +424,13 @@ public actor Engine {
         // Only a server gets fewer questions with time. To ask the others costs nothing.
         let isOnServer = [.unreachable, .remoteModel, .modelLocationUnknown].contains(problem)
         setRetry(.model, atMost: .seconds(isOnServer ? 60 * 60 : 5 * 60))
+    }
+
+    /// The model stays in memory for a whole pile, because loading it for each letter would take longer than
+    /// everything else. But not if the Mac has hardly room for both.
+    private func makeRoomForText() async {
+        let wasLow = lastLowMemory.map { parts.uptime() - $0 < 10 * 60 } ?? false
+        if wasLow || parts.memory < 16 << 30 { await classifier.unload() }
     }
 
     /// Recognizing the text has taken a while, and the model needs gigabytes.

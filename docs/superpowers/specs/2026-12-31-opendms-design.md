@@ -225,6 +225,7 @@ Files are read through `NSFileCoordinator`, so the app does not read while iClou
 
 - A file that was renamed in the inbox keeps its entry. So does one that an app has saved into a new file with the same name.
 - A document in review is read again if its content has changed. What only the user can settle, for example that it was returned by undo, stays, and it is never filed automatically.
+- A document that the user has left in the inbox stays as it is when an app saves it with the same content. If its content has changed, it is read again and goes to review, like one that was returned.
 - A filed document that the user moves back into the inbox by hand goes to review, like after an undo.
 - If a file has two names (a hard link), only one of them is processed. The app names the other one.
 - A file that waited for its turn or for the user and is gone is marked as missing, without a message. If the user has moved it into the library, it counts as filed there.
@@ -403,6 +404,7 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 - Work runs at low priority, one document at a time.
 - The model is loaded when needed and unloaded after 5 minutes without work, or at once when macOS reports low memory.
+- Text recognition and the model never work at the same time. The model stays in memory while the text of the next document is read, because loading it again for every letter of a pile would take longer than everything else. On a Mac with less than 16 GB, and for 10 minutes after macOS has reported low memory, it is unloaded before each recognition, because both need gigabytes.
 - On battery the app works normally. In Low Power Mode or when the Mac is hot, it waits. "Process now" overrides this.
 
 **Permissions and signing. [Call]** The app uses the App Sandbox with access to the folders the user picks, outgoing network access and nothing else. Access is stored as security-scoped bookmarks. Builds in the VM are signed for local use only. On the owner's Mac, builds need one stable signing identity, or macOS may ask for permissions again after each update. Experiment E5 settles which identity works without a paid membership.

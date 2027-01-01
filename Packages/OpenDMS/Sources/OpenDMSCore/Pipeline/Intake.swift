@@ -67,8 +67,7 @@ struct Intake: Sendable {
         for entry in ready where checksums[entry.url] == nil {
             let owner = try store.document(fileID: entry.fileID)
             let atPlace = owner == nil ? documents.first { $0.location == .inbox(name: entry.composedName) } : nil
-            // The user has decided to leave it there, so it stays as it is.
-            guard let document = owner ?? atPlace, document.state != .pending, owner?.state != .leftInInbox,
+            guard let document = owner ?? atPlace, document.state != .pending,
                   document.sha256 != nil, document.size == entry.size
             else { continue }
             do {
@@ -203,7 +202,8 @@ struct IntakePass {
         switch (item.condition, document.state) {
         case (.ready, .waitingForICloud), (.ready, .unsupported), (.ready, .missing):
             document.readAgain(entry)
-        case (.ready, .review) where document.isDamagedFile || isEdited(document, entry):
+        case (.ready, .review) where document.isDamagedFile || isEdited(document, entry),
+             (.ready, .leftInInbox) where isEdited(document, entry):
             document.readAgain(entry)
         case (.damaged, .pending), (.damaged, .waitingForICloud), (.damaged, .unsupported), (.damaged, .missing),
              (.damaged, .review) where !document.isDamagedFile:
@@ -327,8 +327,10 @@ extension Document {
 
     /// Its content is new. What only the user can settle stays.
     mutating func readAgain(_ entry: FileEntry) {
-        state = .pending
         reasons = reasons.filter(\.isForTheUserAlone)
+        // The user wanted this document in the inbox, so nobody else may file it.
+        if state == .leftInInbox, !reasons.contains(.returnedByUndo) { reasons.append(.returnedByUndo) }
+        state = .pending
         // Otherwise it would look as if the user had confirmed the file.
         if !reasons.contains(.fileReplaced) {
             fileID = entry.fileID

@@ -13,11 +13,11 @@ import Testing
 func filesAloneOnlyIfSettingModelAndExperienceAllowIt(
     setting: EngineSettings.FilingAlone, passed: Bool, confirmed: Int, expected: Bool
 ) {
-    let settings = EngineSettings(filingAlone: setting, modelPassedMeasurement: passed)
-    #expect(settings.mayFileAlone(confirmedDocuments: confirmed) == expected)
+    let settings = EngineSettings(filingAlone: setting, modelsThatPassed: passed ? ["other", "used"] : ["other"])
+    #expect(settings.mayFileAlone(confirmedDocuments: confirmed, modelID: "used") == expected)
 }
 
 @Test func filesNothingAloneByDefault() {
-    #expect(EngineSettings() == EngineSettings(filingAlone: .automatic, modelPassedMeasurement: false))
-    #expect(!EngineSettings().mayFileAlone(confirmedDocuments: .max))
+    #expect(EngineSettings() == EngineSettings(filingAlone: .automatic, modelsThatPassed: []))
+    #expect(!EngineSettings().mayFileAlone(confirmedDocuments: .max, modelID: "used"))
 }

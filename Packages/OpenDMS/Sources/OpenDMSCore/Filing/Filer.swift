@@ -2,7 +2,8 @@ import Foundation
 
 public enum FilingError: Error, Equatable {
     /// A file in the inbox is not the one that was read, or a file changes at this moment.
-    /// Process it again.
+    /// Process it again. Also if the app wanted to file a document alone that does not wait for that
+    /// anymore.
     case contentChanged
     case sourceMissing, folderMissing(FolderID), nameTaken, notUndoable, fileNotFound, store(FileStoreError)
     /// An earlier move was interrupted, and `Recovery` has to close its journal entry first.
@@ -39,6 +40,8 @@ public actor Filer {
     public private(set) var runningMove: JournalEntry?
     private var isBusy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// For tests.
+    var numberWaiting: Int { waiting.count }
 
     /// - Parameter fault: Called at every `FaultPoint`. Only for tests.
     public init(
@@ -59,20 +62,26 @@ public actor Filer {
     ///   - subfolder: One name. Created if it is missing.
     ///   - name: One name. Gets a suffix if it is taken.
     ///   - kind: `filing` or `correction`.
+    ///   - trigger: With `automatic`, only a `pending` document in the inbox is moved.
     /// - Throws: `FilingError`, or an error of the store.
     public func move(
         _ id: DocumentID, to folder: FolderID, subfolder: String?, name: String,
         kind: JournalEntry.Kind, trigger: JournalEntry.Trigger
     ) async throws -> Document {
-        let names = [subfolder, name].compactMap { $0 }
-        guard kind == .filing || kind == .correction, names.allSatisfy({ RelativePath($0)?.names.count == 1 })
-        else { throw FilingError.store(.other(EINVAL)) }
-        let target = Location.folder(folder, path: names.joined(separator: "/").precomposedStringWithCanonicalMapping)
+        guard kind == .filing || kind == .correction else { throw FilingError.store(.other(EINVAL)) }
+        let target = try Self.target(in: folder, subfolder: subfolder, name: name)
         return try await exclusively {
             guard try self.store.folders().contains(where: { $0.id == folder && $0.isActive })
             else { throw FilingError.folderMissing(folder) }
             return try await self.perform(id, to: target, kind: kind, trigger: trigger, undoes: nil)
         }
+    }
+
+    /// Throws if one of them is not exactly one name.
+    static func target(in folder: FolderID, subfolder: String?, name: String) throws -> Location {
+        let names = [subfolder, name].compactMap { $0 }
+        guard names.allSatisfy({ RelativePath($0)?.names.count == 1 }) else { throw FilingError.store(.other(EINVAL)) }
+        return .folder(folder, path: names.joined(separator: "/").precomposedStringWithCanonicalMapping)
     }
 
     /// Renames the real folder. Documents in it and configured folders below it stay valid.
@@ -109,11 +118,13 @@ public actor Filer {
     /// Used by UndoService and Recovery. Same steps as `move`, to any location. Only inside
     /// `exclusively`.
     ///
-    /// - Parameter repeated: A planned entry of the same document that did not happen. If the user
-    ///   had confirmed a replaced file with it, only that file is moved.
+    /// - Parameters:
+    ///   - repeated: A planned entry of the same document that did not happen. If the user had confirmed
+    ///     a replaced file with it, only that file is moved.
+    ///   - lastCheck: Runs directly before the move gets into the journal. If it throws, nothing happens.
     func perform(
         _ id: DocumentID, to target: Location, kind: JournalEntry.Kind, trigger: JournalEntry.Trigger,
-        undoes: JournalID?, repeating repeated: JournalEntry? = nil
+        undoes: JournalID?, repeating repeated: JournalEntry? = nil, lastCheck: () throws -> Void = {}
     ) async throws -> Document {
         precondition(isBusy)
         try roots.check(in: files)
@@ -130,6 +141,13 @@ public actor Filer {
             throw FilingError.fileNotConfirmed
         }
         try requireFolder(of: target, folders)
+        // Reading the file can take long, and the user need not wait for a turn to decide something. From
+        // here on, nothing waits until the move is in the journal.
+        if trigger == .automatic {
+            guard document.state == .pending, document.location.isInInbox, try store.document(id) == document
+            else { throw FilingError.contentChanged }
+        }
+        try lastCheck()
 
         let planned = try store.append(JournalEntry(
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,

@@ -21,7 +21,7 @@ private struct Office {
         let parts = library.parts(files: files, recognizer: recognizer, model: model, time: time, settings: { settings })
         let scene = EngineScene(library, parts, time)
         (self.library, self.scene, store) = (library, scene, library.store)
-        review = ReviewService(parts, storeChanged: { await scene.engine.triggered(.user) })
+        review = ReviewService(parts, storeChanged: { await scene.engine.storeChanged() })
     }
 
     func add(_ name: String, _ number: Int = 1) async throws -> Document {
@@ -131,7 +131,7 @@ enum Moment: CaseIterable, Sendable { case recognizing, asking, moving }
 @Test func startsToFileAloneAfterTheLastConfirmation() async throws {
     let library = try TestLibrary()
     try await library.confirmLetters(EngineSettings.neededDocuments - 1)
-    let office = Office(library, settings: EngineSettings(filingAlone: .automatic, modelPassedMeasurement: true))
+    let office = Office(library, settings: EngineSettings(filingAlone: .automatic, modelsThatPassed: [ModelStub().descriptor.id]))
     try await office.scene.start()
     let first = try await office.add("Scan 1.pdf", 1)
     #expect(first.reasons == [.needsConfirmation])

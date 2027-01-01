@@ -41,16 +41,23 @@ final class PlainTextRecognizer: TextRecognizer {
 
 /// A model that always answers what the test says.
 final class ModelStub: DocumentClassifier {
-    let descriptor = ModelDescriptor(id: "stub", displayName: "Stub", contextTokens: 4096)
+    let descriptor: ModelDescriptor
     private let answer: @Sendable (ClassificationRequest) async throws -> ClassificationAnswer
+    private let unloading: @Sendable () -> Void
     private let problem = Mutex<ClassifierProblem?>(nil)
     private let state = Mutex((requests: [ClassificationRequest](), checks: 0, unloads: 0))
     var requests: [ClassificationRequest] { state.withLock { $0.requests } }
     var checks: Int { state.withLock { $0.checks } }
     var unloads: Int { state.withLock { $0.unloads } }
 
-    init(_ answer: @escaping @Sendable (ClassificationRequest) async throws -> ClassificationAnswer = { _ in letterAnswer() }) {
+    init(
+        id: String = "stub",
+        _ answer: @escaping @Sendable (ClassificationRequest) async throws -> ClassificationAnswer = { _ in letterAnswer() },
+        unloading: @escaping @Sendable () -> Void = {}
+    ) {
+        descriptor = ModelDescriptor(id: id, displayName: "Stub", contextTokens: 4096)
         self.answer = answer
+        self.unloading = unloading
     }
 
     func setProblem(_ new: ClassifierProblem?) { problem.withLock { $0 = new } }
@@ -62,7 +69,10 @@ final class ModelStub: DocumentClassifier {
         state.withLock { $0.requests.append(request) }
         return try await answer(request)
     }
-    func unload() async { state.withLock { $0.unloads += 1 } }
+    func unload() async {
+        unloading()
+        state.withLock { $0.unloads += 1 }
+    }
 }
 
 /// Every file is a valid document, unless its content says something else.
@@ -166,11 +176,12 @@ extension TestLibrary {
         model: any DocumentClassifier = ModelStub(), time: TestTime = TestTime(),
         lowMemory: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { _ in } },
         conditions: @escaping @Sendable () -> MachineConditions = { MachineConditions(lowPowerMode: false, isHot: false) },
-        log: @escaping @Sendable (EngineEvent) -> Void = { _ in }, alone: @escaping @Sendable () -> Bool = { true }
+        memory: UInt64 = 16 << 30, log: @escaping @Sendable (EngineEvent) -> Void = { _ in },
+        alone: @escaping @Sendable () -> Bool = { true }
     ) -> EngineScene {
         EngineScene(self, parts(
             store: store, files: files, recognizer: recognizer, model: model, time: time, lowMemory: lowMemory,
-            conditions: conditions, log: log, alone: alone), time)
+            conditions: conditions, memory: memory, log: log, alone: alone), time)
     }
 
     /// - Parameter settings: Also read while the engine works.
@@ -179,7 +190,7 @@ extension TestLibrary {
         model: any DocumentClassifier = ModelStub(), watcher: any InboxWatcher = ManualWatcher(),
         time: TestTime = TestTime(), lowMemory: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { _ in } },
         conditions: @escaping @Sendable () -> MachineConditions = { MachineConditions(lowPowerMode: false, isHot: false) },
-        fault: @escaping @Sendable (FaultPoint) -> Void = { _ in }, log: @escaping @Sendable (EngineEvent) -> Void = { _ in },
+        memory: UInt64 = 16 << 30, fault: @escaping @Sendable (FaultPoint) -> Void = { _ in }, log: @escaping @Sendable (EngineEvent) -> Void = { _ in },
         settings: (@Sendable () -> EngineSettings)? = nil, alone: @escaping @Sendable () -> Bool = { true }
     ) -> EngineParts {
         let store = store ?? self.store, files = files ?? self.files
@@ -187,7 +198,7 @@ extension TestLibrary {
             store: store, files: files, roots: roots, filer: services(files: files, store: store, fault: fault).filer,
             recognizer: recognizer, classifier: model, probe: PlainTextProbe(), watcher: watcher,
             settings: settings ?? { EngineSettings(filingAlone: alone() ? .on : .off) }, conditions: conditions, lowMemory: lowMemory,
-            clock: time.clock, now: { time.now }, uptime: { time.uptime }, log: log)
+            memory: memory, clock: time.clock, now: { time.now }, uptime: { time.uptime }, log: log)
     }
 
     func folderService() -> FolderService { FolderService(files: files, store: store, roots: roots, filer: services().filer) }

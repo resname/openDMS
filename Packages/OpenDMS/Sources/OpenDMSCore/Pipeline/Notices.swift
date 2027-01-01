@@ -32,6 +32,17 @@ public enum Notice: Equatable, Sendable {
     case waitingForMainFolders
 }
 
+/// What the last search for the folders could not settle, and the folders as they were then.
+struct CheckedFolders: Sendable {
+    let check: FolderCheck
+    let folders: [Folder]
+
+    /// False if the user has said since where the folder is, or has removed it.
+    func isAbout(_ folder: Folder) -> Bool {
+        folder.isActive && folders.contains { $0.id == folder.id && $0.path == folder.path && $0.fileID == folder.fileID }
+    }
+}
+
 /// Finds out which notices there are. Almost all follow from the store, so none can be missed.
 struct Notices: Sendable {
     /// How long a move may take before the user hears of it.
@@ -42,11 +53,11 @@ struct Notices: Sendable {
     let now: @Sendable () -> Date
 
     /// - Parameters:
-    ///   - check: What `FolderService.refresh` said last.
+    ///   - checked: `nil` if nobody has looked for the folders yet.
     ///   - secondNames: What the last scan found.
-    func all(_ check: FolderCheck?, secondNames: [Intake.SecondName]) async throws -> [Notice] {
+    func all(_ checked: CheckedFolders?, secondNames: [Intake.SecondName]) async throws -> [Notice] {
         let now = now()
-        return try await moves(now) + folders(check) + documents()
+        return try await moves(now) + folders(checked) + documents()
             + store.waitingFiles().filter { $0.isOverdue(now) }.map { .fileWaits($0) }
             + secondNames.map { .sameFile(name: $0.name, $0.document) }
     }
@@ -63,13 +74,12 @@ struct Notices: Sendable {
         }
     }
 
-    private func folders(_ check: FolderCheck?) throws -> [Notice] {
+    private func folders(_ checked: CheckedFolders?) throws -> [Notice] {
         try store.folders().compactMap { folder in
             if let path = folder.lostPath { return .folderLost(folder.id, lastPath: path) }
-            // The user can have removed it since.
-            guard let check, folder.isActive else { return nil }
-            if check.missing.contains(folder.id) { return .folderMissing(folder.id) }
-            return check.unchecked.contains(folder.id) ? .folderUnchecked(folder.id) : nil
+            guard let checked, checked.isAbout(folder) else { return nil }
+            if checked.check.missing.contains(folder.id) { return .folderMissing(folder.id) }
+            return checked.check.unchecked.contains(folder.id) ? .folderUnchecked(folder.id) : nil
         }
     }
 

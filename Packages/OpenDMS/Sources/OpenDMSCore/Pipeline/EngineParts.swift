@@ -15,6 +15,8 @@ public struct EngineParts: Sendable {
     public var conditions: @Sendable () -> MachineConditions
     /// An element each time the Mac has too little memory, see `MachineMonitor.lowMemory`.
     public var lowMemory: @Sendable () -> AsyncStream<Void>
+    /// How much the Mac has, in bytes.
+    public var memory: UInt64
     /// Measures every pause. Nobody can set it, and it goes on while the Mac sleeps.
     public var clock: any Clock<Duration>
     /// The clock on the wall.
@@ -27,7 +29,8 @@ public struct EngineParts: Sendable {
         store: any Store, files: any FileStore, roots: Roots, filer: Filer, recognizer: any TextRecognizer,
         classifier: any DocumentClassifier, probe: any ReadabilityProbe, watcher: any InboxWatcher,
         settings: @escaping @Sendable () -> EngineSettings, conditions: @escaping @Sendable () -> MachineConditions,
-        lowMemory: @escaping @Sendable () -> AsyncStream<Void>, clock: any Clock<Duration> = ContinuousClock(),
+        lowMemory: @escaping @Sendable () -> AsyncStream<Void>, memory: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        clock: any Clock<Duration> = ContinuousClock(),
         now: @escaping @Sendable () -> Date = { Date() },
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         log: @escaping @Sendable (EngineEvent) -> Void = { _ in }
@@ -43,6 +46,7 @@ public struct EngineParts: Sendable {
         self.settings = settings
         self.conditions = conditions
         self.lowMemory = lowMemory
+        self.memory = memory
         self.clock = clock
         self.now = now
         self.uptime = uptime

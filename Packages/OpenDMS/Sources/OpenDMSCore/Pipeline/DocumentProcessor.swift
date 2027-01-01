@@ -33,11 +33,17 @@ public struct DocumentProcessor: Sendable {
         self.folders = folders
     }
 
-    /// - Parameter beforeModel: Runs after the text was read and before the model is asked.
+    /// What the engine has to do in between, so that text and model do not share the memory.
+    struct Pauses: Sendable {
+        var beforeText: @Sendable () async -> Void = {}
+        /// After the text was read.
+        var beforeModel: @Sendable () async throws -> Void = {}
+    }
+
     /// - Throws: `CancellationError`, `FileStoreError` if library or inbox is not there, and an error of
     ///   the store if it cannot be used. The document is then `pending` as before.
     func process(
-        _ id: DocumentID, with classifier: any DocumentClassifier, beforeModel: @Sendable () async throws -> Void = {}
+        _ id: DocumentID, with classifier: any DocumentClassifier, pauses: Pauses = Pauses()
     ) async throws -> Outcome {
         guard let document = try store.document(id), document.state == .pending, document.location.isInInbox,
               let url = parts.roots.url(for: document.location, folders: [])
@@ -45,7 +51,7 @@ public struct DocumentProcessor: Sendable {
         let attempt = try store.countAttempt(for: id)
         if attempt > Self.maximumAttempts { return try await review(document, [.processingInterrupted]) }
         do {
-            let outcome = try await work(on: document, at: url, classifier, beforeModel)
+            let outcome = try await work(on: document, at: url, classifier, pauses)
             switch outcome {
             case .filed, .review, .failed, .moveUnfinished: break
             case .changed, .onlyInICloud, .heldByOtherApp, .modelProblem: try store.setAttempts(attempt - 1, for: id)
@@ -59,18 +65,22 @@ public struct DocumentProcessor: Sendable {
     // MARK: Reading and asking
 
     private func work(
-        on document: Document, at url: URL, _ classifier: any DocumentClassifier, _ beforeModel: @Sendable () async throws -> Void
+        on document: Document, at url: URL, _ classifier: any DocumentClassifier, _ pauses: Pauses
     ) async throws -> Outcome {
         guard let file = try files.entry(at: url), file.fileID == document.fileID || document.reasons.contains(.fileReplaced)
         else { return .changed }
         guard file.isLocal else { return .onlyInICloud }
+        // The user can choose another model at any time, and `ModelManager` stays the same then.
+        let model = classifier.descriptor
         if case .unavailable(let problem) = try await classifier.availability() { return .modelProblem(problem) }
 
         let sha256 = try await files.sha256(of: url)
-        // Before the model, because both need gigabytes, and because the examples depend on the text.
+        await pauses.beforeText()
+        // All of it before the model, because both need gigabytes to work, and because the examples depend
+        // on the text.
         let text = try await ReadText(url, parts.recognizer)
         try Task.checkCancellation()
-        try await beforeModel()
+        try await pauses.beforeModel()
         let folders = try store.folders(), decisions = try earlierDecisions()
         let known = try knownDocument(like: sha256, than: document.id)
         let analysis = try await DocumentAnalyzer(recognizer: text, classifier: classifier, checker: DocumentChecker()).analyze(
@@ -81,6 +91,8 @@ public struct DocumentProcessor: Sendable {
         // All of that took time, and it is worth something only for this content.
         guard try files.entry(at: url) == file, try await files.sha256(of: url) == sha256, try files.entry(at: url) == file
         else { return .changed }
+        // Otherwise nobody can say which one has answered.
+        guard classifier.descriptor.id == model.id else { return .changed }
 
         var analyzed = document
         // With `fileReplaced`, it says that the user has not confirmed the file.
@@ -89,23 +101,27 @@ public struct DocumentProcessor: Sendable {
         analyzed.sha256 = sha256
         analyzed.metadata = analysis.suggestion?.metadata
         let kept = document.reasons.filter(\.isForTheUserAlone)
-        analyzed.reasons = kept + (kept.isEmpty ? try reasonsToAsk(analysis, analyzed, folders) : analysis.reasons)
+        // The model has seen these paths. The user can rename a folder at any time, so from here on only
+        // its ID counts.
+        let folder = folders.first { $0.isActive && $0.path == analysis.suggestion?.folderName }?.id
+        analyzed.reasons = kept + (kept.isEmpty ? try reasonsToAsk(analysis, by: model, analyzed, folder) : analysis.reasons)
         analyzed.state = analyzed.reasons.isEmpty ? .pending : .review
-        guard try await save(analyzed, replacing: document, analysis, by: classifier.descriptor) else { return .changed }
-        guard analyzed.reasons.isEmpty, let suggestion = analysis.suggestion else { return .review }
-        return try await fileAlone(analyzed, suggestion, folders)
+        guard try await save(analyzed, replacing: document, analysis, by: model) else { return .changed }
+        guard analyzed.reasons.isEmpty, let folder else { return .review }
+        return try await fileAlone(analyzed, analysis, by: model, into: folder)
     }
 
     /// The setting, the decisions of the user and the other documents count as they are now.
-    private func reasonsToAsk(_ analysis: Analysis, _ document: Document, _ folders: [Folder]) throws -> [ReviewReason] {
+    private func reasonsToAsk(
+        _ analysis: Analysis, by model: ModelDescriptor, _ document: Document, _ folder: FolderID?
+    ) throws -> [ReviewReason] {
         let decisions = try earlierDecisions()
         let reasons = analysis.reasonsToAsk(
-            automaticFiling: parts.settings().mayFileAlone(confirmedDocuments: decisions.count))
+            automaticFiling: parts.settings().mayFileAlone(confirmedDocuments: decisions.count, modelID: model.id))
         guard reasons.isEmpty else { return reasons }
         if let known = try knownDocument(like: document.sha256, than: document.id) { return [.duplicate(of: known)] }
-        guard let metadata = document.metadata, let sender = metadata.sender,
-              let folder = folders.first(where: { $0.isActive && $0.path == analysis.suggestion?.folderName }),
-              AutomaticFiling.isConfirmed(folder.id, by: decisions.folders(sender, metadata.documentType))
+        guard let folder, let metadata = document.metadata, let sender = metadata.sender,
+              AutomaticFiling.isConfirmed(folder, by: decisions.folders(sender, metadata.documentType))
         else { return [.firstOfItsKind] }
         return []
     }
@@ -126,29 +142,40 @@ public struct DocumentProcessor: Sendable {
 
     // MARK: Results
 
-    private func fileAlone(_ document: Document, _ suggestion: Suggestion, _ folders: [Folder]) async throws -> Outcome {
-        // As the model saw it. The user can have changed it since.
-        guard let folder = folders.first(where: { $0.isActive && $0.path == suggestion.folderName }),
-              let now = try store.folders().first(where: { $0.id == folder.id }), now.isActive,
-              now.path == folder.path, now.subfolderPerYear == folder.subfolderPerYear
-        else { return .changed }
-        let year = suggestion.metadata.referenceYear.map(String.init)
-        if folder.subfolderPerYear, year == nil { return try await review(document, [.yearMissing]) }
-        func move() async throws {
-            _ = try await parts.filer.move(
-                document.id, to: folder.id, subfolder: folder.subfolderPerYear ? year : nil,
-                name: FileNamer.name(for: suggestion.metadata, originalName: document.originalName), kind: .filing,
-                trigger: .automatic)
+    /// The check whether the user has to be asked is repeated in the same step as the move. Between the
+    /// answer of the model and the move, the app can wait for other moves, for the file and for the folder.
+    private func fileAlone(
+        _ document: Document, _ analysis: Analysis, by model: ModelDescriptor, into id: FolderID
+    ) async throws -> Outcome {
+        @Sendable func folder() throws -> Folder? { try store.folders().first { $0.id == id && $0.isActive } }
+        let year = document.metadata?.referenceYear.map(String.init)
+        @Sendable func move() async throws {
+            try await parts.filer.exclusively {
+                // The user can have removed it.
+                guard let metadata = document.metadata, let current = try folder() else { throw FilingError.contentChanged }
+                if current.subfolderPerYear, year == nil { throw HasToAsk(reasons: [.yearMissing]) }
+                let target = try Filer.target(
+                    in: id, subfolder: current.subfolderPerYear ? year : nil,
+                    name: FileNamer.name(for: metadata, originalName: document.originalName))
+                _ = try await parts.filer.perform(document.id, to: target, kind: .filing, trigger: .automatic, undoes: nil) {
+                    guard try store.document(document.id) == document, try folder() == current
+                    else { throw FilingError.contentChanged }
+                    let reasons = try reasonsToAsk(analysis, by: model, document, id)
+                    if !reasons.isEmpty { throw HasToAsk(reasons: reasons) }
+                }
+            }
         }
         do {
             do {
                 try await move()
             } catch FilingError.folderMissing {
                 // Perhaps it was only renamed in Finder a moment ago.
-                _ = try await self.folders.refresh()
+                _ = try await folders.refresh()
                 try await move()
             }
             return .filed
+        } catch let error as HasToAsk {
+            return try await review(document, error.reasons)
         } catch let error as FilingError {
             if try store.plannedEntries().contains(where: { $0.documentID == document.id }) { return .moveUnfinished }
             // `Filer` has closed the entry and said why.
@@ -159,8 +186,8 @@ public struct DocumentProcessor: Sendable {
             case .unfinished: return try await review(document, [.otherMoveUnfinished])
             case .store(.notLocal):
                 // `Filer` has asked for the download if the folder is the reason.
-                let place = parts.roots.url(for: .folder(folder.id, path: year ?? "-"), folders: [now])
-                if let place, try files.placeholder(onTheWayTo: place) != nil { throw FolderNotLoaded(id: folder.id) }
+                let place = parts.roots.url(for: .folder(id, path: year ?? "-"), folders: try store.folders())
+                if let place, try files.placeholder(onTheWayTo: place) != nil { throw FolderNotLoaded(id: id) }
                 throw error
             default: throw error
             }
@@ -263,6 +290,9 @@ public struct DocumentProcessor: Sendable {
         }
     }
 }
+
+/// It would be filed alone, but at the last moment there is a reason to ask the user.
+private struct HasToAsk: Error { let reasons: [ReviewReason] }
 
 /// The folder, or one around it, is only in iCloud.
 private struct FolderNotLoaded: Error { let id: FolderID }

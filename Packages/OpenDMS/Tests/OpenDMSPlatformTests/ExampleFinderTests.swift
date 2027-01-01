@@ -125,6 +125,9 @@ private struct Desk {
 @Test func learnsNothingFromAutomaticFilings() async throws {
     let desk = Desk(), a = desk.library.a, b = desk.library.b, filer = desk.library.services().filer
     func fileAutomatically(_ id: DocumentID) async throws {
+        var document = try #require(try desk.store.document(id))
+        document.state = .pending
+        try desk.store.save(document)
         _ = try await filer.move(id, to: a.id, subfolder: nil, name: "\(id.rawValue).pdf", kind: .filing, trigger: .automatic)
     }
     let id = try await desk.scan("Fahrrad")

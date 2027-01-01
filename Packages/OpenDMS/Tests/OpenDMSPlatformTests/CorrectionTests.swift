@@ -30,8 +30,7 @@ import Testing
 /// Also if its content is only in iCloud. And nobody has said that the folder is right.
 @Test func movesNothingIfOnlyTheTagsChange() async throws {
     let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
-    _ = try await desk.parts.filer.move(
-        id, to: library.a.id, subfolder: nil, name: letterName, kind: .filing, trigger: .automatic)
+    try await desk.fileAlone(id)
     try library.files.makePlaceholder(library.url.appending(path: "A/\(letterName)"))
     let journal = try desk.store.journal(for: id), paths = library.paths()
     let corrected = try await desk.correct(id, letterMetadata(tags: ["eins", "zwei"]))
@@ -44,8 +43,7 @@ import Testing
 /// The type is not in the name, so there is nothing to move. But it is a decision.
 @Test func countsACorrectionWithoutAMove() async throws {
     let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
-    _ = try await desk.parts.filer.move(
-        id, to: library.a.id, subfolder: nil, name: letterName, kind: .filing, trigger: .automatic)
+    try await desk.fileAlone(id)
     try await desk.correct(id, letterMetadata(type: "Bescheid"))
     #expect(try desk.store.journal(for: id).count == 1 && desk.document(id).metadata?.documentType == "Bescheid")
     #expect(try desk.store.confirmedFilings().map(\.documentType) == ["Bescheid"])

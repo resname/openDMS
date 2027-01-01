@@ -1,6 +1,7 @@
 /// Why a document waits for the user.
 ///
-/// `returnedByUndo` also stands for a document that the user has put back into the inbox by hand.
+/// `returnedByUndo` also stands for a document that the user has put back into the inbox by hand, and for
+/// one that the user has left there and that was edited since.
 public enum ReviewReason: Codable, Hashable, Sendable {
     case needsConfirmation, noFolderFits, tooLittleText, dateMissing, dateInFuture, dateNotInText
     case senderMissing, senderNotInText, yearMissing, yearNotInText

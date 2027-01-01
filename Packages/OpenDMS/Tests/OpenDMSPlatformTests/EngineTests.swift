@@ -81,6 +81,21 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     #expect(document.location == .inbox(name: "back.pdf") && document.state == .review && document.reasons == [.returnedByUndo])
 }
 
+/// The size is the same, so only the checksum tells.
+@Test func readsADocumentAgainThatWasEditedAndPutBack() async throws {
+    let library = try TestLibrary(), scene = library.scene()
+    try await library.confirmLetters(2)
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    try await scene.advance(by: 5)
+    try Data(letter(2).utf8).write(to: library.url.appending(path: "A/\(letterName)"))
+    try library.moveByHand("A/\(letterName)", to: "_Inbox/back.pdf")
+    try await scene.look()
+    let document = try scene.document("Scan 1.pdf")
+    #expect(document.state == .review && document.reasons == [.returnedByUndo])
+    #expect(try library.store.text(of: document.id).map(\.text) == [letter(2)])
+}
+
 @Test func leavesADocumentInTheInbox() async throws {
     let library = try TestLibrary(), scene = library.scene(alone: { false })
     try library.addFile("_Inbox/Scan 1.pdf", letter())
@@ -91,6 +106,33 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     try library.store.save(document)
     for _ in 1...3 { try await scene.look() }
     #expect(try scene.document("Scan 1.pdf") == document)
+}
+
+/// The user decided that it stays there, and then an app has saved it. Only new content is a reason to
+/// ask again, and then the user decides.
+@Test(arguments: [false, true], [false, true])
+func asksAgainAboutALeftDocumentOnlyWithNewContent(isNew: Bool, atomically: Bool) async throws {
+    let library = try TestLibrary(), isOn = Mutex(false), time = TestTime(), model = ModelStub()
+    try await library.confirmLetters(2)
+    let scene = library.scene(model: model, time: time, alone: { isOn.withLock { $0 } })
+    let file = try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    try await scene.advance(by: 5)
+    var document = try scene.document("Scan 1.pdf")
+    document.state = .leftInInbox
+    try library.store.save(document)
+    isOn.withLock { $0 = true }
+    // The new content has the same size, and also counts if it was saved while the app was closed.
+    await scene.engine.stop()
+    try Data(letter(isNew ? 7 : 1).utf8).write(to: file, options: atomically ? .atomic : [])
+    let again = library.scene(model: model, time: time, alone: { isOn.withLock { $0 } })
+    try await again.start()
+    for _ in 1...3 { try await again.look() }
+    let after = try again.document("Scan 1.pdf")
+    #expect(after.state == (isNew ? .review : .leftInInbox) && after.reasons == (isNew ? [.returnedByUndo] : document.reasons))
+    #expect(model.requests.count == (isNew ? 2 : 1))
+    #expect(try library.store.journal(for: document.id).isEmpty)
+    try library.expectConsistentIndex(library.store, [document.id])
 }
 
 // MARK: Recognizing files
@@ -308,6 +350,39 @@ func readsAnEditedDocumentAgain(atomically: Bool) async throws {
     #expect(model.requests.isEmpty && recognizer.names.count == 1)
     try await scene.advance(by: 5 * 60)
     #expect(model.requests.count == 1 && recognizer.names.count == 1)
+}
+
+/// Loading it takes longer than a letter, so it stays there for a whole pile if there is enough memory.
+@Test(arguments: [(8, false), (16, true), (64, true)])
+func keepsTheModelForAPileIfThereIsEnoughMemory(gigabytes: UInt64, isKept: Bool) async throws {
+    let library = try TestLibrary(), isLoaded = Mutex(false), seen = Mutex<[Bool]>([])
+    let model = ModelStub({ _ in
+        isLoaded.withLock { $0 = true }
+        return letterAnswer()
+    }, unloading: { isLoaded.withLock { $0 = false } })
+    let recognizer = PlainTextRecognizer { _, _ in seen.withLock { $0.append(isLoaded.withLock { $0 }) } }
+    let scene = library.scene(recognizer: recognizer, model: model, memory: gigabytes << 30)
+    for number in 1...3 { try library.addFile("_Inbox/Scan \(number).pdf", letter(number)) }
+    try await scene.start()
+    try await scene.advance(by: 5)
+    #expect(seen.withLock { $0 } == [false, isKept, isKept])
+}
+
+/// The Mac had too little memory a short time ago, so the two must not share it.
+@Test func unloadsTheModelBeforeTheTextAfterLowMemory() async throws {
+    let library = try TestLibrary(), low = AsyncStream.makeStream(of: Void.self), atText = Mutex<[Int]>([]), model = ModelStub()
+    let recognizer = PlainTextRecognizer { _, _ in atText.withLock { $0.append(model.unloads) } }
+    let scene = library.scene(recognizer: recognizer, model: model, lowMemory: { low.stream })
+    try await scene.start()
+    low.continuation.yield()
+    while model.unloads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    for number in 1...3 {
+        try library.addFile("_Inbox/Scan \(number).pdf", letter(number))
+        try await scene.look()
+        try await scene.advance(by: 5 * 60)
+    }
+    // The first two after 5 minutes, the third after more than 10.
+    #expect(atText.withLock { $0 } == [2, 3, 3])
 }
 
 @Test func asksTheNewModelAtOnce() async throws {

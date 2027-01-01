@@ -64,6 +64,13 @@ struct ReviewDesk: Sendable {
         try await review.correct(id, Confirmation(folder: .existing((folder ?? library.a).id), metadata: metadata))
     }
 
+    /// As the engine does it, into `A`.
+    func fileAlone(_ id: DocumentID) async throws {
+        try change(id) { ($0.state, $0.reasons) = (.pending, []) }
+        _ = try await parts.filer.move(
+            id, to: library.a.id, subfolder: nil, name: letterName, kind: .filing, trigger: .automatic)
+    }
+
     func undoNewest(_ id: DocumentID) async throws -> Document {
         try await undo.undo(try #require(try undo.undoableEntry(for: id)).id)
     }

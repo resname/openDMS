@@ -20,10 +20,10 @@ private struct Scene {
         checksums = library.checksums()
     }
 
-    func process(_ parts: EngineParts? = nil, beforeModel: @Sendable () async throws -> Void = {}) async throws -> DocumentProcessor.Outcome {
+    func process(_ parts: EngineParts? = nil) async throws -> DocumentProcessor.Outcome {
         let parts = parts ?? library.parts()
         let folders = FolderService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
-        return try await DocumentProcessor(parts, folders: folders).process(id, with: parts.classifier, beforeModel: beforeModel)
+        return try await DocumentProcessor(parts, folders: folders).process(id, with: parts.classifier)
     }
 
     func document() throws -> Document { try #require(try library.store.document(id)) }
@@ -73,12 +73,41 @@ private struct Scene {
 }
 
 /// With a model that passed the measurement, the app starts after the first 30 documents.
-@Test(arguments: [29, 30])
-func startsToFileAloneAfterTheFirstDocuments(confirmed: Int) async throws {
-    let scene = try await Scene(confirmed: confirmed)
-    let parts = scene.library.parts(settings: { EngineSettings(modelPassedMeasurement: true) })
-    #expect(try await scene.process(parts) == (confirmed == 30 ? .filed : .review))
-    #expect(try scene.document().reasons == (confirmed == 30 ? [] : [.needsConfirmation]))
+@Test(arguments: [(29, "stub"), (30, "stub"), (30, "another model")])
+func startsToFileAloneAfterTheFirstDocuments(confirmed: Int, passed: String) async throws {
+    let scene = try await Scene(confirmed: confirmed), isAllowed = confirmed == 30 && passed == "stub"
+    let parts = scene.library.parts(settings: { EngineSettings(modelsThatPassed: [passed]) })
+    #expect(try await scene.process(parts) == (isAllowed ? .filed : .review))
+    #expect(try scene.document().reasons == (isAllowed ? [] : [.needsConfirmation]))
+}
+
+/// The user chooses another model while the text is read, or while the old one answers. Nobody can say
+/// then which one has answered.
+@Test(arguments: [false, true], ["old", "new"])
+func neverTakesTheAnswerOfOneModelForThatOfAnother(duringTheAnswer: Bool, passed: String) async throws {
+    let scene = try await Scene(confirmed: 30), manager = Mutex<ModelManager?>(nil), choice = Mutex<Task<Void, any Error>?>(nil)
+    @Sendable func chooseTheNewOne() -> Task<Void, any Error> { Task { try await manager.withLock { $0! }.select(.qwen4B) } }
+    let old = ModelStub(id: "old") { _ in
+        if duringTheAnswer {
+            choice.withLock { $0 = chooseTheNewOne() }
+            while await manager.withLock({ $0! }).numberWaiting == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        }
+        return letterAnswer()
+    }
+    let new = ModelStub(id: "new"), models = ModelManager(factory: { $0 == .apple ? old : new })
+    manager.withLock { $0 = models }
+    try await models.select(.apple)
+    let recognizer = PlainTextRecognizer { _, number in if !duringTheAnswer, number == 1 { try await chooseTheNewOne().value } }
+    let parts = scene.library.parts(recognizer: recognizer, model: models, settings: { EngineSettings(modelsThatPassed: [passed]) })
+
+    let first = try await scene.process(parts)
+    try await choice.withLock { $0 }?.value
+    // If the answer was there before the change, it still counts as that of the old one.
+    #expect(first == .changed || duringTheAnswer && first == (passed == "old" ? .filed : .review))
+    let second = first == .changed ? try await scene.process(parts) : first
+    let used = try #require(try scene.library.store.latestSuggestion(for: scene.id)).modelID
+    #expect(second == (used == passed ? .filed : .review))
+    #expect(used == (new.requests.isEmpty ? "old" : "new"))
 }
 
 @Test(arguments: [0, 1])

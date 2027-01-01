@@ -8,8 +8,7 @@ struct Upkeep: Sendable {
     private let recovery: Recovery
     private let notices: Notices
     private let log: @Sendable (EngineEvent) -> Void
-    /// What the last search for the folders could not settle.
-    private(set) var folderCheck: FolderCheck?
+    private var folderCheck: CheckedFolders?
 
     init(_ parts: EngineParts) {
         store = parts.store
@@ -51,7 +50,7 @@ struct Upkeep: Sendable {
         let folders = folders
         do {
             let check = try await folders.refresh()
-            folderCheck = check
+            folderCheck = CheckedFolders(check: check, folders: try store.folders())
             return check.unchecked.isEmpty
         } catch let error as FilingError where !error.concernsEverything {
             // A rename is open, or a folder needs the user. What was known before still holds.
