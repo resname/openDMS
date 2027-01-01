@@ -79,8 +79,25 @@ public struct DocumentChecker: Sendable {
     private func senderReasons(_ input: CheckInput) -> [ReviewReason] {
         guard let sender = input.suggestion.metadata.sender, !SenderMatcher.normalize(sender).isEmpty
         else { return [.senderMissing] }
-        return SenderMatcher.occurs(sender, in: input.text, similarity: thresholds.senderSimilarity) ? [] : [.senderNotInText]
+        if !SenderMatcher.occurs(sender, in: input.text, similarity: thresholds.senderSimilarity) { return [.senderNotInText] }
+        let words = SenderMatcher.normalize(sender).split(separator: " ").map(String.init)
+        return Self.generalWords.isSuperset(of: words) ? [.senderDoubtful] : []
     }
+
+    /// Words for departments, offices and trades. Alone they do not say who wrote, and every other
+    /// pharmacy would have the same name. Offices are missing here: a household has one `Finanzamt`.
+    private static let generalWords: Set = [
+        "der", "die", "das", "ihr", "ihre", "eure", "fur", "und", "of", "the", "freie", "abteilung", "referat", "sachgebiet", "team",
+        "leitung", "geschaftsfuhrung", "geschaftsfuhrer", "vorstand", "verwaltung", "hausverwaltung", "immobilienverwaltung",
+        "personalabteilung", "personalwesen", "personal", "buchhaltung", "rechnungsstelle", "kundenservice", "kundendienst",
+        "schadenabteilung", "vertrieb", "burgermeister", "burgermeisterin", "oberburgermeister", "stadtverwaltung",
+        "apotheke", "praxis", "arztpraxis",
+        "zahnarztpraxis", "klinik", "krankenhaus", "labor", "arzt", "arztin", "oberarzt", "oberarztin", "tankstelle", "werkstatt",
+        "autohaus", "supermarkt", "baumarkt", "markt", "filiale", "restaurant", "hotel", "bank", "sparkasse", "versicherung",
+        "krankenkasse", "verein", "schule", "kita", "vermieter", "vermieterin", "handler", "verkaufer", "arbeitgeber", "absender",
+        "stadt", "gemeinde", "head", "people", "department", "hr", "human", "resources", "customer", "service", "accounts",
+        "management", "office", "manager",
+    ]
 
     private func yearReasons(_ input: CheckInput) -> [ReviewReason] {
         guard input.folder?.subfolderPerYear == true else { return [] }

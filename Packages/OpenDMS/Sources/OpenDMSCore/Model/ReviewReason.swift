@@ -11,6 +11,8 @@ public enum ReviewReason: Codable, Hashable, Sendable {
     case fileReplaced
     /// The date is in the text, but may be another one than the date of issue.
     case dateDoubtful
+    /// The sender is only a general word, such as `Personalabteilung`.
+    case senderDoubtful
     /// The text names several years, or none clearly.
     case yearDoubtful
     /// Nothing is wrong, but the user has not yet decided often enough about this sender and type.
