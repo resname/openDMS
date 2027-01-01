@@ -152,7 +152,8 @@ public actor Filer {
         let planned = try store.append(JournalEntry(
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
             source: document.location, target: target, fileID: file.fileID, size: file.size, sha256: sha256,
-            undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+            undoes: undoes, previousMetadata: document.location.isInInbox ? nil : document.metadata, state: .planned,
+            createdAt: clock(), finishedAt: nil))
         runningMove = planned
         defer { runningMove = nil }
         fault(.afterPlanned)
@@ -175,6 +176,8 @@ public actor Filer {
         if entry.trigger == .user, entry.kind == .filing || entry.kind == .correction,
            let decision = try store.latestDecision(for: id), decision.needsMove, decision.folderID == document.folderID {
             document.metadata = decision.metadata
+        } else if let undone = entry.undoes, let move = try store.journal(for: id).first(where: { $0.id == undone }) {
+            document.takeBackMetadata(of: move)
         }
         if entry.target.isInInbox {
             document.state = .review
@@ -430,6 +433,14 @@ extension Document {
         self.location = location
         folderID = if case .folder(let folder, _) = location { folder } else { nil }
         if location.isInInbox { filedAt = nil }
+    }
+
+    /// Sets what it was before a move that no longer counts. The tags stay, because they are in no name.
+    /// In the inbox, everything stays: what the user has typed is the better suggestion.
+    mutating func takeBackMetadata(of move: JournalEntry) {
+        guard !location.isInInbox, var old = move.previousMetadata else { return }
+        old.tags = metadata?.tags ?? old.tags
+        metadata = old
     }
 
     /// Throws if this file is only at the place of a document whose own file is gone. The file

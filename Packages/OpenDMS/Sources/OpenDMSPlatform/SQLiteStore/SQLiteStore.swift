@@ -181,6 +181,7 @@ public final class SQLiteStore: Store {
                 "document_id": entry.documentID?.rawValue.uuidString, "folder_id": entry.folderID?.rawValue.uuidString,
                 "file_id": Int64(bitPattern: entry.fileID), "size": entry.size, "sha256": entry.sha256,
                 "undoes": entry.undoes?.rawValue.uuidString, "state": entry.state.rawValue,
+                "previous_metadata": try entry.previousMetadata.map(JSON.text),
                 "created_at": entry.createdAt.timeIntervalSinceReferenceDate,
                 "finished_at": entry.finishedAt?.timeIntervalSinceReferenceDate,
             ]
@@ -276,7 +277,8 @@ public final class SQLiteStore: Store {
                     folderID: try row.optional("folder_id").map(FolderID.init(rawValue:)),
                     source: try row.location("source"), target: try row.location("target"),
                     fileID: try row.fileID() ?? 0, size: try row.value("size"), sha256: try row.optional("sha256"),
-                    undoes: try row.optional("undoes").map(JournalID.init(rawValue:)), state: try row.value("state"),
+                    undoes: try row.optional("undoes").map(JournalID.init(rawValue:)),
+                    previousMetadata: try row.optionalJSON("previous_metadata"), state: try row.value("state"),
                     createdAt: Date(timeIntervalSinceReferenceDate: try row.value("created_at")),
                     finishedAt: try row.optional("finished_at").map(Date.init(timeIntervalSinceReferenceDate:)))
             }
@@ -360,6 +362,11 @@ extension Row {
         guard let value = try? JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
         else { throw SQLiteStore.Failure.unreadable(column: column) }
         return value
+    }
+
+    func optionalJSON<Value: Decodable>(_ column: String) throws -> Value? {
+        let text: String? = try optional(column)
+        return try text == nil ? nil : json(column)
     }
 
     func fileID() throws -> UInt64? { (try optional("file_id") as Int64?).map(UInt64.init(bitPattern:)) }

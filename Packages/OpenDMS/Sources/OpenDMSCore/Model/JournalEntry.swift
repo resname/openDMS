@@ -20,6 +20,9 @@ public struct JournalEntry: Codable, Equatable, Sendable {
     public let sha256: String?
     /// The entry that this one takes back.
     public let undoes: JournalID?
+    /// What the document was before this move. Only for moves that began in the library: if such a move is
+    /// taken back or lost, name and metadata must still go together.
+    public let previousMetadata: DocumentMetadata?
     public var state: State
     public let createdAt: Date
     public var finishedAt: Date?
@@ -27,7 +30,7 @@ public struct JournalEntry: Codable, Equatable, Sendable {
     public init(
         id: JournalID, sequence: Int64, kind: Kind, trigger: Trigger, documentID: DocumentID?, folderID: FolderID?,
         source: Location, target: Location, fileID: UInt64, size: Int64, sha256: String?, undoes: JournalID?,
-        state: State, createdAt: Date, finishedAt: Date?
+        previousMetadata: DocumentMetadata? = nil, state: State, createdAt: Date, finishedAt: Date?
     ) {
         self.id = id
         self.sequence = sequence
@@ -41,6 +44,7 @@ public struct JournalEntry: Codable, Equatable, Sendable {
         self.size = size
         self.sha256 = sha256
         self.undoes = undoes
+        self.previousMetadata = previousMetadata
         self.state = state
         self.createdAt = createdAt
         self.finishedAt = finishedAt

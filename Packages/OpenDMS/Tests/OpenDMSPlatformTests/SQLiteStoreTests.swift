@@ -81,6 +81,21 @@ private func entry(
     #expect(try store.journal(before: entries[1].sequence, limit: 5) == [entries[0]])
 }
 
+@Test func keepsWhatADocumentWasBeforeAMove() throws {
+    let library = try TestLibrary(), filed = document(.folder(library.a.id, path: "x.pdf"))
+    try library.store.save(filed)
+    for metadata in [letterMetadata(), letterMetadata(sender: nil, date: nil, year: nil, tags: []), nil] {
+        let plan = entry(filed, to: .folder(library.b.id, path: "x.pdf"), kind: .correction)
+        let move = try library.store.append(JournalEntry(
+            id: JournalID(), sequence: 0, kind: .correction, trigger: .user, documentID: filed.id, folderID: nil,
+            source: plan.source, target: plan.target, fileID: 1, size: 5, sha256: "ab", undoes: nil,
+            previousMetadata: metadata, state: .planned, createdAt: Date(), finishedAt: nil))
+        let stored = try #require(try library.store.journal(for: filed.id).first)
+        #expect(stored.id == move.id && stored.previousMetadata == metadata)
+        try library.store.finish(move.id, state: .notMoved, document: nil, folder: nil)
+    }
+}
+
 @Test func changesOnlyPlannedEntries() throws {
     let library = try TestLibrary(), store = library.store
     var file = document(.inbox(name: "a.pdf"))

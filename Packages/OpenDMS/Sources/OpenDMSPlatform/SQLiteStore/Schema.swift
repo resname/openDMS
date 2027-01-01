@@ -21,6 +21,10 @@ enum Schema {
         migrator.registerMigration("decision-needs-move") {
             try $0.execute(sql: "ALTER TABLE decision ADD COLUMN needs_move INTEGER NOT NULL DEFAULT 0")
         }
+        // JSON. Depends only on v1.
+        migrator.registerMigration("journal-previous-metadata") {
+            try $0.execute(sql: "ALTER TABLE journal ADD COLUMN previous_metadata TEXT")
+        }
         return migrator
     }
 
