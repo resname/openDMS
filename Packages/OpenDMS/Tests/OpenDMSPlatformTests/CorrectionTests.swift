@@ -299,14 +299,52 @@ private let addendumName = "2026-05-05 Nordlicht – Nachtrag.pdf"
     #expect(try desk.store.confirmedFilings().map(\.title) == [wanted.title])
 }
 
-/// What the user said about the type was about the document in the other folder. Too few decisions only mean
-/// one more question.
-@Test func undoBelowAChangeWithoutAMoveLeavesNoDecision() async throws {
-    let desk = try ReviewDesk(), id = try await desk.scan()
+/// The change of the type was about the withdrawn correction. What the user said before it counts again,
+/// whether the correction went to another folder or only changed the name.
+@Test(arguments: [false, true]) func undoBelowAChangeWithoutAMoveBringsBackTheDecision(otherFolder: Bool) async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan(), folder = otherFolder ? desk.library.b : desk.library.a
     try await desk.confirm(id)
-    try await desk.correct(id, in: desk.library.b)
-    try await desk.correct(id, in: desk.library.b, letterMetadata(type: "Brief"))
+    try await desk.correct(id, in: folder, letterMetadata(sender: "Nordlicht"))
+    try await desk.correct(id, in: folder, letterMetadata(sender: "Nordlicht", type: "Brief"))
+    try await desk.correct(id, in: folder, letterMetadata(sender: "Nordlicht", type: "Bescheid"))
+    #expect(try desk.store.confirmedFilings().map(\.documentType) == ["Bescheid"])
     let undone = try await desk.undoNewest(id)
     #expect(undone.folderID == desk.library.a.id && undone.metadata == letterMetadata())
+    let counting = try desk.store.confirmedFilings()
+    #expect(counting.map(\.sender) == [letterMetadata().sender] && counting.map(\.documentType) == ["Rechnung"])
+    #expect(try desk.store.decisions().map(\.isActive) == [true, false, false, false])
+    // What the user says from now on counts as always.
+    try await desk.correct(id, letterMetadata(type: "Mahnung"))
+    #expect(try desk.store.confirmedFilings().map(\.documentType) == ["Mahnung"])
+    _ = try await desk.undoNewest(id)
     #expect(try desk.store.confirmedFilings().isEmpty)
+}
+
+/// For example one that the user had moved into the library without the app.
+@Test(arguments: [[], ["neu"]]) func undoBringsBackThatNothingWasKnown(tags: [String]) async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
+    try await desk.fileAlone(id)
+    try desk.change(id) { $0.metadata = nil }
+    let wanted = letterMetadata(sender: "Nordlicht", tags: tags), corrected = try await desk.correct(id, wanted)
+    let metadata = try await desk.undoNewest(id).metadata
+    #expect(metadata?.sender == nil && metadata?.date == nil && (metadata?.title ?? "").isEmpty)
+    #expect(metadata?.tags ?? [] == tags)
+    #expect(try await desk.correct(id, wanted).location == corrected.location)
+}
+
+/// Nobody can say which of the two is meant, so the document must not leave its folder in the index.
+@Test func asksIfAFolderWasRenamedAndMadeAgain() async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    _ = try await desk.folders.refresh()
+    try await desk.confirm(id)
+    try library.moveByHand("A", to: "Z")
+    try library.addFolder("A")
+    let before = try desk.document(id)
+    for metadata in [letterMetadata(tags: ["neu"]), letterMetadata(title: "x")] {
+        try await desk.expectNoMove(FilingError.folderNotConfirmed(library.a.id)) { try await desk.correct(id, metadata) }
+        #expect(try desk.document(id) == before)
+    }
+    _ = try await desk.folders.relocate(library.a.id, to: library.url.appending(path: "Z"))
+    #expect(try await desk.correct(id, letterMetadata(title: "x")).folderID == library.a.id)
+    #expect(library.paths() == ["Z/2026-03-14 Musterhaus Versicherung AG – x.pdf"])
 }

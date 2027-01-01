@@ -159,8 +159,8 @@ public struct Decision: Codable, Equatable, Sendable {
     /// the document was not filed automatically since.
     ///
     /// So after an undone correction the decision before it counts again, but not after one that
-    /// failed: the user still thinks that the old folder is wrong. And not if the user has said something
-    /// without a move in between, for example about the type. Then none counts, and the app asks once more.
+    /// failed: the user still thinks that the old folder is wrong. What the user has said after the undone
+    /// one and without a move, for example about the type, no longer counts either.
     public var isActive: Bool
 
     public init(

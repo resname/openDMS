@@ -345,7 +345,7 @@ Every move can be undone, including weeks later and independently of other docum
 - An undo is itself a journal entry and uses the same steps as 6.6.
 - Undo follows folders that were renamed in the app since that move. **[Call]**
 - **[Call]** The journal entry of a move inside the library also stores what the document was before it. An undo that leaves the document in the library brings back sender, date, year, title and type, so that they match the name again. The tags stay. The same happens if the check after a restart finds that such a move was lost. If the undo returns the document to the inbox, what the user has typed stays as the suggestion.
-- If the user has changed something without a move since the undone one, for example the type, no decision counts after the undo, and the app asks once more.
+- What the user has changed since the undone move without another one, for example the type, no longer counts either. The decision before the undone one counts again.
 
 If the file was moved or renamed outside the app, the app looks for it by file ID, then by size and checksum among files that are already downloaded. If it finds nothing, it says so and changes nothing.
 

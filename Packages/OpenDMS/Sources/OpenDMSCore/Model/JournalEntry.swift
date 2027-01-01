@@ -21,7 +21,7 @@ public struct JournalEntry: Codable, Equatable, Sendable {
     /// The entry that this one takes back.
     public let undoes: JournalID?
     /// What the document was before this move. Only for moves that began in the library: if such a move is
-    /// taken back or lost, name and metadata must still go together.
+    /// taken back or lost, name and metadata must still go together. Then `nil` means that nothing was known.
     public let previousMetadata: DocumentMetadata?
     public var state: State
     public let createdAt: Date

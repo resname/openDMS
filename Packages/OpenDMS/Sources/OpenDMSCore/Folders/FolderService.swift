@@ -224,7 +224,6 @@ public struct FolderService: Sendable {
     }
 
     /// The same. Only inside `Filer.exclusively`.
-    @discardableResult
     func refreshNow() throws -> FolderCheck {
         try finder.checkRoots()
         try requireNoOpenRename()

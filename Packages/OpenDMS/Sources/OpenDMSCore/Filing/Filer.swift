@@ -438,9 +438,12 @@ extension Document {
     /// Sets what it was before a move that no longer counts. The tags stay, because they are in no name.
     /// In the inbox, everything stays: what the user has typed is the better suggestion.
     mutating func takeBackMetadata(of move: JournalEntry) {
-        guard !location.isInInbox, var old = move.previousMetadata else { return }
-        old.tags = metadata?.tags ?? old.tags
-        metadata = old
+        guard !location.isInInbox, !move.source.isInInbox else { return }
+        let tags = metadata?.tags ?? []
+        // It can have had none at all. Tags are only kept together with the rest.
+        let nothing = DocumentMetadata(documentType: "", sender: nil, date: nil, referenceYear: nil, title: "", tags: [])
+        metadata = move.previousMetadata ?? (tags.isEmpty ? nil : nothing)
+        metadata?.tags = tags
     }
 
     /// Throws if this file is only at the place of a document whose own file is gone. The file

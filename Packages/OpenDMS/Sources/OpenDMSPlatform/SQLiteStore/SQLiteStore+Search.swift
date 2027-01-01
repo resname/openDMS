@@ -127,7 +127,8 @@ extension SQLiteStore {
     /// check after a restart.
     ///
     /// The journal says what came after a decision, because the clock of the Mac can change. `move` is
-    /// what the user did with a decision: after it and before the next one.
+    /// what the user did with a decision: after it and before the next one. A decision also ends when the
+    /// move before it is taken back, because it was about what the document was after that move.
     private static let counting = """
         SELECT decision.number FROM document JOIN decision ON decision.number = (
             SELECT max(latest.number) FROM decision AS latest
@@ -138,7 +139,11 @@ extension SQLiteStore {
                     AND move.state = 'done' AND move.target_folder_id = latest.folder_id
                     AND NOT EXISTS (
                         SELECT 1 FROM decision AS next WHERE next.document_id = latest.document_id
-                            AND next.number > latest.number AND next.after_sequence < move.sequence)))
+                            AND next.number > latest.number AND next.after_sequence < move.sequence))
+                AND NOT EXISTS (
+                    SELECT 1 FROM journal AS undo JOIN journal AS undone ON undone.id = undo.undoes
+                    WHERE undo.document_id = latest.document_id AND undo.state = 'done'
+                        AND undo.sequence > latest.after_sequence AND undone.sequence <= latest.after_sequence))
         WHERE document.state = 'filed' AND document.location_kind = 'folder'
             AND document.location_folder_id = decision.folder_id
             AND NOT EXISTS (

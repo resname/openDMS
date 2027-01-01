@@ -233,7 +233,9 @@ public struct ReviewService: Sendable {
     private func follow(_ known: Document, selection: FolderSelection?) async throws -> Document {
         // Otherwise a folder that was renamed in Finder would seem to be another one. This can change the
         // place of the document in the index.
-        try self.folders.refreshNow()
+        let unchecked = try self.folders.refreshNow().unchecked
+        // Its place says nothing now, and the document would leave its folder.
+        if let id = known.folderID, unchecked.contains(id) { throw FilingError.folderNotConfirmed(id) }
         let known = try store.document(known.id) ?? known, folders = try store.folders(), file: FileEntry, location: Location
         do {
             (file, location) = try await finder.currentFile(of: known, isConfirmed: true, folders)
