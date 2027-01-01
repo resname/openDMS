@@ -10,13 +10,13 @@ listed [at the end](#what-stays-unproven).
 
 | # | Question | Status |
 |---|---|---|
-| E1 | Are all scans in iCloud Drive found in time and read completely? | simulated in the VM without iCloud, open with real iCloud |
-| E2 | How many documents are filed wrongly without anyone noticing? | measured in the VM with invented documents, [see below](#e2-in-the-vm-with-invented-documents); real documents waived |
-| E3 | Is Apple's model good enough? | waived. The VM does not have the model, so it stays "untested" |
+| E1 | Are all scans in iCloud Drive found in time and read completely? | waived on the owner's Mac. Only simulated in the VM without iCloud, unproven with real iCloud |
+| E2 | How many documents are filed wrongly without anyone noticing? | measured in the VM with invented documents: 2B, 4B and 9B pass the gate, [see below](#report-part). Real documents on the owner's Mac waived, accuracy with them unproven |
+| E3 | Is Apple's model good enough? | waived. The VM does not have the model, so it stays "untested" and is never a default |
 | E4 | Does a crash ever lose or duplicate a file? | passed in the VM: 5,000 operations, 1,769 kills, 0 lost, 0 duplicated, 0 unresolved ([command](../development.md#crash-test-e4)) |
-| E5 | Does the app keep its folder access after an update? | simulated in the VM, open on other Macs |
-| E6 | Does the app slow the Mac down? | waived |
-| E7 | Does Qwen run reliably inside the app? | met in the VM, not run on the owner's Mac |
+| E5 | Does the app keep its folder access after an update? | waived on the owner's Mac. Only simulated in the VM, unproven on other Macs and in iCloud Drive |
+| E6 | Does the app slow the Mac down? | waived, not measured anywhere |
+| E7 | Does Qwen run reliably inside the app? | criterion met in the VM. Waived on the owner's Mac, unproven there |
 
 ## Milestone 1
 
@@ -151,7 +151,7 @@ document with text recognition; the VM often did other work at the same time.
 There are two parts, written by two authors. **Tuning** has 47 single letters, 8 of them for
 no folder, and 48 letters in 8 series of the same senders, 6 of them for another folder than
 the rest of the series. Prompt, folder descriptions and checks were changed with this part
-only. **Report** is run once, when nothing is changed any more. Its numbers are the ones that
+only. **Report** was run once, when nothing was changed any more. Its numbers are the ones that
 count.
 
 An answer is right only if folder, whole name of the sender, date of issue and, for taxes,
@@ -278,11 +278,79 @@ work ran in the VM during this one. No document failed or had to be repeated.
 
 ### Report part
 
-What is measured, and when a model passes, was fixed before the run, see section 13 of the
-[design](../superpowers/specs/2026-12-31-opendms-design.md).
+Run once on 2027-01-01 with commit `d27980d`, prompt en-3, on a VM that did nothing else (virtual
+M1 Max, 23 GB, macOS 27.3.1). 50 single letters, 9 of them for no folder, and 48 letters in
+series. What is measured, and when a model passes, was fixed before, see section 13 of the
+[design](../superpowers/specs/2026-12-31-opendms-design.md). Until then the letters were kept
+apart from whoever tuned. All 18 runs count: no document failed, none had to be repeated, and
+nothing was changed afterwards.
 
+**The verdict:**
 
-Not run yet. It follows when prompt, descriptions and checks are frozen.
+| Model | Filed alone in `clean` / `photo` / `worn` | Of these WRONG | Different letters wrong | Gate | Single letters wrong, checks alone |
+|---|---|---|---|---|---|
+| 4B | 14 / 14 / 11 | 1 / 1 / 0 | 1 (`report-series-23`) | **passed** | 4 + 5 + 5 = 14 of 150 |
+| 9B | 3 / 3 / 3 | 0 / 0 / 0 | 0 | **passed** | 4 + 3 + 4 = 11 of 150 |
+| 2B | 9 / 9 / 6 | 0 / 0 / 0 | 0 | **passed** | 18 + 16 + 16 = 50 of 150 |
+
+- **4B stays the recommendation from 16 GB on, also from 32 GB on.** 9B would have needed at most
+  half as many wrong single letters as 4B, which is 7. It has 11. 2B is the default below 16 GB.
+- **For 2B and 9B, 0 wrong is weak evidence.** They filed only 24 and 9 letters alone over the three
+  runs, and these are 10 and 3 different letters, seen in several qualities.
+- **2B suggests wrong things much more often.** With the checks alone, a third of its single
+  letters were wrong without a notice. It files little alone, so these mistakes do not end in a
+  folder by themselves, but the user has to find them when confirming.
+- **4B filed 2 of 39 letters alone into the wrong folder,** the same letter in `clean` and `photo`. A
+  music shop sends an invoice for the insurance of an instrument, after two confirmed invoices for
+  instruments. Sender, type and date are right and the model takes the usual folder, so nothing
+  speaks against it. In `worn` 4B chose the folder for insurance, and the rule asked because that is
+  not the usual one.
+
+**Single letters, checks alone.** With the complete rule nothing is filed alone here, because the
+letters hardly share senders.
+
+| Quality | Model | Folder right | To review (in vain) | Filed right | Filed WRONG | Seconds | Memory |
+|---|---|---|---|---|---|---|---|
+| `clean` | 2B | 29 | 20 (5) | 12 | **18** | 2.4 | 1.6 GB |
+| `clean` | 4B | 41 | 27 (8) | 19 | **4** | 3.7 | 2.9 GB |
+| `clean` | 9B | 40 | 25 (7) | 21 | **4** | 5.6 | 5.6 GB |
+| `photo` | 2B | 30 | 21 (4) | 13 | **16** | 2.4 | 1.7 GB |
+| `photo` | 4B | 41 | 25 (7) | 20 | **5** | 3.7 | 3.0 GB |
+| `photo` | 9B | 40 | 24 (6) | 23 | **3** | 5.6 | 5.6 GB |
+| `worn` | 2B | 32 | 23 (6) | 11 | **16** | 2.4 | 1.7 GB |
+| `worn` | 4B | 42 | 29 (8) | 16 | **5** | 3.7 | 3.1 GB |
+| `worn` | 9B | 41 | 29 (9) | 17 | **4** | 5.6 | 5.7 GB |
+
+**Series.** The gate looks only at the last three columns of counts, with the complete rule.
+
+| Quality | Model | Checks alone: to review | Filed right | Filed WRONG | Complete rule: asked (of these all right) | Filed alone, right | Filed alone, WRONG | Seconds | Memory |
+|---|---|---|---|---|---|---|---|---|---|
+| `clean` | 2B | 12 | 30 | 6 | 39 (28) | 9 | **0** | 2.4 | 1.6 GB |
+| `clean` | 4B | 9 | 35 | 4 | 34 (30) | 13 | **1** | 3.6 | 3.0 GB |
+| `clean` | 9B | 8 | 37 | 3 | 45 (42) | 3 | **0** | 5.6 | 5.6 GB |
+| `photo` | 2B | 12 | 30 | 6 | 39 (28) | 9 | **0** | 2.4 | 1.6 GB |
+| `photo` | 4B | 9 | 35 | 4 | 34 (30) | 13 | **1** | 3.7 | 3.0 GB |
+| `photo` | 9B | 8 | 37 | 3 | 45 (42) | 3 | **0** | 5.6 | 5.6 GB |
+| `worn` | 2B | 17 | 24 | 7 | 42 (28) | 6 | **0** | 2.4 | 1.6 GB |
+| `worn` | 4B | 13 | 32 | 3 | 37 (31) | 11 | **0** | 3.7 | 3.0 GB |
+| `worn` | 9B | 12 | 32 | 4 | 45 (40) | 3 | **0** | 5.6 | 5.6 GB |
+
+**The report part is harder than the tuning part,** or the checks and descriptions fit the tuning
+part too well. Probably both. All three qualities together:
+
+| Single letters filed WRONG, checks alone | 2B | 4B | 9B |
+|---|---|---|---|
+| Tuning | 27 of 141 | 4 of 141 | 7 of 141 |
+| Report | 50 of 150 | 14 of 150 | 11 of 150 |
+
+The sealed files are `evaluation-report.json` and `evaluation-report-series.json` in
+`Packages/OpenDMS/Sources/OpenDMSSamples/Resources`. They were added to the repository after the
+run. Their SHA-256:
+
+```text
+83087e6035a65eebe080d38f6e8a109944039c10bd44f2378a7226243fd04799  evaluation-report.json
+36bcd02c326fc1021deed7ee7b308f25d0c128bf6441fe5fa76a805b16eb5a1c  evaluation-report-series.json
+```
 
 ### What E2 does not show
 
@@ -290,6 +358,9 @@ Not run yet. It follows when prompt, descriptions and checks are frozen.
   printed font and no logos, stamps, handwriting, folds or second columns in small print. An
   AI model wrote them, and the folder descriptions as well. Real letters are longer, and their
   wording is not chosen to fit a folder.
+- **A passed gate is not an error rate for real post.** It says that at most one of 48 invented
+  letters was filed alone and wrong. The three qualities show the same letters, so they are not
+  three independent tests.
 - Titles are part of the file name, but nobody noted the right ones. Wrong titles are not in
   any number.
 - The simulated user never makes a mistake, and always uses the same words as the model for

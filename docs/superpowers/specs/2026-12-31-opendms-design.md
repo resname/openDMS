@@ -42,7 +42,7 @@ The project has failed, even if it technically works, if:
 | Folders | Fresh start with a small starter set that the user edits. **[Decided]** The set itself is in section 5. |
 | File content | Never changed. The app only renames and moves. No PDF conversion, no added text layer. **[Decided]** |
 | Uncertain cases | Go to review, never filed on a guess. **[Decided]** |
-| Autonomy | Every document needs confirmation at first. After 30 decisions the app begins to file alone, if the chosen model has passed E2 (section 13). **[Decided]** With any other model every document needs confirmation for good, unless the user switches automatic filing on. In both cases the app files alone only what the user has confirmed twice before, see 6.4. **[Call]** |
+| Autonomy | Every document needs confirmation at first. After 30 decisions the app begins to file alone, if the chosen model has passed E2 (section 13). **[Decided]** Qwen3.5 2B, 4B and 9B have passed. With any other model every document needs confirmation for good, unless the user switches automatic filing on. In both cases the app files alone only what the user has confirmed twice before, see 6.4. **[Call]** |
 | Model choice | Picked automatically from the Mac's hardware, can be overridden in settings. **[Decided]** |
 | Background | A setting decides whether the app keeps running in the background or only works while open. **[Decided]** |
 | Interface languages | English and German. **[Decided]** |
@@ -143,9 +143,10 @@ Privacy rules for backends:
 | Mac | Default | Alternative |
 |---|---|---|
 | Below 16 GB RAM | Qwen3.5 2B, 4-bit, with a note that it makes clearly more mistakes | Apple's model, HTTP |
-| 16 GB or more | Qwen3.5 4B, 4-bit | Qwen3.5 2B or 9B, Apple's model, HTTP |
+| 16 GB or more | Qwen3.5 4B, 4-bit | Qwen3.5 2B, Apple's model, HTTP |
+| 32 GB or more | Qwen3.5 4B, 4-bit | Qwen3.5 2B or 9B, Apple's model, HTTP |
 
-From 32 GB on, 9B is recommended instead of 4B if the report part of E2 speaks for it. The rule was fixed before the run, see section 13.
+4B stays the recommendation from 32 GB on too. 9B passed the gate of E2 as well, but was not clearly better: 11 wrong single letters against 14 with 4B, and the rule fixed before the run asks for half as many, see section 13. 2B passed too, but suggests wrong things more than three times as often as 4B.
 Apple's model is offered as "untested" and is never a default: experiment E3 was waived, so nobody knows how it files. If the default is not available, the app says so and does not switch silently. Qwen3.5 is licensed under Apache 2.0 **[Verified]**, which is compatible with GPLv3. The app downloads a pinned revision from Hugging Face and checks its checksum.
 
 **Evidence.** 20 invented German documents, text only, in the VM. Runs A and B used two German prompts. Run C used the English prompt with the full field set and is the starting point for version 1.
@@ -264,6 +265,8 @@ Review shows the reason in plain words.
 2. no check found anything, and
 3. the user has decided at least twice about documents with the same sender and type, and always for the suggested folder. These senders must be the same apart from spelling such as case and legal form. A sender that was read a little differently cannot confirm, but one decision about it for another folder is enough to ask. Decisions that were undone do not count, and neither do documents that the app filed alone, because then a mistake would confirm itself.
 
+With this rule all three Qwen models passed the gate of E2 (section 13). What gets through is a letter of a known sender about another subject: 4B filed an invoice for an insurance, sent by a music shop, under the shop's other invoices. No check can see that.
+
 Everything else goes to review with a complete suggestion, so one click is enough if it is right. "First of its kind" is a reason of its own and not shown as an error.
 
 ### 6.5 Naming
@@ -346,7 +349,7 @@ The app contains no code that deletes, overwrites or edits a user's document. Fo
 - The check in 6.4 also catches answers that contradict the user's own past filing.
 - The model itself is not trained. Examples take effect immediately, and can be removed by undoing or correcting the document.
 
-**First 30 documents.** The app only suggests. After 30 decisions it shows how often folder, date and sender were right without correction. If the chosen model has passed E2, the app then files alone what the rule in 6.4 allows, and says so. With a model that failed or was not measured, it goes on asking about every document. The setting "File automatically" is available from the start. Next to it stands how often invented documents were filed wrongly with the chosen model, or that it was not measured. When it is on, the rule in 6.4 still decides for each document.
+**First 30 documents.** The app only suggests. After 30 decisions it shows how often folder, date and sender were right without correction. If the chosen model has passed E2, the app then files alone what the rule in 6.4 allows, and says so. Which models have passed is in one list, `MeasuredModels`, for exactly the measured revision and prompt version. With a model that failed or was not measured, it goes on asking about every document. The setting "File automatically" is available from the start. Next to it stands how often invented documents were filed wrongly with the chosen model, or that it was not measured. When it is on, the rule in 6.4 still decides for each document.
 
 ## 8. Data
 
@@ -499,6 +502,16 @@ Small tools may be thrown away, except `opendms-eval`.
 - With a model that passes, the app files alone after the first 30 documents. With a model that fails, and with every model that was not measured, each document is confirmed for good. Automatic filing is then only a setting that names the measured error rate.
 - 9B is recommended from 32 GB on if it passes, if its median is under 10 seconds in each of its six runs, and if either 4B fails or 9B has at most half as many wrong single letters as 4B with the checks alone, over its three runs with single letters together. Otherwise 4B stays the recommendation and 9B is offered.
 - Nothing is changed after the run to make a model pass.
+
+**The result, from 2027-01-01:** all three models pass. No run failed or was repeated. The numbers, and what they do not show, are in [results.md](../../experiments/results.md#report-part).
+
+| Model | Different letters filed alone and wrong | Filed alone in three runs | Wrong single letters in three runs | Consequence |
+|---|---|---|---|---|
+| 4B | 1 | 39 of 144 | 14 of 150 | Passes. Default from 16 GB on |
+| 9B | 0 | 9 of 144 | 11 of 150 | Passes. Offered from 32 GB on, not recommended, because 11 is more than half of 14 |
+| 2B | 0 | 24 of 144 | 50 of 150 | Passes. Default below 16 GB, with a note that it makes clearly more mistakes |
+
+For 2B and 9B, which filed few letters alone, 0 wrong is weak evidence.
 
 No Mac with less than 16 GB is available for testing. Support for it stays marked as untested until someone tries it.
 
