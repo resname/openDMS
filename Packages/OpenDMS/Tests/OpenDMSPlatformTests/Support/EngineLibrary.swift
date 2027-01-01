@@ -103,7 +103,70 @@ final class TestTime: Sendable {
     func setBack(by seconds: TimeInterval) { wall.withLock { $0.now -= seconds } }
 }
 
+/// A running engine whose time the test moves.
+final class EngineScene: Sendable {
+    struct Restless: Error {}
+    let library: TestLibrary, engine: Engine, time: TestTime
+    private let filer: Filer
+
+    init(_ library: TestLibrary, _ parts: EngineParts, _ time: TestTime) {
+        (self.library, self.time, filer) = (library, time, parts.filer)
+        engine = Engine(parts)
+    }
+
+    /// Returns when the engine has nothing to do until the time moves or something happens.
+    func rest(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        for _ in 0..<6000 {
+            // Every alarm sleeps, so none of them is about to ring.
+            if await engine.isResting, await engine.numberOfAlarms == time.clock.sleepers { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("The engine does not come to rest", sourceLocation: sourceLocation)
+        throw Restless()
+    }
+
+    func start(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        await engine.start()
+        try await rest(sourceLocation: sourceLocation)
+    }
+
+    func advance(by seconds: TimeInterval, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        time.advance(by: seconds)
+        try await rest(sourceLocation: sourceLocation)
+    }
+
+    /// A file event, and the 5 seconds in which a new file must not change.
+    func look(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        await engine.triggered(.fileEvent)
+        try await rest(sourceLocation: sourceLocation)
+        try await advance(by: 5, sourceLocation: sourceLocation)
+    }
+
+    /// The only document whose original name is this.
+    func document(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) throws -> Document {
+        let found = try library.store.documents(in: Set(DocumentState.allCases)).filter { $0.originalName == name }
+        #expect(found.count == 1, "\(name) has \(found.count) entries", sourceLocation: sourceLocation)
+        return try #require(found.first, sourceLocation: sourceLocation)
+    }
+
+    var status: EngineStatus { get async { await engine.currentStatus } }
+    var runningMove: JournalEntry? { get async { await filer.runningMove } }
+}
+
 extension TestLibrary {
+    /// The engine is not started yet.
+    func scene(
+        store: (any Store)? = nil, files: (any FileStore)? = nil, recognizer: any TextRecognizer = PlainTextRecognizer(),
+        model: any DocumentClassifier = ModelStub(), time: TestTime = TestTime(),
+        lowMemory: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { _ in } },
+        conditions: @escaping @Sendable () -> MachineConditions = { MachineConditions(lowPowerMode: false, isHot: false) },
+        log: @escaping @Sendable (EngineEvent) -> Void = { _ in }, alone: @escaping @Sendable () -> Bool = { true }
+    ) -> EngineScene {
+        EngineScene(self, parts(
+            store: store, files: files, recognizer: recognizer, model: model, time: time, lowMemory: lowMemory,
+            conditions: conditions, log: log, alone: alone), time)
+    }
+
     /// - Parameter settings: Also read while the engine works.
     func parts(
         store: (any Store)? = nil, files: (any FileStore)? = nil, recognizer: any TextRecognizer = PlainTextRecognizer(),

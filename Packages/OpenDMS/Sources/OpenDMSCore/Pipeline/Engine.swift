@@ -1,0 +1,414 @@
+import Foundation
+
+/// Connects all parts: watches the inbox, processes one document after the other, and settles what was
+/// interrupted. The only entry point that the app needs for this work.
+///
+/// Everything that can wait has an alarm, so nothing depends on an event that can be missed. For
+/// another inbox or library, stop this engine and make a new one with new parts.
+public actor Engine {
+    private let parts: EngineParts
+    private let processor: DocumentProcessor
+    private let scanner: InboxScanner
+    private let waitingList: WaitingList
+    private let statusBroadcast = Broadcast<EngineStatus>(startingWith: .idle)
+    private let changesBroadcast = Broadcast<Void>()
+
+    private var classifier: any DocumentClassifier
+    private var intake: Intake
+    private var findings = Intake.Findings()
+    private var upkeep: Upkeep
+    private var isWaitingForMainFolders = false
+
+    private var loop: Task<Void, Never>?
+    private var listeners: [Task<Void, Never>] = []
+    private var work: Task<DocumentProcessor.Outcome, any Error>?
+    private var alarms: Alarms
+    private var news: CheckedContinuation<Void, Never>?
+    private var hasNews = false
+    private var memoryIsBack: AsyncStream<Never>.Continuation?
+
+    private var mustRecover = false, mustCheckFolders = false, mustScan = false
+    private var userAskedNow = false
+    private var modelProblem: ClassifierProblem?
+    /// How often something failed in a row.
+    private var failures: [Alarms.Name: Int] = [:]
+    private(set) var currentStatus = EngineStatus.idle
+
+    public init(_ parts: EngineParts) {
+        self.parts = parts
+        classifier = parts.classifier
+        upkeep = Upkeep(parts)
+        processor = DocumentProcessor(parts, folders: upkeep.folders)
+        scanner = InboxScanner(files: parts.files, probe: parts.probe, clock: parts.now, uptime: parts.uptime)
+        waitingList = WaitingList(store: parts.store)
+        intake = Intake(parts)
+        alarms = Alarms(clock: parts.clock)
+    }
+
+    // MARK: For the app
+
+    /// The status now and after each change. Every use gives a stream of its own.
+    public nonisolated var status: AsyncStream<EngineStatus> { statusBroadcast.stream() }
+
+    /// An element each time something in the store or in `notices` can have changed. Every use gives a
+    /// stream of its own.
+    public nonisolated var changes: AsyncStream<Void> { changesBroadcast.stream() }
+
+    /// Settles interrupted moves, looks for the folders, and then scans the inbox. Returns at once. Does
+    /// nothing if it runs already.
+    public func start() {
+        guard loop == nil else { return }
+        // Nothing may happen unnoticed between the first scan and the first event.
+        let triggers = parts.watcher.triggers(), lowMemory = parts.lowMemory()
+        listeners = [
+            Task(priority: .utility) { [weak self] in
+                // The engine scans at its start anyway.
+                for await trigger in triggers where trigger != .launch { await self?.triggered(trigger) }
+            },
+            Task(priority: .utility) { [weak self] in
+                for await _ in lowMemory { await self?.memoryIsLow() }
+            },
+        ]
+        beginAnew()
+        parts.log(.started)
+        loop = Task(priority: .utility) { await run() }
+    }
+
+    /// Returns when nothing runs anymore. The document that was being processed stays `pending`.
+    ///
+    /// A move that has begun is finished first. It can wait without a limit for another app, so do not
+    /// wait for this when the app ends: `Recovery` settles what is left.
+    public func stop() async {
+        guard let loop else { return }
+        loop.cancel()
+        work?.cancel()
+        wakeUp()
+        await loop.value
+    }
+
+    /// Looks at once and tries everything again, also with low power or a hot Mac until all documents are
+    /// done.
+    public func processNow() {
+        alarms.cancelAll { ![.memory, .move].contains($0) }
+        failures = [:]
+        modelProblem = nil
+        userAskedNow = true
+        beginAnew()
+        wakeUp()
+    }
+
+    /// Uses this model from now on. To be called as well when the same one can work again, for example
+    /// after its download. An answer that is not finished does not count.
+    public func setClassifier(_ classifier: any DocumentClassifier) {
+        self.classifier = classifier
+        alarms.cancel(.model)
+        failures[.model] = nil
+        modelProblem = nil
+        work?.cancel()
+        wakeUp()
+    }
+
+    /// Everything that the user has to know or decide now. Ask again after each element of `changes`.
+    public func notices() async throws -> [Notice] {
+        let notices = try await upkeep.notices(findings)
+        return isWaitingForMainFolders ? [.waitingForMainFolders] + notices : notices
+    }
+
+    /// The user has read `Notice.moveNotDone` or `notFoundAfterMove`. All others disappear only when
+    /// they are settled.
+    public func dismiss(_ move: JournalID) throws {
+        try parts.store.forgetMoves([move])
+        changesBroadcast.send(())
+    }
+
+    // MARK: Events
+
+    func triggered(_ trigger: ScanTrigger) {
+        mustScan = true
+        // While the Mac slept, iCloud can have brought new names.
+        if trigger == .wake || trigger == .user { mustCheckFolders = true }
+        wakeUp()
+    }
+
+    /// The pause comes first. Otherwise the model would be loaded again at once.
+    private func memoryIsLow() async {
+        setAlarm(.memory, .seconds(5 * 60))
+        await classifier.unload()
+    }
+
+    /// True while nothing happens until an alarm rings or something else calls `wakeUp`.
+    var isResting: Bool { news != nil || loop == nil }
+    var numberOfAlarms: Int { alarms.count }
+
+    private func wakeUp() {
+        hasNews = true
+        news?.resume()
+        news = nil
+    }
+
+    private func waitForNews() async {
+        if !hasNews { await withCheckedContinuation { news = $0 } }
+        hasNews = false
+    }
+
+    private func beginAnew() { (mustRecover, mustCheckFolders, mustScan) = (true, true, true) }
+
+    private func setAlarm(_ name: Alarms.Name, _ pause: Duration) {
+        alarms.set(name, after: pause) { [weak self] in await self?.ring($0, $1) }
+    }
+
+    /// After a failure. The pauses grow until the same thing works again.
+    private func setRetry(_ name: Alarms.Name, atMost longest: Duration = .seconds(60 * 60)) {
+        failures[name, default: 0] += 1
+        setAlarm(name, min(RetrySchedule.delay(afterFailures: failures[name] ?? 1), longest))
+    }
+
+    private func ring(_ name: Alarms.Name, _ number: Int) {
+        guard alarms.hasRung(name, number) else { return }
+        switch name {
+        // The file can be another one by now.
+        case .scan, .document: mustScan = true
+        case .recovery: mustRecover = true
+        case .folders: mustCheckFolders = true
+        case .pause: beginAnew()
+        case .memory: memoryIsBack?.finish()
+        case .model, .conditions: break
+        case .move:
+            // Perhaps there is a new notice, see `Notices.patience`.
+            changesBroadcast.send(())
+            return setAlarm(.move, .seconds(Notices.patience))
+        }
+        wakeUp()
+    }
+
+    // MARK: The loop
+
+    private func run() async {
+        while !Task.isCancelled {
+            do {
+                if !alarms.isSet(.pause), try await doNextStep() {
+                    changesBroadcast.send(())
+                    continue
+                }
+            } catch is CancellationError {
+                continue  // Another model, or the end.
+            } catch {
+                guard pause(after: error) else { break }
+            }
+            changesBroadcast.send(())
+            await waitForNews()
+        }
+        alarms.cancelAll()
+        for listener in listeners { listener.cancel() }
+        if currentStatus != .databaseDamaged { show(.idle) }
+        loop = nil
+        parts.log(.stopped)
+    }
+
+    /// - Returns: False if there is nothing to do now.
+    private func doNextStep() async throws -> Bool {
+        setAlarm(.move, .seconds(Notices.patience))
+        defer { alarms.cancel(.move) }
+        if mustRecover {
+            mustRecover = false
+            try await recover()
+        } else if mustCheckFolders {
+            mustCheckFolders = false
+            try await checkFolders()
+        } else if mustScan {
+            mustScan = false
+            try await scan()
+        } else if let document = try nextDocument() {
+            try await process(document)
+        } else {
+            return mustRecover
+        }
+        return true
+    }
+
+    /// Something is wrong that concerns everything, so everything waits.
+    ///
+    /// - Returns: False if the engine cannot go on.
+    private func pause(after error: any Error) -> Bool {
+        parts.log(.failed(String(describingWithoutContent: error)))
+        switch error {
+        case FilingError.store(let error): return pause(after: error)
+        case FileStoreError.notLocal:
+            for folder in [parts.roots.library, parts.roots.inbox] {
+                // If iCloud refuses, the next attempt asks again.
+                if let missing = try? parts.files.placeholder(onTheWayTo: folder) { try? parts.files.requestDownload(missing) }
+            }
+            isWaitingForMainFolders = true
+            show(.idle)
+            setAlarm(.pause, .seconds(60))
+        case is FileStoreError:
+            show(.accessLost)
+            setAlarm(.pause, .seconds(60))
+        case StoreError.damaged:
+            show(.databaseDamaged)
+            return false
+        default:
+            show(error as? StoreError == .noSpace ? .diskFull : .databaseUnavailable)
+            setRetry(.pause)
+        }
+        return true
+    }
+
+    private func show(_ status: EngineStatus) {
+        guard status != currentStatus else { return }
+        currentStatus = status
+        statusBroadcast.send(status)
+        switch status {
+        case .idle, .working: break
+        default: parts.log(.paused(status))
+        }
+    }
+
+    // MARK: Steps
+
+    private func recover() async throws {
+        alarms.cancel(.recovery)
+        guard let open = try await upkeep.recover() else { return failures[.recovery] = nil }
+        mustCheckFolders = true
+        if open > 0 { setRetry(.recovery) } else { failures[.recovery] = nil }
+    }
+
+    /// Filing into the other folders goes on, whatever this finds out.
+    private func checkFolders() async throws {
+        // Only this step changes it.
+        var upkeep = upkeep
+        defer { self.upkeep = upkeep }
+        if try await upkeep.checkFolders() {
+            failures[.folders] = nil
+            setAlarm(.folders, .seconds(60 * 60))
+        } else {
+            setRetry(.folders)
+        }
+    }
+
+    private func scan() async throws {
+        // Also if this fails.
+        setAlarm(.scan, .seconds(10 * 60))
+        try parts.roots.check(in: parts.files)
+        let result = try await scanner.scan(parts.roots.inbox), now = parts.now()
+        // Only this step uses it.
+        var intake = intake
+        defer { self.intake = intake }
+        findings = try await intake.take(result)
+        isWaitingForMainFolders = false
+        let held = findings.ready.filter { failures[.document($0.key), default: 0] > 0 }
+        let overdue = try waitingList.update(result, otherApp: Array(held.values), unclear: findings.unclear, now)
+        if !overdue.isEmpty { try await intake.showWaiting(overdue) }
+        // The date can be over, or wrong because somebody has set the clock.
+        let pause = result.nextCheck.map { $0.timeIntervalSince(now) } ?? 10 * 60
+        setAlarm(.scan, .seconds(min(max(pause, 1), 10 * 60)))
+    }
+
+    /// Also says why nothing happens if there are documents, but none can be processed now.
+    private func nextDocument() throws -> DocumentID? {
+        let planned = try parts.store.plannedEntries()
+        // Not only at the start: a move of the user can be interrupted as well.
+        if !planned.isEmpty, !alarms.isSet(.recovery) {
+            mustRecover = true
+            return nil
+        }
+        let waiting = try parts.store.documents(in: [.pending]).first { document in
+            findings.ready[document.id] != nil && !alarms.isSet(.document(document.id))
+                && !planned.contains { $0.documentID == document.id }
+        }
+        guard let waiting else {
+            userAskedNow = false
+            failures[.pause] = nil
+            show(.idle)
+            return nil
+        }
+        if let modelProblem, alarms.isSet(.model) {
+            show(.modelProblem(modelProblem))
+            return nil
+        }
+        if alarms.isSet(.memory) {
+            show(.waitingForConditions)
+            return nil
+        }
+        guard WorkPolicy.mayWork(parts.conditions(), userAskedNow: userAskedNow) else {
+            show(.waitingForConditions)
+            setAlarm(.conditions, .seconds(60))
+            return nil
+        }
+        return waiting.id
+    }
+
+    // MARK: One document
+
+    private func process(_ id: DocumentID) async throws {
+        show(.working(id))
+        let task = Task(priority: .utility) { [processor, classifier] in
+            try await processor.process(id, with: classifier) { [weak self] in try await self?.waitForMemory(id) }
+        }
+        work = task
+        defer { work = nil }
+        // `stop` can have come before there was anything to cancel.
+        if Task.isCancelled { task.cancel() }
+        let outcome: DocumentProcessor.Outcome
+        do {
+            outcome = try await task.value
+        } catch where !(error is CancellationError) && !error.concernsEverything {
+            // The others must not wait for this one.
+            parts.log(.failed(String(describingWithoutContent: error)))
+            return setRetry(.document(id))
+        }
+        parts.log(.processed(id, outcome))
+        failures[.pause] = nil
+        if case .modelProblem(let problem) = outcome {
+            // That of the model before this one does not matter.
+            if !task.isCancelled { waitForModel(problem) }
+            return
+        }
+        // Until the next scan, nobody knows what is there now.
+        findings.ready[id] = nil
+        switch outcome {
+        case .filed, .review:
+            // It does not wait for another app anymore.
+            if failures.removeValue(forKey: .document(id)) != nil { mustScan = true }
+            failures[.model] = nil
+            modelProblem = nil
+        case .changed:
+            // At once, but only the first time.
+            if failures[.document(id)] == nil { failures[.document(id)] = 0 } else { setRetry(.document(id)) }
+            mustScan = true
+        case .heldByOtherApp:
+            failures[.document(id), default: 0] += 1
+            setAlarm(.document(id), .seconds(60))
+            mustScan = true
+        case .onlyInICloud:
+            mustScan = true
+        case .modelProblem: break
+        case .failed(let attempts, _):
+            // Its file could be read, so it waits for nobody.
+            failures[.document(id)] = nil
+            setAlarm(.document(id), RetrySchedule.delay(afterFailures: attempts))
+        case .moveUnfinished:
+            mustRecover = true
+        }
+    }
+
+    private func waitForModel(_ problem: ClassifierProblem) {
+        modelProblem = problem
+        // Only a server gets fewer questions with time. To ask the others costs nothing.
+        let isOnServer = [.unreachable, .remoteModel, .modelLocationUnknown].contains(problem)
+        setRetry(.model, atMost: .seconds(isOnServer ? 60 * 60 : 5 * 60))
+    }
+
+    /// Recognizing the text has taken a while, and the model needs gigabytes.
+    private func waitForMemory(_ id: DocumentID) async throws {
+        while alarms.isSet(.memory) {
+            show(.waitingForConditions)
+            let (end, continuation) = AsyncStream.makeStream(of: Never.self)
+            memoryIsBack = continuation
+            // Also ends when the task is cancelled.
+            for await _ in end {}
+            try Task.checkCancellation()
+        }
+        show(.working(id))
+    }
+}

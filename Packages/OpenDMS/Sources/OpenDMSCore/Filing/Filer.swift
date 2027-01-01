@@ -34,6 +34,9 @@ public actor Filer {
     private let clock: @Sendable () -> Date
     private let fault: @Sendable (FaultPoint) -> Void
 
+    /// The move that happens at this moment. It can wait without a limit for another app that keeps the
+    /// file, and everything else that moves something waits with it.
+    public private(set) var runningMove: JournalEntry?
     private var isBusy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
@@ -132,6 +135,8 @@ public actor Filer {
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
             source: document.location, target: target, fileID: file.fileID, size: file.size, sha256: sha256,
             undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+        runningMove = planned
+        defer { runningMove = nil }
         fault(.afterPlanned)
         let (entry, moved) = try await carryOut(planned, from: source, folders)
         return try await completeMove(entry, as: moved, sha256: sha256)
@@ -230,6 +235,8 @@ public actor Filer {
             id: JournalID(), sequence: 0, kind: kind, trigger: .user, documentID: nil, folderID: id,
             source: .library(path: old.text), target: .library(path: new.text), fileID: item.fileID, size: item.size,
             sha256: nil, undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+        runningMove = planned
+        defer { runningMove = nil }
         fault(.afterPlanned)
         let (entry, renamed) = try await carryOut(planned, from: item.url, folders)
         return try await completeRename(entry, as: renamed)

@@ -281,13 +281,17 @@ final class TestFiles: FileStore {
 final class Power: Sendable {
     struct Cut: Error {}
     private let state: Mutex<(callsLeft: Int, isOn: Bool, calls: [String])>
+    private let failure = Mutex<(any Error & Sendable)?>(nil)
     var isOn: Bool { state.withLock { $0.isOn } }
     /// The names of all calls that had an effect.
     var calls: [String] { state.withLock { $0.calls } }
 
     init(calls: Int = .max) { state = Mutex((calls, true, [])) }
     func cut() { state.withLock { $0.isOn = false } }
+    /// Every call throws this until it is set to `nil`.
+    func fail(with error: (any Error & Sendable)?) { failure.withLock { $0 = error } }
     func use(_ call: String = #function) throws {
+        if let failure = failure.withLock({ $0 }) { throw failure }
         try state.withLock {
             if $0.callsLeft == 0 { $0.isOn = false }
             guard $0.isOn else { throw Cut() }
