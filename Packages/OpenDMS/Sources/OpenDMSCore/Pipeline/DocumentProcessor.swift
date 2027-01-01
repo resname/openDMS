@@ -33,11 +33,17 @@ public struct DocumentProcessor: Sendable {
         self.folders = folders
     }
 
-    /// - Parameter beforeModel: Runs after the text was read and before the model is asked.
+    /// What the engine has to do in between, so that text and model do not share the memory.
+    struct Pauses: Sendable {
+        var beforeText: @Sendable () async -> Void = {}
+        /// After the text was read.
+        var beforeModel: @Sendable () async throws -> Void = {}
+    }
+
     /// - Throws: `CancellationError`, `FileStoreError` if library or inbox is not there, and an error of
     ///   the store if it cannot be used. The document is then `pending` as before.
     func process(
-        _ id: DocumentID, with classifier: any DocumentClassifier, beforeModel: @Sendable () async throws -> Void = {}
+        _ id: DocumentID, with classifier: any DocumentClassifier, pauses: Pauses = Pauses()
     ) async throws -> Outcome {
         guard let document = try store.document(id), document.state == .pending, document.location.isInInbox,
               let url = parts.roots.url(for: document.location, folders: [])
@@ -45,7 +51,7 @@ public struct DocumentProcessor: Sendable {
         let attempt = try store.countAttempt(for: id)
         if attempt > Self.maximumAttempts { return try await review(document, [.processingInterrupted]) }
         do {
-            let outcome = try await work(on: document, at: url, classifier, beforeModel)
+            let outcome = try await work(on: document, at: url, classifier, pauses)
             switch outcome {
             case .filed, .review, .failed, .moveUnfinished: break
             case .changed, .onlyInICloud, .heldByOtherApp, .modelProblem: try store.setAttempts(attempt - 1, for: id)
@@ -59,7 +65,7 @@ public struct DocumentProcessor: Sendable {
     // MARK: Reading and asking
 
     private func work(
-        on document: Document, at url: URL, _ classifier: any DocumentClassifier, _ beforeModel: @Sendable () async throws -> Void
+        on document: Document, at url: URL, _ classifier: any DocumentClassifier, _ pauses: Pauses
     ) async throws -> Outcome {
         guard let file = try files.entry(at: url), file.fileID == document.fileID || document.reasons.contains(.fileReplaced)
         else { return .changed }
@@ -69,10 +75,12 @@ public struct DocumentProcessor: Sendable {
         if case .unavailable(let problem) = try await classifier.availability() { return .modelProblem(problem) }
 
         let sha256 = try await files.sha256(of: url)
-        // Before the model, because both need gigabytes, and because the examples depend on the text.
+        await pauses.beforeText()
+        // All of it before the model, because both need gigabytes to work, and because the examples depend
+        // on the text.
         let text = try await ReadText(url, parts.recognizer)
         try Task.checkCancellation()
-        try await beforeModel()
+        try await pauses.beforeModel()
         let folders = try store.folders(), decisions = try earlierDecisions()
         let known = try knownDocument(like: sha256, than: document.id)
         let analysis = try await DocumentAnalyzer(recognizer: text, classifier: classifier, checker: DocumentChecker()).analyze(

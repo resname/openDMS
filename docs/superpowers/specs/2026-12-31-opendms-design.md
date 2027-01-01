@@ -395,6 +395,7 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 - Work runs at low priority, one document at a time.
 - The model is loaded when needed and unloaded after 5 minutes without work, or at once when macOS reports low memory.
+- Text recognition and the model never work at the same time. The model stays in memory while the text of the next document is read, because loading it again for every letter of a pile would take longer than everything else. On a Mac with less than 16 GB, and for 10 minutes after macOS has reported low memory, it is unloaded before each recognition, because both need gigabytes.
 - On battery the app works normally. In Low Power Mode or when the Mac is hot, it waits. "Process now" overrides this.
 
 **Permissions and signing. [Call]** The app uses the App Sandbox with access to the folders the user picks, outgoing network access and nothing else. Access is stored as security-scoped bookmarks. Builds in the VM are signed for local use only. On the owner's Mac, builds need one stable signing identity, or macOS may ask for permissions again after each update. Experiment E5 settles which identity works without a paid membership.

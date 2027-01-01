@@ -20,10 +20,10 @@ private struct Scene {
         checksums = library.checksums()
     }
 
-    func process(_ parts: EngineParts? = nil, beforeModel: @Sendable () async throws -> Void = {}) async throws -> DocumentProcessor.Outcome {
+    func process(_ parts: EngineParts? = nil) async throws -> DocumentProcessor.Outcome {
         let parts = parts ?? library.parts()
         let folders = FolderService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
-        return try await DocumentProcessor(parts, folders: folders).process(id, with: parts.classifier, beforeModel: beforeModel)
+        return try await DocumentProcessor(parts, folders: folders).process(id, with: parts.classifier)
     }
 
     func document() throws -> Document { try #require(try library.store.document(id)) }

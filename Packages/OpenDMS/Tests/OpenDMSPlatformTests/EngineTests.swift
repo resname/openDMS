@@ -352,6 +352,39 @@ func readsAnEditedDocumentAgain(atomically: Bool) async throws {
     #expect(model.requests.count == 1 && recognizer.names.count == 1)
 }
 
+/// Loading it takes longer than a letter, so it stays there for a whole pile if there is enough memory.
+@Test(arguments: [(8, false), (16, true), (64, true)])
+func keepsTheModelForAPileIfThereIsEnoughMemory(gigabytes: UInt64, isKept: Bool) async throws {
+    let library = try TestLibrary(), isLoaded = Mutex(false), seen = Mutex<[Bool]>([])
+    let model = ModelStub({ _ in
+        isLoaded.withLock { $0 = true }
+        return letterAnswer()
+    }, unloading: { isLoaded.withLock { $0 = false } })
+    let recognizer = PlainTextRecognizer { _, _ in seen.withLock { $0.append(isLoaded.withLock { $0 }) } }
+    let scene = library.scene(recognizer: recognizer, model: model, memory: gigabytes << 30)
+    for number in 1...3 { try library.addFile("_Inbox/Scan \(number).pdf", letter(number)) }
+    try await scene.start()
+    try await scene.advance(by: 5)
+    #expect(seen.withLock { $0 } == [false, isKept, isKept])
+}
+
+/// The Mac had too little memory a short time ago, so the two must not share it.
+@Test func unloadsTheModelBeforeTheTextAfterLowMemory() async throws {
+    let library = try TestLibrary(), low = AsyncStream.makeStream(of: Void.self), atText = Mutex<[Int]>([]), model = ModelStub()
+    let recognizer = PlainTextRecognizer { _, _ in atText.withLock { $0.append(model.unloads) } }
+    let scene = library.scene(recognizer: recognizer, model: model, lowMemory: { low.stream })
+    try await scene.start()
+    low.continuation.yield()
+    while model.unloads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    for number in 1...3 {
+        try library.addFile("_Inbox/Scan \(number).pdf", letter(number))
+        try await scene.look()
+        try await scene.advance(by: 5 * 60)
+    }
+    // The first two after 5 minutes, the third after more than 10.
+    #expect(atText.withLock { $0 } == [2, 3, 3])
+}
+
 @Test func asksTheNewModelAtOnce() async throws {
     let library = try TestLibrary(), old = ModelStub(), new = ModelStub(), scene = library.scene(model: old)
     old.setProblem(.notChosen)
