@@ -227,7 +227,7 @@ Files are read through `NSFileCoordinator`, so the app does not read while iClou
 - A document in review is read again if its content has changed. What only the user can settle, for example that it was returned by undo, stays, and it is never filed automatically.
 - A filed document that the user moves back into the inbox by hand goes to review, like after an undo.
 - If a file has two names (a hard link), only one of them is processed. The app names the other one.
-- A file that waited for its turn and is gone is marked as missing, without a message. If the user has moved it into the library, it counts as filed there.
+- A file that waited for its turn or for the user and is gone is marked as missing, without a message. If the user has moved it into the library, it counts as filed there.
 
 ### 6.2 Reading text
 
@@ -321,6 +321,15 @@ Review shows the reason in plain words. The thresholds are starting values and a
 - The check needs a restart. If a disk loses power while the Mac keeps running, only step 3 protects the move.
 - No real power failure was tested, see [results](../../experiments/results.md#e4-in-the-development-vm).
 
+**When the user confirms or corrects. [Call]** The user always wins, whatever the checks say. A taken name still gets a number, and nothing is overwritten.
+
+- The decision is saved before the move. It counts for learning and for filing alone only when the file is where the user wanted it, also if only its name had to change. The metadata change together with the move, so that after a failed one they still match the name of the file.
+- A decision can come at any time. It waits for a running move, and then nothing of the engine gets in between. What the engine finds out about the document afterwards does not count.
+- Before anything is created or moved, the app looks for the file. Renamed in the inbox: the app follows it. Moved into the library by hand: it counts as filed there, nothing is moved, and this is no decision, because nobody confirmed sender and type. Deleted or in the trash: the entry disappears. Changed since it was read: the app reads it again and says so.
+- A correction that changes only the tags moves nothing and is no decision. If folder and year stay the same, the file stays in its subfolder. A name that the user has given in Finder stays until something changes that is part of the name.
+- If a folder has one subfolder per year and the user leaves the year empty, the file goes directly into the folder.
+- A new folder that was created for a move that failed stays. Confirming again uses it.
+
 ### 6.7 Undo
 
 Every move can be undone, including weeks later and independently of other documents. **[Call]** For one document, moves are undone from the newest to the oldest:
@@ -363,7 +372,7 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 | `document` | ID, folder ID, path relative to that folder, original name, file ID, size, SHA-256, state, review reasons, type, sender, date, reference year, title, tags, chosen folder, timestamps |
 | `document_text` | Recognized text per page and a full-text index (SQLite FTS5) over text, title, sender, type and tags |
 | `suggestion` | What the AI answered, model and prompt version, duration |
-| `decision` | What the user confirmed or changed |
+| `decision` | What the user confirmed or changed, and whether the file has to be moved for it |
 | `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
 | `attempt` | How often the work on a waiting document has begun. Written before the work, so that it also counts if the work ended the app |
 | `noted_move` | Interrupted moves of which the user has to hear if they did not happen. A row disappears when that is settled or read |
