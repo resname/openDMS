@@ -229,47 +229,48 @@ dangerous case: the model then tends to the usual folder, and no check can see t
 
 **The final version in all qualities.** 47 single letters with the checks alone, 48 letters in
 series with the complete rule. In `worn` the text recognition reads about 92 percent of the
-words, which is closest to a bad scan.
+words, which is closest to a bad scan. Seconds and memory are from an earlier run, because other
+work ran in the VM during this one. No document failed or had to be repeated.
 
 | Quality | Model | Single letters: to review (in vain) | Filed right | Filed WRONG | Series: asked | Filed alone | Of these WRONG | Seconds | Memory |
 |---|---|---|---|---|---|---|---|---|---|
-| `clean` | 2B | 17 (2) | 19 | **11** | 35 | 13 | **0** | 2.3 | 1.6 GB |
-| `clean` | 4B | 21 (3) | 25 | **1** | 29 | 19 | **1** | 3.8 | 3.0 GB |
-| `clean` | 9B | 17 (3) | 28 | **2** | 35 | 13 | **0** | 5.2 | 5.6 GB |
-| `photo` | 2B | 17 (2) | 22 | **8** | 37 | 11 | **0** | 2.8 | 1.9 GB |
-| `photo` | 4B | 20 (3) | 27 | **0** | 30 | 18 | **1** | 4.5 | 3.0 GB |
-| `photo` | 9B | 17 (3) | 29 | **1** | 35 | 13 | **0** | 5.8 | 5.7 GB |
-| `worn` | 2B | 18 (1) | 21 | **8** | 38 | 10 | **1** | 2.7 | 1.8 GB |
-| `worn` | 4B | 22 (3) | 22 | **3** | 30 | 18 | **1** | 5.5 | 3.2 GB |
-| `worn` | 9B | 19 (3) | 24 | **4** | 35 | 13 | **0** | 6.0 | 5.7 GB |
+| `clean` | 2B | 15 (1) | 21 | **11** | 33 | 15 | **1** | 2.3 | 1.6 GB |
+| `clean` | 4B | 21 (1) | 25 | **1** | 29 | 19 | **1** | 3.8 | 3.0 GB |
+| `clean` | 9B | 15 (1) | 30 | **2** | 35 | 13 | **0** | 5.2 | 5.6 GB |
+| `photo` | 2B | 15 (1) | 24 | **8** | 37 | 11 | **0** | 2.8 | 1.9 GB |
+| `photo` | 4B | 19 (1) | 28 | **0** | 30 | 18 | **1** | 4.5 | 3.0 GB |
+| `photo` | 9B | 15 (1) | 31 | **1** | 35 | 13 | **0** | 5.8 | 5.7 GB |
+| `worn` | 2B | 16 (0) | 23 | **8** | 40 | 8 | **0** | 2.7 | 1.8 GB |
+| `worn` | 4B | 19 (1) | 25 | **3** | 32 | 16 | **0** | 5.5 | 3.2 GB |
+| `worn` | 9B | 17 (1) | 26 | **4** | 35 | 13 | **0** | 6.0 | 5.7 GB |
 
-- After this, two reviews opened the checks once more: a misread sender can now speak against
-  filing alone, and the date check knows more labels, weekdays and dates of birth, and doubts both
-  dates where it cannot decide. Each time the letters were measured again in `photo` and `worn`
-  with all three models, and every letter had the same result as in this table. So these letters
-  do not show what the changes are worth. Only unit tests do. The times were up to 1.6 times as
-  long, because other work ran in the VM.
+- Before the text recognition was improved and the date check was opened again after reviews, the
+  checks sent 17 to 22 single letters to review, filed 19 to 29 right and the same numbers wrong.
+  Two invoices explain most of the difference: their labels and dates now stand on one line, so
+  the date of issue is no longer doubtful. The changes of the date check alone changed no letter
+  here, so only unit tests show what they are worth.
+- In the series, two models no longer file the lawn mower of the car dealer alone in `worn`. In
+  `clean`, 2B now files an invoice for charging an electric car alone into the wrong folder. Before,
+  it had also taken a wrong date, and only the doubt about that had stopped it.
+- A document also goes to review if a part of a page could not be read. That happened to none of
+  the 95 letters in any quality.
 - Known limits of the date check: it accepts `Elternabend, Dienstag, 14.04.2026` or a date after
   `Angebotsdatum` if the letter's own date is missing, only after a weekday, or older and only in a
   sentence, and the date of a table at the top if no other date is clearly marked. An invitation
   with town and date goes to review if it is scanned after the event. A reminder with
   `Rechnungsdatum` whose own date stands only in a sentence gets the date of the invoice.
-- The date check was changed once more after these runs: a newer date with a weaker mark makes a
-  clearly marked one doubtful, as in a reminder that names the `Rechnungsdatum` of the invoice.
-  This change is only covered by unit tests so far.
-- All numbers in this table are from before the improved text recognition, which also joins labels
-  with the values beside them. Since then a document also goes to review if a part of a page could
-  not be read. Neither has been measured with the models yet.
 - Known limits of joining labels and values: it also joins the rows of a payment table without
   amounts. Of a label that is broken over two lines, it joins the second half, as in `datum
-  28.01.2026`, which can make the right date doubtful. Values that stand half a row lower than their
-  labels are not joined. `Datum` with an empty value can get a date from a column beside it. Two
+  28.01.2026`, which can make the right date doubtful. On tilted pages a value can be joined
+  with the label of the next row: 3 of 52 joined lines in `worn`, all amounts or numbers, none in
+  `clean` and `photo`. With dates it did not happen on 224 more pages in `worn`, but it could mark a
+  wrong date. `Datum` with an empty value can get a date from a column beside it. Two
   narrow columns whose lines begin with dates can be joined too, which only leads to doubt.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
   filing as long as the user has not confirmed the same misspelled name twice.
 - The wrong ones that were filed alone are always the same kind: a known sender writes about
-  another subject, here the town about a fine and a car dealer about a lawn mower.
+  another subject, here the town about a fine and the municipal utilities about charging a car.
 - 2B files clearly more wrong than 4B. The app has to say so where the model is chosen.
 - 9B had fewer wrong folders than 4B at the start. With the final version the two are about
   equal. 9B recognizes more senders, files fewer letters alone, takes up to 1.4 times as long
