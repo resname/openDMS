@@ -98,8 +98,20 @@ func readsRotatedHEIC(orientation: Int) async throws {
     #expect(try await wordRecall(of: recognize(data, "a.heic"), in: text) >= 0.9)
 }
 
-@Test(arguments: [(UTType.jpeg, 6000), (.heic, 6000), (.png, 4100), (.tiff, 4001), (.jpeg, 3508)])
-func limitsTheSizeOfImages(type: UTType, height: Int) async throws {
+/// 16 megapixels, and 8,000 pixels for the long side. Smaller ones are never enlarged.
+@Test(arguments: [
+    (CGSize(width: 2480, height: 3508), 1), (CGSize(width: 4000, height: 4000), 1),
+    (CGSize(width: 8000, height: 2000), 1), (CGSize(width: 8000, height: 8000), 0.5),
+    (CGSize(width: 1000, height: 16000), 0.5), (CGSize(width: 4000, height: 16000), 0.5), (.zero, 1),
+])
+func limitsAreaAndLength(size: CGSize, scale: Double) {
+    #expect(VisionTextRecognizer.scale(toLimit: size) == scale)
+}
+
+@Test(arguments: [
+    (UTType.jpeg, 6000, 4757), (.heic, 6000, 4757), (.png, 4900, 4757), (.tiff, 4758, 4757), (.jpeg, 4700, 4700),
+])
+func limitsTheSizeOfImages(type: UTType, height: Int, limit: Int) async throws {
     let text = try sample("arzt").text
     let small = try #require(CGImageSourceCreateWithData(
         renderer.jpeg(text, quality: .photo, exifOrientation: 1) as CFData, nil))
@@ -115,10 +127,10 @@ func limitsTheSizeOfImages(type: UTType, height: Int) async throws {
     try #require(CGImageDestinationFinalize(destination))
 
     let source = try #require(CGImageSourceCreateWithData(data, nil))
-    let (buffer, _) = try VisionTextRecognizer.image(0, in: source)
-    // Never enlarged.
-    #expect(CVPixelBufferGetHeight(buffer) == min(height, 4000))
-    #expect(abs(CVPixelBufferGetWidth(buffer) - min(height, 4000) * 2480 / 3508) <= 1)
+    let buffer = try VisionTextRecognizer.image(0, in: source)
+    #expect(abs(CVPixelBufferGetHeight(buffer) - limit) <= 1)
+    #expect(abs(CVPixelBufferGetWidth(buffer) - limit * 2480 / 3508) <= 2)
+    #expect(CVPixelBufferGetHeight(buffer) * CVPixelBufferGetWidth(buffer) <= 16_010_000)
     #expect(try await wordRecall(of: recognize(data as Data, "a.jpg"), in: text) >= 0.95)
 }
 
@@ -157,6 +169,8 @@ func readsTheSamples(quality: SampleRenderer.Quality, expected: ClosedRange<Doub
     for sample in SampleDocuments.all {
         let pages = try await recognize(renderer.jpeg(sample.text, quality: quality, exifOrientation: 1), "photo.jpg")
         recalls.append(wordRecall(of: pages, in: sample.text))
+        // An unreadable page must not look like an empty one.
+        #expect(pages.map(\.isComplete) == [quality != .poor], "\(sample.id)")
     }
     let average = recalls.reduce(0, +) / Double(recalls.count)
     #expect(recalls.count == 20)
@@ -217,11 +231,40 @@ private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store lad
     let pages = try await recognize(renderer.pdf([text], quality: .photo, textLayer: stamp), "a.pdf")
     #expect(pages.map(\.source) == [.ocr])
     #expect(wordRecall(of: pages, in: text) >= 0.85)
+    #expect(pages.first?.text.hasPrefix(stamp) == true)
+}
+
+/// The letterhead is an image behind the text. Its text is new, and that of the page is exact.
+@Test func keepsTheExactTextOnALetterhead() async throws {
+    let head = "Musterbank eG, Beispielplatz 5, 12345 Beispielstadt, Telefon 0123 456789"
+    let letter = "Ihre neue IBAN lautet DE00 1234 5678 9012 3456 78.\nKunden-Nr. 0O1l-8B5S/77"
+    let scan = try #require(PDFDocument(data: renderer.pdf([head], quality: .clean, textLayer: nil))?.page(at: 0)?.pageRef)
+    let data = try pdf(pages: 1, CGRect(x: 0, y: 0, width: 595, height: 842)) { context, _ in
+        context.drawPDFPage(scan)
+        for (index, line) in letter.split(separator: "\n").enumerated() {
+            let font = CTFontCreateWithName("Helvetica" as CFString, 11, nil)
+            context.textPosition = CGPoint(x: 70, y: 500 - 20 * index)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(
+                string: String(line), attributes: [.init(kCTFontAttributeName as String): font])), context)
+        }
+    }
+    let pages = try await recognize(data, "a.pdf")
+    #expect(pages.map(\.source) == [.ocr])
+    let text = try #require(pages.first).text
+    #expect(text.hasPrefix(letter) && text.dropFirst(letter.count).contains("Beispielplatz 5"))
+}
+
+/// A small scan with a text layer of its own. OCR would only repeat it.
+@Test func addsNothingIfTheScanSaysTheSame() async throws {
+    let text = try String(sample("strom").text.prefix(200))
+    let pages = try await recognize(renderer.pdf([text], quality: .clean, textLayer: text), "a.pdf")
+    #expect(pages.map(\.source) == [.embedded])
+    #expect(wordRecall(of: pages, in: text) == 1)
 }
 
 @Test func keepsAShortTextLayerIfTheScanGivesLess() async throws {
     let pages = try await recognize(renderer.pdf([sample("arzt").text], quality: .poor, textLayer: stamp), "a.pdf")
-    #expect(pages.map(\.source) == [.embedded])
+    #expect(pages.map(\.source) == [.embedded] && pages.map(\.isComplete) == [false])
     #expect(pages.first?.text.contains("Beispiel-App") == true)
 }
 
@@ -375,7 +418,7 @@ private final class Monitor: Sendable {
 }
 
 /// Reads in a process of its own, because other tests use memory too.
-@Test func readsALongScanWithLittleMemory() async throws {
+@Test func keepsNoPageOfALongScanInMemory() async throws {
     let folder = try Folder()
     defer { withExtendedLifetime(folder) {} }
     let texts = SampleDocuments.all.filter { $0.id != "unleserlich" }.map(\.text)
@@ -392,7 +435,9 @@ private final class Monitor: Sendable {
             #expect(page.source == .ocr && page.text.contains("Dies ist die Seite \(page.page) von achtzig Seiten."))
         }
         #expect(result.samples > 100)
-        #expect(result.growth < 500)
+        // A page that stays in memory takes 35 MB. Less than half of that also holds while
+        // other programs keep all processors busy and the system takes memory back late.
+        #expect(result.growth / 80 < 15, "grew by \(result.growth) MB")
         #expect(result.longestDelay < .milliseconds(100))
     }
 }

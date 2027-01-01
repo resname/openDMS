@@ -11,12 +11,12 @@ import Vision
 public struct VisionTextRecognizer: TextRecognizer {
     private static let dotsPerInch = 300.0
     /// In pixels. Limits large photos and pages of unusual size, such as posters.
-    private static let maximumSide = 4000.0
+    private static let maximumArea = 16_000_000.0, maximumSide = 8000.0
     /// A text layer with fewer letters and digits can be the stamp of a scan app or a fax.
     private static let lettersOfAStamp = 300
 
     private let read: @Sendable (URL) async throws -> Data
-    private let request: RecognizeTextRequest
+    private let reader = PageReader()
 
     public init() {
         let access = CoordinatedAccess()
@@ -29,11 +29,6 @@ public struct VisionTextRecognizer: TextRecognizer {
     ///   in tests.
     init(read: @escaping @Sendable (URL) async throws -> Data) {
         self.read = read
-        var request = RecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = [Locale.Language(identifier: "de-DE"), Locale.Language(identifier: "en-US")]
-        request.usesLanguageCorrection = true
-        self.request = request
     }
 
     @concurrent public func recognize(_ file: URL) async throws -> [PageText] {
@@ -57,14 +52,19 @@ public struct VisionTextRecognizer: TextRecognizer {
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
             let content = try autoreleasepool { try Self.content(ofPage: index, in: document) }
-            var text = content.text, source = PageText.Source.embedded
+            try Task.checkCancellation()
+            var text = content.text, source = PageText.Source.embedded, isComplete = true
             if let image = content.image {
-                let read = try await self.text(in: image, .up, &brake)
-                if text.isEmpty || TextLayerJudge.isUsable(read) && read.letters > text.letters {
-                    (text, source) = (read, .ocr)
+                let read = try await self.text(in: image, &brake)
+                isComplete = read.isComplete
+                if text.isEmpty {
+                    (text, source) = (read.text, .ocr)
+                } else if Self.adds(read.text, to: text) {
+                    // The layer is exact, so it stays.
+                    (text, source) = (text + "\n" + read.text, .ocr)
                 }
             }
-            pages.append(PageText(page: index + 1, text: text, source: source))
+            pages.append(PageText(page: index + 1, text: text, source: source, isComplete: isComplete))
         }
         return pages
     }
@@ -81,13 +81,25 @@ public struct VisionTextRecognizer: TextRecognizer {
         return (layer, isStampOnScan ? try image(of: page) : nil)
     }
 
+    /// Whether Vision has found a real text that the layer does not contain.
+    private static func adds(_ read: String, to layer: String) -> Bool {
+        let known = Set(layer.split(whereSeparator: \.isWhitespace))
+        return TextLayerJudge.isUsable(read.split(whereSeparator: \.isWhitespace).filter { !known.contains($0) }.joined(separator: " "))
+    }
+
+    /// The factor that keeps an image within the limits, at most 1.
+    static func scale(toLimit size: CGSize) -> Double {
+        min(1, maximumSide / max(size.width, size.height), (maximumArea / (size.width * size.height)).squareRoot())
+    }
+
     private static func image(of page: PDFPage) throws -> CVPixelBuffer {
         // Without the rotation of the page, which PDFKit applies when it draws.
         var size = page.bounds(for: .cropBox).size
         if !page.rotation.isMultiple(of: 180) { size = CGSize(width: size.height, height: size.width) }
         guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite
         else { throw TextRecognitionError.damaged }
-        let scale = min(dotsPerInch / 72, maximumSide / max(size.width, size.height))
+        let wanted = dotsPerInch / 72
+        let scale = wanted * Self.scale(toLimit: CGSize(width: size.width * wanted, height: size.height * wanted))
         return try drawn(width: Int(size.width * scale), height: Int(size.height * scale)) {
             $0.scaleBy(x: scale, y: scale)
             page.draw(with: .cropBox, to: $0)
@@ -107,30 +119,32 @@ public struct VisionTextRecognizer: TextRecognizer {
         var pages: [PageText] = [], brake = MemoryBrake()
         for index in indices {
             try Task.checkCancellation()
-            let (image, orientation) = try autoreleasepool { try Self.image(index, in: source) }
-            let text = try await text(in: image, orientation, &brake)
-            pages.append(PageText(page: pages.count + 1, text: text, source: .ocr))
+            let image = try autoreleasepool { try Self.image(index, in: source) }
+            let read = try await text(in: image, &brake)
+            pages.append(PageText(page: pages.count + 1, text: read.text, source: .ocr, isComplete: read.isComplete))
         }
         return pages
     }
 
-    static func image(
-        _ index: Int, in source: CGImageSource
-    ) throws -> (CVPixelBuffer, CGImagePropertyOrientation) {
+    /// Upright.
+    static func image(_ index: Int, in source: CGImageSource) throws -> CVPixelBuffer {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let size = CGSize(
+            width: properties?[kCGImagePropertyPixelWidth] as? Double ?? 0,
+            height: properties?[kCGImagePropertyPixelHeight] as? Double ?? 0)
         // Decodes directly to this size and never enlarges. Without the cache, the source would
         // keep every page.
         let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: maximumSide,
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(size.width, size.height) * scale(toLimit: size),
             kCGImageSourceShouldCache: false,
         ] as CFDictionary
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options)
+        guard size.width > 0, size.height > 0,
+              let image = CGImageSourceCreateThumbnailAtIndex(source, index, options)
         else { throw TextRecognitionError.damaged }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, options) as? [CFString: Any]
-        let orientation = (properties?[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init)
-        let buffer = try drawn(width: image.width, height: image.height) {
+        return try drawn(width: image.width, height: image.height) {
             $0.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
-        return (buffer, orientation ?? .up)
     }
 
     // MARK: Recognition
@@ -162,16 +176,11 @@ public struct VisionTextRecognizer: TextRecognizer {
         return buffer
     }
 
-    /// One line of text for each line on the page, from top to bottom.
     private func text(
-        in image: CVPixelBuffer, _ orientation: CGImagePropertyOrientation, _ brake: inout MemoryBrake
-    ) async throws -> String {
+        in image: CVPixelBuffer, _ brake: inout MemoryBrake
+    ) async throws -> (text: String, isComplete: Bool) {
         try await brake.beforeNextPage()
-        do {
-            return try await request.perform(on: image, orientation: orientation).map(\.transcript).joined(separator: "\n")
-        } catch {
-            throw Self.failure(error)
-        }
+        do { return try await reader.read(image) } catch { throw Self.failure(error) }
     }
 
     /// Hides the description of an error of Vision, which could contain anything.

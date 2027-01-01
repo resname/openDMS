@@ -2,8 +2,9 @@ import Foundation
 
 /// Reads the text of a document, page by page.
 public protocol TextRecognizer: Sendable {
-    /// All pages in order, counted from 1. A page without text has an empty one. Never
-    /// downloads and never changes the file.
+    /// All pages in order, counted from 1. A page without text has an empty one, and
+    /// one that could not be read well enough has `isComplete` false. Never downloads and never
+    /// changes the file.
     ///
     /// Throws `FileStoreError` only if the file cannot be reached, `CancellationError`, and
     /// `TextRecognitionError` for everything else.
