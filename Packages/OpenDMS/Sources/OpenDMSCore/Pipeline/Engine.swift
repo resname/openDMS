@@ -28,7 +28,9 @@ public actor Engine {
     /// What `work` is about, as soon as its attempt is counted.
     private var attempt: (id: DocumentID, number: Int)?
     /// Work that took too long and ignores that it was cancelled.
-    private var neverEnding: [DocumentID: DocumentProcessor.Work] = [:]
+    private var neverEnding: Set<DocumentID> = []
+    /// The model works on one of them, so it is not asked about another one.
+    private var isModelStuck = false
     private var alarms: Alarms
     private var news: CheckedContinuation<Void, Never>?
     private var hasNews = false
@@ -144,13 +146,14 @@ public actor Engine {
         alarms.cancel(.model)
         failures[.model] = nil
         modelProblem = nil
+        isModelStuck = false
         work?.cancel()
         wakeUp()
     }
 
     /// Everything that the user has to know or decide now. Ask again after each element of `changes`.
     public func notices() async throws -> [Notice] {
-        let notices = try await neverEnding.keys.map { .workNeverEnds($0) } + upkeep.notices(findings)
+        let notices = try await neverEnding.map { .workNeverEnds($0) } + upkeep.notices(findings)
         return isWaitingForMainFolders ? [.waitingForMainFolders] + notices : notices
     }
 
@@ -360,7 +363,7 @@ public actor Engine {
             return nil
         }
         let ready = try parts.store.documents(in: [.pending]).filter { document in
-            findings.ready[document.id] != nil && !alarms.isSet(.document(document.id)) && neverEnding[document.id] == nil
+            findings.ready[document.id] != nil && !alarms.isSet(.document(document.id)) && !neverEnding.contains(document.id)
                 && !planned.contains { $0.documentID == document.id }
         }
         // A file that another app keeps costs 30 seconds each time. Several of them would never let
@@ -375,7 +378,7 @@ public actor Engine {
             show(.idle)
             return nil
         }
-        if neverEnding.values.contains(.model) {
+        if isModelStuck {
             show(.modelProblem(.notReady))
             return nil
         }
@@ -464,15 +467,19 @@ public actor Engine {
     private func hasBegun(_ id: DocumentID, _ number: Int) { attempt = (id, number) }
 
     private func neverEnds(_ id: DocumentID, _ work: DocumentProcessor.Work, _ rest: Task<Void, Never>) {
-        neverEnding[id] = work
+        neverEnding.insert(id)
+        // Another model is not to blame for it.
+        let isCurrentModel = work == .model && self.work?.isCancelled == false
+        if isCurrentModel { isModelStuck = true }
         Task(priority: priority) { [weak self] in
             await rest.value
-            await self?.hasEnded(id)
+            await self?.hasEnded(id, isCurrentModel)
         }
     }
 
-    private func hasEnded(_ id: DocumentID) {
-        neverEnding[id] = nil
+    private func hasEnded(_ id: DocumentID, _ wasModel: Bool) {
+        neverEnding.remove(id)
+        if wasModel { isModelStuck = false }
         changesBroadcast.send(())
         wakeUp()
     }

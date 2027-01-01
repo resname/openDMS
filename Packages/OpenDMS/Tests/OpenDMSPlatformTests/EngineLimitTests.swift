@@ -86,6 +86,31 @@ func goesOnIfACallNeverEnds(work: Work) async throws {
     #expect(await scene.status == .idle)
 }
 
+/// The user chooses another model because this one does nothing anymore.
+@Test(arguments: [false, true])
+func anotherModelWorksAfterOneThatNeverAnswers(atOnce: Bool) async throws {
+    let library = try TestLibrary(), gate = Gate(), other = ModelStub(id: "other")
+    let (scene, recognizer, model) = library.scene(.model) { _ in await gate.wait() }
+    for number in 1...3 { try library.addFile("_Inbox/\(number).pdf", letter(number)) }
+    try await scene.start()
+    scene.time.advance(by: 5)
+    try await until("the model is asked") { started(.model, recognizer, model) }
+    if atOnce { await scene.engine.setClassifier(other) }
+    try await until("it is given up") {
+        scene.time.advance(by: 10 * 60)
+        return try await scene.engine.notices().count == 1
+    }
+    try await scene.rest()
+    if !atOnce {
+        #expect(await scene.status == .modelProblem(.notReady))
+        await scene.engine.setClassifier(other)
+    }
+    try await scene.advance(by: 5)
+    #expect(other.requests.count == 2 && model.requests.count == 1)
+    gate.open()
+    try await until("all are done") { try library.store.documents(in: [.review]).count == 3 }
+}
+
 /// Every one of them keeps a thread and memory for ever.
 @Test func startsNoMoreWorkAfterTwoCallsThatNeverEnd() async throws {
     let library = try TestLibrary(), gate = Gate(), recognizer = PlainTextRecognizer { _, number in if number <= 4 { await gate.wait() } }
