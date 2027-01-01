@@ -3,7 +3,7 @@
   "folders": [
     {
       "name": "Arbeit",
-      "description": "Arbeitsvertrag, Gehaltsabrechnung, Urlaub, Betriebsrente und andere Schreiben des Arbeitgebers"
+      "description": "Arbeitsvertrag, Gehaltsabrechnung, Urlaub und andere Schreiben des Arbeitgebers"
     },
     {
       "name": "Auto",
@@ -15,7 +15,7 @@
     },
     {
       "name": "Behörden",
-      "description": "Ausweise, Urkunden und Bescheide von Stadt, Ämtern, Kita, Schule und Rentenversicherung, außer Finanzamt"
+      "description": "Ausweise, Urkunden und Bescheide von Stadt, Ämtern, Kita, Schule und gesetzlicher Rente, außer Finanzamt"
     },
     {
       "name": "Gesundheit",

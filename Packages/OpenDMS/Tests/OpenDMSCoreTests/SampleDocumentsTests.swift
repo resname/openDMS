@@ -11,7 +11,7 @@ import Testing
 
 @Test func mapsTheFieldsOfTheSamples() throws {
     #expect(SampleDocuments.folders.first == FolderChoice(
-        name: "Arbeit", details: "Arbeitsvertrag, Gehaltsabrechnung, Urlaub, Betriebsrente und andere Schreiben des Arbeitgebers"))
+        name: "Arbeit", details: "Arbeitsvertrag, Gehaltsabrechnung, Urlaub und andere Schreiben des Arbeitgebers"))
     let household = try #require(SampleDocuments.all.first { $0.id == "hausrat" })
     #expect(household.acceptedFolders == ["Versicherungen"])
     #expect(household.senderContains == "Musterhaus")

@@ -17,7 +17,7 @@ private let fixedPrompt = """
     - NONE: no folder is about this subject, or it is advertising without a contract, or the text is unreadable
     Fill in the JSON fields:
     documentType: kind of document, in the document's language.
-    sender: the organization or person who issued the document, as written in its head or signature: only the name, without address, slogan or person in charge. Not a company that the document is only about. Empty if none.
+    sender: the whole name of the organization or person who issued the document, exactly as written, without the address. Empty if none.
     date: the day this document itself was issued, as YYYY-MM-DD. It usually stands at the top, after a place name or "Datum", or beside the signature. Not the date of a payment, period, treatment, purchase or deadline, and not of another document that is mentioned. Empty if there is no such date.
     referenceYear: the year the content is about, for example the tax year of an assessment or the year of a donation, or empty.
     title: 2 to 6 words in the document's language that say what it is about, without date and sender.
@@ -29,7 +29,7 @@ private let fixedPrompt = """
 
 @Test func buildsTheMeasuredPromptWordForWord() {
     #expect(PromptBuilder.instructions(folders: folders, examples: []) == fixedPrompt)
-    #expect(PromptBuilder.version == "en-2")
+    #expect(PromptBuilder.version == "en-3")
     #expect(PromptBuilder.noFolder == "NONE")
 }
 
@@ -38,7 +38,7 @@ private let fixedPrompt = """
     #expect(prompt == fixedPrompt + """
 
 
-        Earlier decisions by the user:
+        Earlier decisions by the user. The same sender can also write about a subject of another folder:
         Sender 1 | Typ | Titel -> Auto
         Sender 2 | Typ | Titel -> Auto
         """)
