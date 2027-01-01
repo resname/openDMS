@@ -281,13 +281,27 @@ final class TestFiles: FileStore {
 final class Power: Sendable {
     struct Cut: Error {}
     private let state: Mutex<(callsLeft: Int, isOn: Bool, calls: [String])>
+    private let failure = Mutex<(any Error & Sendable)?>(nil)
     var isOn: Bool { state.withLock { $0.isOn } }
     /// The names of all calls that had an effect.
     var calls: [String] { state.withLock { $0.calls } }
 
     init(calls: Int = .max) { state = Mutex((calls, true, [])) }
     func cut() { state.withLock { $0.isOn = false } }
+    private let singleFailure = Mutex<(callsLeft: Int, error: any Error & Sendable)?>(nil)
+    /// Whether the call of `failOnce` was reached.
+    var hasFailedOnce: Bool { singleFailure.withLock { ($0?.callsLeft ?? 0) < 0 } }
+    /// Only this call throws, counted from 1. All others work.
+    func failOnce(at call: Int, with error: any Error & Sendable) { singleFailure.withLock { $0 = (call - 1, error) } }
+    /// Every call throws this until it is set to `nil`.
+    func fail(with error: (any Error & Sendable)?) { failure.withLock { $0 = error } }
     func use(_ call: String = #function) throws {
+        if let failure = failure.withLock({ $0 }) { throw failure }
+        try singleFailure.withLock { failure in
+            guard let (callsLeft, error) = failure, callsLeft >= 0 else { return }
+            failure?.callsLeft -= 1
+            if callsLeft == 0 { throw error }
+        }
         try state.withLock {
             if $0.callsLeft == 0 { $0.isOn = false }
             guard $0.isOn else { throw Cut() }
@@ -316,6 +330,7 @@ struct PoweredStore: Store {
     let power: Power
     /// Fails `finish` with this state, as if the disk were full.
     var refusedState: JournalEntry.State?
+    var refusal: any Error & Sendable = Power.Cut()
     func folders() throws -> [Folder] { try power.use(); return try base.folders() }
     func save(_ folder: Folder) throws { try power.use(); try base.save(folder) }
     func document(_ id: DocumentID) throws -> Document? { try power.use(); return try base.document(id) }
@@ -328,13 +343,13 @@ struct PoweredStore: Store {
     func retarget(_ id: JournalID, to target: Location) throws { try power.use(); try base.retarget(id, to: target) }
     func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws {
         try power.use("finish \(state)")
-        if state == refusedState { throw Power.Cut() }
+        if state == refusedState { throw refusal }
         try base.finish(id, state: state, document: document, folder: folder)
     }
     func entriesToCheck() throws -> [JournalEntry] { try power.use(); return try base.entriesToCheck() }
     func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]) throws {
         try power.use()
-        if notMoved.isEmpty == false, refusedState == .notMoved { throw Power.Cut() }
+        if notMoved.isEmpty == false, refusedState == .notMoved { throw refusal }
         try base.finishCheck(of: entries, notMoved: notMoved, document: document, folders: folders)
     }
     func plannedEntries() throws -> [JournalEntry] { try power.use(); return try base.plannedEntries() }
@@ -360,6 +375,7 @@ struct PoweredStore: Store {
     }
     func save(_ decision: Decision) throws { try power.use(); try base.save(decision) }
     func decisions() throws -> [Decision] { try power.use(); return try base.decisions() }
+    func latestDecision(for id: DocumentID) throws -> Decision? { try power.use(); return try base.latestDecision(for: id) }
     func confirmedFilings() throws -> [ConfirmedFiling] { try power.use(); return try base.confirmedFilings() }
     func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
         try power.use()

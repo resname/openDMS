@@ -194,6 +194,7 @@ struct FinishedMoveCheck: Sendable {
         // That took time, and something else may have been saved.
         guard var document = try store.document(id) else { return .unclear }
         document.place(at: roots.location(of: file.url, folders: folders) ?? oldPlaces[number])
+        document.takeBackMetadata(of: moves[number])
         document.sha256 = sha256
         document.fileID = file.fileID
         document.size = file.size

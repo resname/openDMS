@@ -2,7 +2,8 @@ import Foundation
 
 public enum FilingError: Error, Equatable {
     /// A file in the inbox is not the one that was read, or a file changes at this moment.
-    /// Process it again.
+    /// Process it again. Also if the app wanted to file a document alone that does not wait for that
+    /// anymore.
     case contentChanged
     case sourceMissing, folderMissing(FolderID), nameTaken, notUndoable, fileNotFound, store(FileStoreError)
     /// An earlier move was interrupted, and `Recovery` has to close its journal entry first.
@@ -34,8 +35,13 @@ public actor Filer {
     private let clock: @Sendable () -> Date
     private let fault: @Sendable (FaultPoint) -> Void
 
+    /// The move that happens at this moment. It can wait without a limit for another app that keeps the
+    /// file, and everything else that moves something waits with it.
+    public private(set) var runningMove: JournalEntry?
     private var isBusy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// For tests.
+    var numberWaiting: Int { waiting.count }
 
     /// - Parameter fault: Called at every `FaultPoint`. Only for tests.
     public init(
@@ -56,20 +62,26 @@ public actor Filer {
     ///   - subfolder: One name. Created if it is missing.
     ///   - name: One name. Gets a suffix if it is taken.
     ///   - kind: `filing` or `correction`.
+    ///   - trigger: With `automatic`, only a `pending` document in the inbox is moved.
     /// - Throws: `FilingError`, or an error of the store.
     public func move(
         _ id: DocumentID, to folder: FolderID, subfolder: String?, name: String,
         kind: JournalEntry.Kind, trigger: JournalEntry.Trigger
     ) async throws -> Document {
-        let names = [subfolder, name].compactMap { $0 }
-        guard kind == .filing || kind == .correction, names.allSatisfy({ RelativePath($0)?.names.count == 1 })
-        else { throw FilingError.store(.other(EINVAL)) }
-        let target = Location.folder(folder, path: names.joined(separator: "/").precomposedStringWithCanonicalMapping)
+        guard kind == .filing || kind == .correction else { throw FilingError.store(.other(EINVAL)) }
+        let target = try Self.target(in: folder, subfolder: subfolder, name: name)
         return try await exclusively {
             guard try self.store.folders().contains(where: { $0.id == folder && $0.isActive })
             else { throw FilingError.folderMissing(folder) }
             return try await self.perform(id, to: target, kind: kind, trigger: trigger, undoes: nil)
         }
+    }
+
+    /// Throws if one of them is not exactly one name.
+    static func target(in folder: FolderID, subfolder: String?, name: String) throws -> Location {
+        let names = [subfolder, name].compactMap { $0 }
+        guard names.allSatisfy({ RelativePath($0)?.names.count == 1 }) else { throw FilingError.store(.other(EINVAL)) }
+        return .folder(folder, path: names.joined(separator: "/").precomposedStringWithCanonicalMapping)
     }
 
     /// Renames the real folder. Documents in it and configured folders below it stay valid.
@@ -106,11 +118,13 @@ public actor Filer {
     /// Used by UndoService and Recovery. Same steps as `move`, to any location. Only inside
     /// `exclusively`.
     ///
-    /// - Parameter repeated: A planned entry of the same document that did not happen. If the user
-    ///   had confirmed a replaced file with it, only that file is moved.
+    /// - Parameters:
+    ///   - repeated: A planned entry of the same document that did not happen. If the user had confirmed
+    ///     a replaced file with it, only that file is moved.
+    ///   - lastCheck: Runs directly before the move gets into the journal. If it throws, nothing happens.
     func perform(
         _ id: DocumentID, to target: Location, kind: JournalEntry.Kind, trigger: JournalEntry.Trigger,
-        undoes: JournalID?, repeating repeated: JournalEntry? = nil
+        undoes: JournalID?, repeating repeated: JournalEntry? = nil, lastCheck: () throws -> Void = {}
     ) async throws -> Document {
         precondition(isBusy)
         try roots.check(in: files)
@@ -127,11 +141,21 @@ public actor Filer {
             throw FilingError.fileNotConfirmed
         }
         try requireFolder(of: target, folders)
+        // Reading the file can take long, and the user need not wait for a turn to decide something. From
+        // here on, nothing waits until the move is in the journal.
+        if trigger == .automatic {
+            guard document.state == .pending, document.location.isInInbox, try store.document(id) == document
+            else { throw FilingError.contentChanged }
+        }
+        try lastCheck()
 
         let planned = try store.append(JournalEntry(
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
             source: document.location, target: target, fileID: file.fileID, size: file.size, sha256: sha256,
-            undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+            undoes: undoes, previousMetadata: document.location.isInInbox ? nil : document.metadata, state: .planned,
+            createdAt: clock(), finishedAt: nil))
+        runningMove = planned
+        defer { runningMove = nil }
         fault(.afterPlanned)
         let (entry, moved) = try await carryOut(planned, from: source, folders)
         return try await completeMove(entry, as: moved, sha256: sha256)
@@ -148,6 +172,13 @@ public actor Filer {
         document.fileID = file.fileID
         document.size = file.size
         document.sha256 = sha256
+        // Not before the move: if that fails, name and metadata still go together. Also after a crash.
+        if entry.trigger == .user, entry.kind == .filing || entry.kind == .correction,
+           let decision = try store.latestDecision(for: id), decision.needsMove, decision.folderID == document.folderID {
+            document.metadata = decision.metadata
+        } else if let undone = entry.undoes, let move = try store.journal(for: id).first(where: { $0.id == undone }) {
+            document.takeBackMetadata(of: move)
+        }
         if entry.target.isInInbox {
             document.state = .review
             document.reasons = [.returnedByUndo]
@@ -178,7 +209,9 @@ public actor Filer {
 
     /// In the inbox, only the content that was processed is accepted. Elsewhere the user may
     /// have edited the file, and the entry gets what is there now.
-    private func readFile(
+    ///
+    /// Only inside `exclusively`.
+    func readFile(
         of document: Document, at url: URL, isConfirmed: Bool, _ folders: [Folder]
     ) async throws -> (FileEntry, sha256: String) {
         // Not if it was moved by hand: then the file at this place is a stranger.
@@ -230,6 +263,8 @@ public actor Filer {
             id: JournalID(), sequence: 0, kind: kind, trigger: .user, documentID: nil, folderID: id,
             source: .library(path: old.text), target: .library(path: new.text), fileID: item.fileID, size: item.size,
             sha256: nil, undoes: undoes, state: .planned, createdAt: clock(), finishedAt: nil))
+        runningMove = planned
+        defer { runningMove = nil }
         fault(.afterPlanned)
         let (entry, renamed) = try await carryOut(planned, from: item.url, folders)
         return try await completeRename(entry, as: renamed)
@@ -398,6 +433,17 @@ extension Document {
         self.location = location
         folderID = if case .folder(let folder, _) = location { folder } else { nil }
         if location.isInInbox { filedAt = nil }
+    }
+
+    /// Sets what it was before a move that no longer counts. The tags stay, because they are in no name.
+    /// In the inbox, everything stays: what the user has typed is the better suggestion.
+    mutating func takeBackMetadata(of move: JournalEntry) {
+        guard !location.isInInbox, !move.source.isInInbox else { return }
+        let tags = metadata?.tags ?? []
+        // It can have had none at all. Tags are only kept together with the rest.
+        let nothing = DocumentMetadata(documentType: "", sender: nil, date: nil, referenceYear: nil, title: "", tags: [])
+        metadata = move.previousMetadata ?? (tags.isEmpty ? nil : nothing)
+        metadata?.tags = tags
     }
 
     /// Throws if this file is only at the place of a document whose own file is gone. The file
