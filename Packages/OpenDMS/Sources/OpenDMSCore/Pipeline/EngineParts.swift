@@ -24,6 +24,8 @@ public struct EngineParts: Sendable {
     /// See `InboxScanner`. Goes along with `now`.
     public var uptime: @Sendable () -> TimeInterval
     public var log: @Sendable (EngineEvent) -> Void
+    /// Only tests use another one.
+    var check: @Sendable (CheckInput) -> [ReviewReason] = { DocumentChecker().reasons(for: $0) }
 
     public init(
         store: any Store, files: any FileStore, roots: Roots, filer: Filer, recognizer: any TextRecognizer,

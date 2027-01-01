@@ -52,9 +52,10 @@ public enum DateOfIssue {
         let place: Place
     }
 
+    /// Empty if the task is cancelled.
     static func mentions(in text: String, today: CalendarDate) -> [Mention] {
         let lines = text.foldedForComparison.split(whereSeparator: \.isNewline).map(String.init)
-        let dates = lines.map(DateNotations.all)
+        let dates = lines.map { Task.isCancelled ? [] : DateNotations.all(in: $0) }
         /// Whether a line near this one starts with another date, as in a table.
         func isInColumn(_ index: Int, _ date: CalendarDate) -> Bool {
             (max(0, index - 2)...min(lines.count - 1, index + 2)).contains { other in
@@ -63,7 +64,7 @@ public enum DateOfIssue {
         }
         let newest = dates.joined().map(\.date).filter { $0 <= today }.max()
         return lines.indices.flatMap { index in
-            dates[index].map { found in
+            (Task.isCancelled ? [] : dates[index]).map { found in
                 Mention(date: found.date, place: place(
                     before: String(lines[index][..<found.range.lowerBound]),
                     after: String(lines[index][found.range.upperBound...]),

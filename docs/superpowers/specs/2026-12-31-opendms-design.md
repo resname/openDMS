@@ -466,6 +466,9 @@ Principle: when in doubt, leave the file where it is and say so.
 | Apple's model refuses an answer | Review |
 | Vision fails, or an error that the app does not know | Try again after 1 and 5 minutes, then review with the reason. The others do not wait |
 | Reading a document takes more than 2 minutes per page or 30 minutes, or an answer more than 10 minutes | Cancel the work, which counts as an attempt: try again after 1 and 5 minutes, then review. The time in which the Mac sleeps does not count |
+| A line of the text has more than 2,000 characters, a word more than 500, or the checks take more than a minute | Review with a reason and with the answer of the model. Date, sender and year were not compared with the text, so the document is never filed alone. The letters of E2 have at most 348 and 74 |
+| The model is still busy with an earlier answer after a minute | The document waits, and the attempt does not count. Ask the model again after 1 and 5 minutes, then every 5 minutes |
+| A file in the library has ended the app three times while its text was read for the search | Do not read it again until it changes |
 | The system or the model ignores that the work was cancelled | Say so, and that quitting the app and opening it again helps. Other documents go on if only one text recognition is stuck. They wait, without counting an attempt, if the model or a second recognition is stuck. This ends only with the stuck call itself |
 | The user changes or removes a model that is still answering | Wait for a minute at most, then say so and change nothing |
 | A document ends the app or the model three times | Review. It is not read again unless it changes |

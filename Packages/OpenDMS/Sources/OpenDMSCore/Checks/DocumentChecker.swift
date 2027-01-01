@@ -42,19 +42,28 @@ public struct CheckInput: Sendable {
 
 /// Compares the answer of the model with facts.
 public struct DocumentChecker: Sendable {
+    /// In UTF-16. The longest in the 193 letters of the evaluation are 348 and 74.
+    static let longestLine = 2000, longestWord = 500
+
     private let thresholds: CheckThresholds
 
     public init(thresholds: CheckThresholds = .init()) { self.thresholds = thresholds }
 
     /// Everything that speaks against the suggestion. Empty: nothing was found, which does not
     /// prove that the folder is right.
+    ///
+    /// Takes long for a long text. If its task is cancelled, it ends soon, and the result says nothing.
     public func reasons(for input: CheckInput) -> [ReviewReason] {
         var reasons: [ReviewReason] = []
         if input.folder == nil { reasons.append(.noFolderFits) }
         if hasTooLittleText(input.text) { reasons.append(.tooLittleText) }
-        reasons += dateReasons(input)
-        reasons += senderReasons(input)
-        reasons += yearReasons(input)
+        if Self.isCheckable(input.text) {
+            reasons += dateReasons(input)
+            reasons += senderReasons(input)
+            reasons += yearReasons(input)
+        } else {
+            reasons.append(.checksIncomplete)
+        }
         if let folder = usualFolder(input) { reasons.append(.contradictsPastFiling(usualFolder: folder)) }
         if let document = input.duplicateOf { reasons.append(.duplicate(of: document)) }
         if input.hasConflict { reasons.append(.iCloudConflict) }
@@ -64,6 +73,14 @@ public struct DocumentChecker: Sendable {
     /// Whether so little was recognized that no answer of a model could be trusted.
     public func hasTooLittleText(_ text: String) -> Bool {
         text.count { $0.isLetter || $0.isNumber } < thresholds.minimumCharacters
+    }
+
+    /// The time that the patterns need grows with the square of a line or word.
+    private static func isCheckable(_ text: String) -> Bool {
+        text.split(whereSeparator: \.isNewline).allSatisfy { line in
+            line.utf16.count <= longestLine
+                && line.split(whereSeparator: \.isWhitespace).allSatisfy { $0.utf16.count <= longestWord }
+        }
     }
 
     private func dateReasons(_ input: CheckInput) -> [ReviewReason] {

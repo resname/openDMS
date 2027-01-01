@@ -45,9 +45,15 @@ public struct DocumentProcessor: Sendable {
     }
 
     enum Work: Sendable {
-        case text, model
+        case text, model, checks
 
-        fileprivate var error: any Error { self == .text ? TextRecognitionError.failed : ModelTookTooLong() }
+        fileprivate var error: any Error {
+            switch self {
+            case .text: TextRecognitionError.failed
+            case .model: ModelTookTooLong()
+            case .checks: ChecksTookTooLong()
+            }
+        }
     }
 
     /// - Throws: `CancellationError`, `FileStoreError` if library or inbox is not there, and an error of
@@ -101,7 +107,9 @@ public struct DocumentProcessor: Sendable {
         guard try store.document(document.id) == document else { return try await discard() }
         let folders = try store.folders(), decisions = try earlierDecisions()
         let known = try knownDocument(like: sha256, than: document.id)
-        let analysis = try await DocumentAnalyzer(recognizer: text, classifier: classifier, checker: DocumentChecker()).analyze(
+        let analysis = try await DocumentAnalyzer(
+            recognizer: text, classifier: classifier, checker: DocumentChecker(), check: { try await check($0, hooks) }
+        ).analyze(
             url, folders: folders, examples: try ExampleFinder(store: store).examples(sender: nil, text: text.whole),
             context: AnalysisContext(
                 today: CalendarDate(parts.now()), duplicateOf: known, hasConflict: file.hasConflict,
@@ -134,10 +142,25 @@ public struct DocumentProcessor: Sendable {
 
     fileprivate static let timeForPage: TimeInterval = 2 * 60, mostForText: TimeInterval = 30 * 60
     fileprivate static let timeForAnswer: TimeInterval = 10 * 60
+    private static let timeForChecks: TimeInterval = 60
 
     /// One that gives up after a while.
     func recognizer(_ hooks: Hooks) -> any TextRecognizer {
         LimitedRecognizer(base: parts.recognizer, processor: self, hooks: hooks)
+    }
+
+    /// Another attempt would take as long, so the user is asked at once, with the answer of the model.
+    private func check(_ input: CheckInput, _ hooks: Hooks) async throws -> [ReviewReason] {
+        do {
+            return try await limited(Self.timeForChecks, .checks, hooks) { [check = parts.check] in
+                let reasons = check(input)
+                // Then they are not complete.
+                try Task.checkCancellation()
+                return reasons
+            }
+        } catch is ChecksTookTooLong {
+            return [.checksIncomplete]
+        }
     }
 
     /// One file must not keep the others waiting for ever.
@@ -346,6 +369,7 @@ public struct DocumentProcessor: Sendable {
 }
 
 private struct ModelTookTooLong: Error {}
+private struct ChecksTookTooLong: Error {}
 
 private struct LimitedRecognizer: TextRecognizer {
     let base: any TextRecognizer

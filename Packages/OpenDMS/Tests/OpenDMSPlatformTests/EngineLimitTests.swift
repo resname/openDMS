@@ -332,3 +332,51 @@ private struct Clinging: DocumentClassifier {
     for task in stopping { await task.value }
     await scene.engine.stop()
 }
+
+/// What the model said is still there, but nobody has compared it with the text. The others go on.
+@Test(arguments: [false, true]) func asksIfTheChecksTakeTooLong(endsInTime: Bool) async throws {
+    let library = try TestLibrary(), time = TestTime(), isBusy = Mutex(false), isOver = Mutex(false)
+    var parts = library.parts(time: time)
+    parts.check = { input in
+        guard input.text.contains("1001") else { return DocumentChecker().reasons(for: input) }
+        isBusy.withLock { $0 = true }
+        while !isOver.withLock({ $0 }), !(endsInTime && Task.isCancelled) { usleep(2000) }
+        return []
+    }
+    defer { isOver.withLock { $0 = true } }
+    let scene = EngineScene(library, parts, time)
+    for number in 1...2 { try library.addFile("_Inbox/Scan \(number).pdf", letter(number)) }
+    await scene.engine.start()
+    try await until("the checks begin") {
+        time.advance(by: 1)
+        return isBusy.withLock { $0 }
+    }
+    for _ in 1...(endsInTime ? 1 : 2) {
+        try await until("somebody looks at the clock") { await time.clock.sleepers > scene.engine.numberOfAlarms }
+        time.advance(by: 60)
+        try await Task.sleep(for: .milliseconds(30))
+    }
+    try await scene.rest()
+    let document = try scene.document("Scan 1.pdf")
+    #expect(document.state == .review && document.reasons.contains(.checksIncomplete))
+    #expect(document.metadata?.title == "Beitragsrechnung")
+    #expect(try !library.store.text(of: document.id).isEmpty)
+    #expect(try scene.document("Scan 2.pdf").state == .review)
+    #expect(try await scene.engine.notices() == (endsInTime ? [] : [.workNeverEnds(document.id)]))
+    isOver.withLock { $0 = true }
+    try await until("the checks are over") { try await scene.engine.notices() == [] }
+    await scene.engine.stop()
+}
+
+/// From the recognized text to the review, nothing takes long only because a page has no spaces or line ends.
+@Test(.timeLimit(.minutes(1)), arguments: ["a", "14.03.2026 "])
+func aPageThatIsOneLineGoesToReview(part: String) async throws {
+    let library = try TestLibrary(), scene = library.scene()
+    try await library.confirmLetters(2)
+    try library.addFile("_Inbox/Scan 1.pdf", letter() + "\n" + String(repeating: part, count: 200_000 / part.count))
+    try await scene.start()
+    try await scene.advance(by: 5)
+    let document = try scene.document("Scan 1.pdf")
+    #expect(document.state == .review && document.reasons == [.checksIncomplete])
+    #expect(document.metadata?.title == "Beitragsrechnung")
+}

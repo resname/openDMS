@@ -28,6 +28,9 @@ public enum ReviewReason: Codable, Hashable, Sendable {
     case textTooLong
     /// A part of a page could not be read.
     case textIncomplete
+    /// Date, sender and year could not be compared with the text. A word or a line in it is much longer than in
+    /// any letter, or it took too long.
+    case checksIncomplete
     /// The system could not read the text, also not after several attempts.
     case recognitionFailed
     /// The app or the model ended several times while it worked on this document.
