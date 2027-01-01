@@ -168,14 +168,33 @@ extension ReviewDesk {
 
 /// But if that one was edited as well, no comparison can ever decide, and only the user can.
 @Test func theUserCanChooseAgainstAnEditedOwnFile() async throws {
-    let desk = try ReviewDesk(), library = desk.library, (x, y) = try await desk.twoFiled()
+    let desk = try ReviewDesk(), library = desk.library, (x, y) = try await desk.twoFiled(), before = try desk.document(x)
     try library.moveByHand("A/x.pdf", to: "B/own.pdf")
     try Data(letter(7).utf8).write(to: library.url.appending(path: "B/own.pdf"))
     try desk.copy("B/y.pdf", over: "A/x.pdf")
     #expect(try await desk.librarian.compare() == ComparisonReport(unchecked: [x]))
     _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
     try library.expectConsistentIndex(desk.store, [x, y])
+    // The other file is in the index now, as if the index had been built again.
+    let all = try desk.store.documents(in: Set(DocumentState.allCases)), own = try #require(all.first { $0.id != x && $0.id != y })
+    #expect(all.count == 3 && own.state == .filed && own.reasons.isEmpty && own.location == .folder(library.b.id, path: "own.pdf"))
+    #expect(own.fileID == before.fileID && own.folderID == library.b.id && own.metadata?.title == "own")
+    #expect(try desk.undo.undoableEntry(for: own.id) == nil && desk.store.confirmedFilings().allSatisfy { $0.documentID != own.id })
+    _ = try await desk.librarian.compare()
+    _ = try await desk.librarian.readTexts()
+    #expect(try desk.store.text(of: own.id).map(\.text) == [letter(7)])
+    try library.expectConsistentIndex(desk.store, [x, y, own.id])
     #expect(try await desk.librarian.compare() == ComparisonReport())
+}
+
+/// Only where a new index would add it as well.
+@Test func addsTheOwnFileOnlyInTheFoldersOfTheList() async throws {
+    let desk = try ReviewDesk(), library = desk.library, (x, y) = try await desk.twoFiled()
+    try library.moveByHand("A/x.pdf", to: "own.pdf")
+    try Data(letter(7).utf8).write(to: library.url.appending(path: "own.pdf"))
+    try desk.copy("B/y.pdf", over: "A/x.pdf")
+    _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    #expect(try Set(desk.store.documents(in: Set(DocumentState.allCases)).map(\.id)) == [x, y])
 }
 
 /// The user puts the file from before back into the inbox, where it once was. After a restart of the Mac, that
@@ -191,6 +210,131 @@ extension ReviewDesk {
     _ = try await library.services(store: store).recovery.run()
     #expect(try store.document(x) == chosen && store.entriesToCheck().isEmpty)
     try library.expectConsistentIndex(store, [x, y])
+}
+
+/// The same after a later move. Here the engine has made a document for the file already.
+@Test func theFileFromBeforeHasOnlyItsNewDocument() async throws {
+    let library = try TestLibrary(), desk = ReviewDesk(library), (x, y) = try await desk.twoFiled()
+    let kept = library.root.appending(path: "kept.pdf")
+    try FileManager.default.moveItem(at: library.url.appending(path: "A/x.pdf"), to: kept)
+    try desk.copy("B/y.pdf", over: "A/x.pdf")
+    _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    let corrected = try await desk.correct(x, in: library.b)
+    let chosen = try #require(library.roots.url(for: corrected.location, folders: try library.store.folders()))
+    try FileManager.default.removeItem(at: chosen)
+    try FileManager.default.moveItem(at: kept, to: library.inbox.appending(path: "x.pdf"))
+    let scene = library.scene(alone: { false })
+    try await scene.start()
+    try await scene.advance(by: 5)
+    await scene.engine.stop()
+    let all = Set(DocumentState.allCases), before = try library.store.documents(in: all)
+    #expect(before.count == 3)
+
+    let store = try library.restartedStore()
+    _ = try await library.services(store: store).recovery.run()
+    let documents = try store.documents(in: all)
+    #expect(Set(documents.map(\.fileID)).count == documents.count)
+    #expect(try store.document(x) == before.first { $0.id == x } && store.entriesToCheck().isEmpty)
+    try library.expectConsistentIndex(store, [y])
+}
+
+/// A copy is in the place, with the same content, so earlier moves stay open. The first file comes back to the inbox
+/// and gets a document there. Also without a word of the user, if the comparison takes the copy.
+@Test(arguments: [false, true]) func theFirstFileOfACopyHasOnlyItsNewDocument(isChosen: Bool) async throws {
+    let library = try TestLibrary(), desk = ReviewDesk(library), (x, y) = try await desk.twoFiled()
+    let kept = library.root.appending(path: "kept.pdf"), place = library.url.appending(path: "A/x.pdf")
+    try FileManager.default.moveItem(at: place, to: kept)
+    try FileManager.default.copyItem(at: kept, to: place)
+    if isChosen {
+        _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    } else {
+        _ = try await desk.librarian.compare()
+    }
+    try FileManager.default.moveItem(at: kept, to: library.inbox.appending(path: "x.pdf"))
+    let scene = library.scene(alone: { false })
+    try await scene.start()
+    try await scene.advance(by: 5)
+    await scene.engine.stop()
+    let all = Set(DocumentState.allCases), before = try library.store.documents(in: all)
+    #expect(before.count == 3)
+
+    let store = try library.restartedStore()
+    _ = try await library.services(store: store).recovery.run()
+    let documents = try store.documents(in: all)
+    #expect(Set(documents.map(\.fileID)).count == documents.count)
+    #expect(try store.document(x) == before.first { $0.id == x } && store.entriesToCheck().isEmpty)
+    try library.expectConsistentIndex(store, [x, y])
+}
+
+/// A move after the choice was about this file, so it is still checked. Those from before are settled with it.
+@Test func aLostMoveAfterTheChoiceIsFound() async throws {
+    let desk = try ReviewDesk(), library = desk.library, (x, y) = try await desk.twoFiled()
+    try desk.copy("B/y.pdf", over: "A/x.pdf")
+    _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    let corrected = try await desk.correct(x, in: library.b)
+    guard case .folder(_, let name) = corrected.location else { Issue.record("not filed"); return }
+    try library.moveByHand("B/\(name)", to: "A/x.pdf")
+    let store = try library.restartedStore(), later = ReviewDesk(library, store: store)
+    _ = try await library.services(store: store).recovery.run()
+    #expect(try store.document(x)?.location == .folder(library.a.id, path: "x.pdf") && store.entriesToCheck().isEmpty)
+    #expect(try store.document(x)?.reasons == [.foundAtOldPlace])
+    #expect(try later.undo.undoableEntry(for: x) == nil)
+    try library.expectConsistentIndex(store, [x, y])
+}
+
+/// The comparison has taken the file that another app has saved. Then a yes of the user changes nothing.
+@Test func aYesToTheKnownFileKeepsTheUndo() async throws {
+    let desk = try ReviewDesk(), library = desk.library, (x, y) = try await desk.twoFiled()
+    let place = library.url.appending(path: "A/x.pdf")
+    try FileManager.default.removeItem(at: place)
+    try library.addFile("A/x.pdf", letter(8))
+    #expect(try await desk.librarian.compare() == ComparisonReport(changed: [x]))
+    let filing = try #require(try desk.undo.undoableEntry(for: x))
+    _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    #expect(try desk.undo.undoableEntry(for: x) == filing)
+    #expect(try await desk.undo.undo(filing.id).location == .inbox(name: "x.pdf"))
+    try library.expectConsistentIndex(desk.store, [x, y])
+}
+
+/// A new ID from iCloud, a yes, and then an edit in place: it is the same document all the time.
+@Test func aYesToTheSameContentKeepsTheUndoAfterAnEdit() async throws {
+    let desk = try ReviewDesk(), library = desk.library, (x, y) = try await desk.twoFiled()
+    let filing = try #require(try desk.undo.undoableEntry(for: x))
+    try desk.renew("A/x.pdf")
+    _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    try Data(letter(9).utf8).write(to: library.url.appending(path: "A/x.pdf"))
+    #expect(try await desk.librarian.compare() == ComparisonReport(changed: [x]))
+    #expect(try desk.undo.undoableEntry(for: x) == filing)
+    #expect(try await desk.undo.undo(filing.id).location == .inbox(name: "x.pdf"))
+    try library.expectConsistentIndex(desk.store, [x, y])
+}
+
+/// Without a known checksum, nothing shows that a file with another ID is the one that was moved. So no undo.
+@Test(arguments: [false, true]) func anUnknownContentClosesEarlierMoves(hasItsID: Bool) async throws {
+    let desk = try ReviewDesk(), library = desk.library, (x, _) = try await desk.twoFiled()
+    let filing = try #require(try desk.undo.undoableEntry(for: x)), place = library.url.appending(path: "A/x.pdf")
+    if hasItsID { try Data(letter(8).utf8).write(to: place) } else { try desk.copy("B/y.pdf", over: "A/x.pdf") }
+    try desk.change(x) { ($0.sha256, $0.modified) = (nil, nil) }
+    _ = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    // Saved as a new file, so that neither ID nor content says anything.
+    try FileManager.default.removeItem(at: place)
+    try library.addFile("A/x.pdf", letter(9))
+    #expect(try await desk.librarian.compare() == ComparisonReport(changed: [x]))
+    #expect(try desk.undo.undoableEntry(for: x) == (hasItsID ? filing : nil))
+}
+
+/// A second yes, to the same file, opens nothing again.
+@Test func aSecondYesKeepsEarlierMovesClosed() async throws {
+    let desk = try ReviewDesk(), library = desk.library, (x, _) = try await desk.twoFiled()
+    try desk.copy("B/y.pdf", over: "A/x.pdf")
+    let first = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    try await desk.correct(x, in: library.a, letterMetadata(title: "Neu"))
+    let correction = try #require(try desk.undo.undoableEntry(for: x))
+    let second = try await desk.review.useFile(try await desk.review.fileInPlace(of: x))
+    #expect(first.fileChosenAfter != nil && second.fileChosenAfter == first.fileChosenAfter)
+    #expect(try desk.undo.undoableEntry(for: x) == correction)
+    _ = try await desk.undo.undo(correction.id)
+    #expect(try desk.undo.undoableEntry(for: x) == nil)
 }
 
 /// A move that is not settled can still turn out to be about this file or this place.

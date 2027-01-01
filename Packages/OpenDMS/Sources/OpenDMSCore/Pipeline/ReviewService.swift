@@ -143,8 +143,13 @@ public struct ReviewService: Sendable {
     }
 
     /// The user says: this is the right file. Changes only the index, never a file: the document has this file and
-    /// this content from now on, and its text is read again. Earlier moves were about another file, so they cannot
-    /// be undone anymore, unless it is the same content.
+    /// this content from now on, and its text is read again.
+    ///
+    /// **The app has to tell the user before:** if it is another file with other content, earlier moves cannot be
+    /// undone anymore, because they were about the file before. That is so as well if the content of the document
+    /// was not known. With the same file or the same content, they still can.
+    ///
+    /// If the file before is still in a folder of the list, it becomes a document of its own, as in a new index.
     ///
     /// - Parameter shown: What the user has seen.
     /// - Throws: Nothing was changed then.
@@ -166,17 +171,39 @@ public struct ReviewService: Sendable {
             try await filer.requireLocal(file)
             let sha256 = try await files.sha256(of: url)
             guard sha256 == shown.sha256, try finder.entry(at: url) == file else { throw FilingError.contentChanged }
-            try await requireNoOwner(of: file, sha256, than: document, at: url, list)
+            // What cannot be searched must not keep the user from the decision.
+            let own = file.fileID == document.fileID ? nil : try? finder.file(withID: document.fileID)
+            try await requireNoOwner(of: file, sha256, than: document, own, at: url, list)
             // That can have taken time as well.
             guard try finder.entry(at: url) == file else { throw FilingError.contentChanged }
 
             var chosen = document
             chosen.take(file, sha256: sha256, modified: file.modified)
-            chosen.fileChosenAfter = try store.journal(before: nil, limit: 1).first?.sequence
+            // An unknown checksum proves nothing, and an undo must never move a file that was not meant.
+            if file.fileID != document.fileID, sha256 != document.sha256 {
+                chosen.fileChosenAfter = try store.journal(before: nil, limit: 1).first?.sequence
+            }
             chosen.fileIsFound(since: document, now)
             try store.saveWithoutText(chosen)
+            // The decision counts also if this fails. A new index would add the file then.
+            if let own { try? add(own, unchecked) }
             return chosen
         }
+    }
+
+    /// The file that the document had before. Otherwise nobody would find it in the app.
+    private func add(_ own: FileEntry, _ unchecked: [FolderID]) throws {
+        let list = try store.folders()
+        guard own.kind != nil, !finder.isHidden(own), try finder.entry(at: own.url) == own,
+              let location = roots.location(of: own.url, folders: list.filter(\.isActive)),
+              case .folder(let folder, _) = location, !unchecked.contains(folder),
+              try store.document(fileID: own.fileID) == nil
+        else { return }
+        let place = RelativePath(absolute: own.url)
+        let isTaken = try store.documents(in: Set(DocumentState.allCases)).contains {
+            $0.state != .missing && roots.url(for: $0.location, folders: list).flatMap(RelativePath.init(absolute:)) == place
+        }
+        if !isTaken { try store.save(Document(found: own, name: finder.composedName(own.url), at: location, in: folder)) }
     }
 
     private func fileInPlace(of document: Document) throws -> (URL, FileEntry) {
@@ -201,7 +228,7 @@ public struct ReviewService: Sendable {
     }
 
     private func requireNoOwner(
-        of file: FileEntry, _ sha256: String, than document: Document, at url: URL, _ folders: [Folder]
+        of file: FileEntry, _ sha256: String, than document: Document, _ own: FileEntry?, at url: URL, _ folders: [Folder]
     ) async throws {
         let others = try store.documents(in: Set(DocumentState.allCases)).filter { $0.id != document.id }
         func place(of other: Document) -> URL? { roots.url(for: other.location, folders: folders) }
@@ -215,9 +242,7 @@ public struct ReviewService: Sendable {
             guard other.state != .missing, let place = place(of: other), try finder.entry(at: place)?.fileID == other.fileID
             else { throw FilingError.fileOfAnotherDocument }
         }
-        // What cannot be searched must not keep the user from the decision.
-        guard file.fileID != document.fileID, let known = document.sha256,
-              let own = try? finder.file(withID: document.fileID), !finder.isHidden(own), own.isLocal,
+        guard let known = document.sha256, let own, !finder.isHidden(own), own.isLocal,
               let content = try? await files.sha256(of: own.url), content == known
         else { return }
         throw FilingError.fileOfAnotherDocument

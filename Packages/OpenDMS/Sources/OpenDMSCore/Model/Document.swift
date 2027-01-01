@@ -20,8 +20,8 @@ public struct Document: Codable, Equatable, Sendable {
     public var folderID: FolderID?
     public var receivedAt: Date
     public var filedAt: Date?
-    /// The last entry of the journal when the user said that the file in the place of this document is the right
-    /// one. Every move until then was about the file before it, see `UndoService.undoableEntry`.
+    /// The last entry of the journal when the user chose another file with other content for this document. Every
+    /// move until then was about the file before it, see `UndoService.undoableEntry`.
     public var fileChosenAfter: Int64?
 
     public init(

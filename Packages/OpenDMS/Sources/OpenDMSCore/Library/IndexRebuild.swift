@@ -135,14 +135,20 @@ struct IndexRebuild {
                   let url = roots.url(for: file.location, folders: try store.folders()),
                   RelativePath(absolute: url) == RelativePath(absolute: file.item.url)
             else { return false }
-            let name = finder.composedName(file.item.url)
-            try store.save(Document(
-                id: DocumentID(), state: .filed, location: file.location, originalName: name, fileID: file.item.fileID,
-                size: file.item.size, sha256: nil, reasons: [], metadata: Self.metadata(from: name), folderID: folder,
-                // The best guess: a move keeps this date, and documents are filed soon after the scan.
-                receivedAt: file.item.modified, filedAt: file.item.modified))
+            try store.save(Document(found: file.item, name: finder.composedName(file.item.url), at: file.location, in: folder))
             return true
         }
+    }
+}
+
+extension Document {
+    /// A file in a folder of the list that no document has. Its text and its checksum are read later.
+    init(found file: FileEntry, name: String, at location: Location, in folder: FolderID) {
+        self.init(
+            id: DocumentID(), state: .filed, location: location, originalName: name, fileID: file.fileID, size: file.size,
+            sha256: nil, reasons: [], metadata: Self.metadata(from: name), folderID: folder,
+            // The best guess: a move keeps this date, and documents are filed soon after the scan.
+            receivedAt: file.modified, filedAt: file.modified)
     }
 
     private static func metadata(from name: String) -> DocumentMetadata {

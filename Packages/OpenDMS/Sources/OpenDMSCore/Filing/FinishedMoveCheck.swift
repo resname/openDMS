@@ -168,13 +168,15 @@ struct FinishedMoveCheck: Sendable {
 
     /// Corrects a document that is at an old place.
     ///
-    /// - Parameter moves: Of one document, newest first.
+    /// - Parameter all: Moves of one document, newest first.
     private func checkDocument(
-        _ moves: [JournalEntry], _ renames: [JournalEntry], _ outcomes: inout [RecoveryOutcome]
+        _ all: [JournalEntry], _ renames: [JournalEntry], _ outcomes: inout [RecoveryOutcome]
     ) async throws -> Finding {
-        guard let id = moves[0].documentID, let document = try store.document(id) else { return .unclear }
-        // These were about the file before, which is not the one of the document anymore, wherever it is.
-        if let chosen = document.fileChosenAfter, chosen >= moves[0].sequence { return .atNewPlace }
+        guard let id = all[0].documentID, let document = try store.document(id) else { return .unclear }
+        // The others were about the file before, which is not the one of the document anymore, wherever it is.
+        // They are settled together with these.
+        let moves = all.filter { $0.sequence > document.fileChosenAfter ?? 0 }
+        guard !moves.isEmpty else { return .atNewPlace }
         let location = document.location
         // Until that is settled, nobody knows where the document should be.
         try await filer.requireNothingUnfinished(for: id)
@@ -190,6 +192,9 @@ struct FinishedMoveCheck: Sendable {
             moves, at: oldPlaces.map { roots.url(for: $0, folders: folders) },
             orAt: roots.url(for: location, folders: folders))
         guard case .atOldPlace(let number, let file, let other) = finding else { return finding }
+        // This document has another file since, and the first one came back as a new document. After a power failure,
+        // nobody makes a new one: the file is still the one of this document.
+        if let owner = try store.document(fileID: file.fileID), owner.id != id { return .atNewPlace }
         // The file of another document could only come here because this one had left.
         var hasStranger = false
         if let other { hasStranger = try store.document(fileID: other.fileID).map { $0.id == id } ?? true }
@@ -202,7 +207,7 @@ struct FinishedMoveCheck: Sendable {
         document.state = .review
         document.reasons = hasStranger ? [.foundAtOldPlace, .bothCopiesFound] : [.foundAtOldPlace]
         try store.finishCheck(
-            of: moves.map(\.id), notMoved: moves[...number].map(\.id), document: document, folders: [])
+            of: all.map(\.id), notMoved: moves[...number].map(\.id), document: document, folders: [])
         outcomes.append(.foundAtOldPlace(moves[number].id))
         return finding
     }

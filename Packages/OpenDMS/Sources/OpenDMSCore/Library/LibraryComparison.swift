@@ -1,5 +1,17 @@
 import Foundation
 
+extension Document {
+    /// For one in the library that was missing or had another file in its place. Everything else stays as it is.
+    mutating func fileIsFound(since before: Document, _ clock: () -> Date) {
+        guard before.state == .missing || before.reasons.contains(.fileReplaced) else { return }
+        // What was open about it in the inbox does not matter in the library.
+        let lasting: [ReviewReason] = [.foundAtOldPlace, .bothCopiesFound, .moveFailed, .exclusiveMoveUnsupported]
+        reasons = before.location.isInInbox ? [] : before.reasons.filter(lasting.contains)
+        state = reasons.isEmpty ? .filed : .review
+        if filedAt == nil { filedAt = clock() }
+    }
+}
+
 /// One run of `Librarian.compare`: finds out which file belongs to which document.
 ///
 /// A file ID alone proves little, because a restored library has other ones, and then an old ID can
@@ -13,18 +25,6 @@ import Foundation
 /// 6. the ID alone, if nothing speaks against it: the file was edited and moved
 ///
 /// If two files could be the document, or two documents have a claim to one file, nothing changes.
-extension Document {
-    /// For one in the library that was missing or had another file in its place. Everything else stays as it is.
-    mutating func fileIsFound(since before: Document, _ clock: () -> Date) {
-        guard before.state == .missing || before.reasons.contains(.fileReplaced) else { return }
-        // What was open about it in the inbox does not matter in the library.
-        let lasting: [ReviewReason] = [.foundAtOldPlace, .bothCopiesFound, .moveFailed, .exclusiveMoveUnsupported]
-        reasons = before.location.isInInbox ? [] : before.reasons.filter(lasting.contains)
-        state = reasons.isEmpty ? .filed : .review
-        if filedAt == nil { filedAt = clock() }
-    }
-}
-
 struct LibraryComparison {
     private typealias File = LibraryFiles.File
 
