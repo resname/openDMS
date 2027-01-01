@@ -2,12 +2,11 @@ import OpenDMSCore
 import OpenDMSSamples
 import Testing
 
-/// The accuracy is measured with the folders of the samples, so the app has to create the same ones.
+/// The accuracy is measured with the folders of the samples, and `MeasuredModels` only knows the model and the
+/// prompt. So the app has to send exactly the same names and descriptions, in the same order.
 @Test func germanStarterSetIsTheOneOfTheSamples() {
-    let folders = StarterSet.folders(.german)
-    let year = ". Ein Unterordner pro Steuerjahr"
-    #expect(folders.map(\.name) == SampleDocuments.folders.map(\.name))
-    #expect(folders.map(\.details) == SampleDocuments.folders.map { $0.name == "Steuern" ? $0.details + year : $0.details })
+    let folders = StarterSet.folders(.german).map { FolderChoice(name: $0.name, details: $0.details) }
+    #expect(folders == SampleDocuments.folders)
 }
 
 @Test(arguments: [(StarterSet.Language.german, "_Eingang", "Steuern"), (.english, "_Inbox", "Taxes")])

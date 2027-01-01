@@ -396,6 +396,10 @@ run. Their SHA-256:
   report part it doubted 23 of 48 right dates, with scans 6. So the app asks more often there.
 - **Wrong dots and accents in a name are in no count of mistakes,** see
   [above](#e2-in-the-vm-with-invented-documents). With 9B that concerns 12 answers in the report part.
+- **The English starter folders were not measured.** All runs used the German names and
+  descriptions, and a test makes sure that the app sends exactly these. The same holds for folders
+  that the user adds, renames or describes differently: `MeasuredModels` only knows the model and
+  the prompt, so "passed" stays, but the numbers are not about these folders.
 - Titles are part of the file name, but nobody noted the right ones. Wrong titles are not in
   any number.
 - The simulated user never makes a mistake, and always uses the same words as the model for
