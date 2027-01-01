@@ -31,6 +31,8 @@ struct DocumentResult {
     let name, kind: String
     let expectation: ExpectedFiling
     let outcome: Result<Analysis, any Error>
+    /// How often something was tried again after an error.
+    let repeats: Int
     /// The sender is right apart from lost or additional dots and accents.
     let senderIsMisspelled: Bool
     /// The app has to ask, because the document lacks something that it needs.
@@ -39,11 +41,15 @@ struct DocumentResult {
     let wrong: [Field]
 
     /// - Parameter folders: The configured folders.
-    init(name: String, kind: String, expectation: ExpectedFiling, outcome: Result<Analysis, any Error>, folders: [Folder]) {
+    init(
+        name: String, kind: String, expectation: ExpectedFiling, outcome: Result<Analysis, any Error>, repeats: Int,
+        folders: [Folder]
+    ) {
         self.name = name
         self.kind = kind
         self.expectation = expectation
         self.outcome = outcome
+        self.repeats = repeats
         let suggestion = try? outcome.get().suggestion
         wrong = suggestion.map { Self.wrong(in: $0, expectation, folders) } ?? []
         senderIsMisspelled = !wrong.contains(.sender) && suggestion?.metadata.sender.map { sender in
@@ -122,16 +128,19 @@ struct SimulatedUser {
     private(set) var decisions: [Decision] = []
 
     /// A document that was filed alone counts as nothing, even if it was filed wrong: nobody
-    /// noticed. One that fits nowhere stays where it is.
+    /// noticed. One that fits nowhere stays where it is. Without a suggestion, the user files the
+    /// document by hand, and nobody names a type.
     mutating func decide(_ result: DocumentResult, folders: [Folder]) {
-        guard result.automaticVerdict == .review, let suggestion = result.analysis?.suggestion else { return }
-        let suggested = suggestion.folderName.flatMap { result.isRight(.folder) ? $0 : nil }
+        guard result.automaticVerdict == .review else { return }
+        let suggestion = result.analysis?.suggestion
+        let suggested = suggestion?.folderName.flatMap { result.isRight(.folder) ? $0 : nil }
         guard let path = suggested ?? result.expectation.folders.first,
               let folder = folders.first(where: { $0.path == path }) else { return }
-        let old = suggestion.metadata
+        let old = suggestion?.metadata
         let metadata = DocumentMetadata(
-            documentType: old.documentType, sender: result.isRight(.sender) ? old.sender : result.expectation.senders?.first,
-            date: old.date, referenceYear: old.referenceYear, title: old.title, tags: old.tags)
+            documentType: old?.documentType ?? "",
+            sender: result.isRight(.sender) ? old?.sender : result.expectation.senders?.first,
+            date: old?.date, referenceYear: old?.referenceYear, title: old?.title ?? "", tags: old?.tags ?? [])
         decisions.append(Decision(metadata: metadata, folder: folder))
     }
 
@@ -180,21 +189,23 @@ struct Evaluation {
                 user.folders(sender: $0, type: $1)
             }
             let outcome: Result<Analysis, any Error>
+            var repeats = 0
             do {
                 var examples: [FilingExample] = []
                 if givesExamples {
                     // Read once more by the analyzer, so that its time stays comparable.
-                    examples = user.examples(for: try await Self.repeating { try await recognizer.recognize(item.file) }
+                    examples = user.examples(for: try await Self.repeating(count: &repeats) { try await recognizer.recognize(item.file) }
                         .map(\.text).joined(separator: "\n"))
                 }
-                outcome = .success(try await Self.repeating {
+                outcome = .success(try await Self.repeating(count: &repeats) {
                     try await analyzer.analyze(item.file, folders: folders, examples: examples, context: context)
                 })
             } catch {
                 outcome = .failure(error)
             }
             let result = DocumentResult(
-                name: item.name, kind: item.kind, expectation: item.expectation, outcome: outcome, folders: folders)
+                name: item.name, kind: item.kind, expectation: item.expectation, outcome: outcome, repeats: repeats,
+                folders: folders)
             results.append(result)
             user.decide(result, folders: folders)
             memory = max(memory, Machine.memoryFootprint)
@@ -205,11 +216,14 @@ struct Evaluation {
 
     /// Tries up to three times. Vision fails now and then while another process keeps the GPU
     /// busy, which says nothing about the document. Never repeats because of an answer.
+    ///
+    /// - Parameter count: Gets one more for every repeat.
     static func repeating<Value>(
-        pause: Duration = .seconds(5), _ work: () async throws -> Value
+        pause: Duration = .seconds(5), count: inout Int, _ work: () async throws -> Value
     ) async throws -> Value {
         for _ in 1..<3 {
             do { return try await work() } catch { try await Task.sleep(for: pause) }
+            count += 1
         }
         return try await work()
     }

@@ -15,18 +15,20 @@ struct Report {
     }
 
     let rows: [Row]
-    /// False if only the folder of each document is known.
+    /// False if only the folder of each document is known. Then the order in which the documents
+    /// came is not known either, and nothing can be said about automatic filing.
     let knowsAllFields: Bool
 
     var text: String {
         let checks = Self.table([
             "Model", "Documents", "Folder right", "To review", "Filed and right", "Filed and WRONG", "Refused", "Failed",
-            "Median s", "Memory",
+            "Repeats", "Median s", "Memory",
         ], rows.map(\.cells))
         let rule = Self.table(
-            ["Model", "Asked", "Of these all right", "Filed alone and right", "Filed alone and WRONG"], rows.map(\.ruleCells))
+            ["Model", "Asked", "Of these all right", "Filed alone and right", "Filed alone and WRONG", "Failed"], rows.map(\.ruleCells))
         let notes = rows.flatMap { $0.notes(knowsAllFields: knowsAllFields) }
-        return (["If the checks alone decided:"] + checks + ["", "With the complete rule for automatic filing:"] + rule
+        return (["If the checks alone decided:"] + checks
+            + (knowsAllFields ? ["", "With the complete rule for automatic filing:"] + rule : [])
             + [""] + notes + ["", legend]).joined(separator: "\n")
     }
 
@@ -44,19 +46,24 @@ struct Report {
             ? "wrong folder, sender, date or subfolder for the year, and no check noticed"
             : "wrong folder, and no check noticed. Nobody noted the right sender, date and year,\n"
                 + "                 so mistakes in those are NOT counted here"
-        return """
+        let rule = knowsAllFields ? """
             The complete rule files alone only what the checks let through and what the user has put
             into the same folder twice before, with the same sender and type. Earlier decisions are
             simulated: somebody decides rightly about every document that the app asks about, one after
             the other. Only documents filed alone count as filed here.
             Of these all right   one click is enough, because every answer is right
 
+
+            """ : ""
+        return rule + """
             In the first table, every document is in exactly one of: To review, Filed and right, Filed and WRONG, Failed.
             Folder right     the model chose an expected folder, or none if none fits. A document
                  that the model gave no answer for does not count
             Filed and WRONG  \(wrong)
             Refused          part of To review
             Failed           no result, because the file could not be reached or the model could not run
+            Repeats          how often a document was tried again after an error, up to twice for each
+                             step. Vision can fail while the GPU is busy. Never because of an answer
             Titles           part of the file name, but nobody noted the right ones: no number here says
                              how often they are wrong. Listed are only those that repeat the sender or
                              are a single general word
@@ -91,7 +98,8 @@ struct Report {
         add("Document", result?.name)
         add("Kind", result?.kind)
         add("Result", result?.verdict.rawValue)
-        add("With the rule", result?.automaticVerdict.rawValue)
+        // Nobody noted more than the folder: see `knowsAllFields`.
+        add("With the rule", expected?.senders == nil ? nil : result?.automaticVerdict.rawValue)
         add("Wrong", wrong.joined(separator: ", "))
         add("Reasons", reasons.joined(separator: ", "))
         add("Expected folder", either(expected?.folders))
@@ -106,6 +114,7 @@ struct Report {
         add("Title", metadata?.title)
         add("Suggested folder", suggestion?.suggestedFolder)
         add("Attempts", analysis.map { String($0.attempts) })
+        add("Repeats", result.map { String($0.repeats) })
         add("Seconds", seconds)
         add("Error", error)
         return columns
@@ -133,7 +142,7 @@ extension Report.Row {
         let allRight = asked.count { $0.analysis?.suggestion != nil && $0.wrong.isEmpty && !$0.mustBeReviewed }
         return [
             name, "\(asked.count)", "\(allRight)", "\(results.count { $0.automaticVerdict == .filedRight })",
-            "\(results.count { $0.automaticVerdict == .filedWrong })",
+            "\(results.count { $0.automaticVerdict == .filedWrong })", "\(count(.failed))",
         ]
     }
 
@@ -144,7 +153,7 @@ extension Report.Row {
             name, "\(results.count)", "\(results.count { $0.isRight(.folder) })", "\(count(.review))",
             "\(count(.filedRight))", "\(count(.filedWrong))",
             "\(results.count { $0.analysis?.reasons.contains(.modelRefused) == true })", "\(count(.failed))",
-            median.map { String(format: "%.1f", $0) } ?? "-", String(format: "%.1f GB", Double(memory) / 1e9),
+            "\(results.map(\.repeats).reduce(0, +))", median.map { String(format: "%.1f", $0) } ?? "-", String(format: "%.1f GB", Double(memory) / 1e9),
         ]
     }
 
@@ -170,7 +179,7 @@ extension Report.Row {
             """
         return [
             note("Filed and WRONG", unnoticed),
-            note("Filed alone and WRONG", results.filter { $0.automaticVerdict == .filedWrong }.flatMap(\.wrong).map(\.rawValue)),
+            !knowsAllFields ? nil : note("Filed alone and WRONG", results.filter { $0.automaticVerdict == .filedWrong }.flatMap(\.wrong).map(\.rawValue)),
             note("Review reasons", results.flatMap { $0.analysis?.reasons ?? [] }.map(Report.label)),
             note("Titles", titles.map(\.rawValue)), secondTries > 0 ? "Second tries (\(name)): \(secondTries)" : nil,
             note("Failed", failures), knowsAllFields ? answers : nil,

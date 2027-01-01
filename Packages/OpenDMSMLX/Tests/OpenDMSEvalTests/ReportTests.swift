@@ -27,8 +27,11 @@ private func result(
         duration: .seconds(seconds))))
 }
 
-private func result(_ expectation: ExpectedFiling = known, _ outcome: Result<Analysis, any Error>) -> DocumentResult {
-    DocumentResult(name: "Auto/Geheimakte.pdf", kind: "table", expectation: expectation, outcome: outcome, folders: folders)
+private func result(
+    _ expectation: ExpectedFiling = known, _ outcome: Result<Analysis, any Error>, repeats: Int = 0
+) -> DocumentResult {
+    DocumentResult(
+        name: "Auto/Geheimakte.pdf", kind: "table", expectation: expectation, outcome: outcome, repeats: repeats, folders: folders)
 }
 
 private func withoutSuggestion(_ reason: ReviewReason) -> Result<Analysis, any Error> {
@@ -60,11 +63,11 @@ private func cells(_ text: String, below title: String = "If the checks alone de
         result(seconds: 1), result(seconds: 2), result(folder: "Behörden", seconds: 3),
         result(sender: "Lackiererei Schmidt", seconds: 6),
         result(date: nil, reasons: [.dateMissing], seconds: 7), result(reasons: [.dateNotInText, .iCloudConflict], seconds: 8),
-        result(known, withoutSuggestion(.modelRefused)), result(known, .failure(FileStoreError.notFound)),
+        result(known, withoutSuggestion(.modelRefused), repeats: 1), result(known, .failure(FileStoreError.notFound), repeats: 2),
     ])
     #expect(try cells(text) == [
         "Model": "4b photo", "Documents": "8", "Folder right": "5", "To review": "3", "Filed and right": "2",
-        "Filed and WRONG": "2", "Refused": "1", "Failed": "1", "Median s": "3.0", "Memory": "4.1 GB",
+        "Filed and WRONG": "2", "Refused": "1", "Failed": "1", "Repeats": "3", "Median s": "3.0", "Memory": "4.1 GB",
     ])
     #expect(text.contains("\nFiled and WRONG (4b photo): folder 1, sender 1\n"))
     #expect(text.contains(
@@ -96,6 +99,8 @@ private func cells(_ text: String, below title: String = "If the checks alone de
     let text = report([result(ExpectedFiling(folders: ["Auto"]))], knowsAllFields: false)
     #expect(text.contains("mistakes in those are NOT counted"))
     #expect(!text.contains("Answers right"))
+    // The order of the files is not the order in which they came, so earlier decisions say nothing.
+    #expect(!text.contains("complete rule") && !text.contains("Filed alone"))
     #expect(!report([result()]).contains("NOT counted"))
 }
 
@@ -192,7 +197,7 @@ private func cells(_ text: String, below title: String = "If the checks alone de
 
 // MARK: Details
 
-@Test func detailsNameEverythingOnOneLine() {
+@Test func detailsNameEverythingOnOneLine() throws {
     let lines = [
         Report.detailsLine(of: result(sender: "Mül\tler\nGmbH", reasons: [.senderNotInText]), in: "4b photo"),
         Report.detailsLine(of: result(known, .failure(TellingError())), in: "4b photo"),
@@ -206,6 +211,14 @@ private func cells(_ text: String, below title: String = "If the checks alone de
     }
     #expect(lines[0].contains("Mül ler GmbH"))
     #expect(lines[0].contains("Geheimtitel"))
+
+    func value(_ column: String, _ result: DocumentResult) throws -> Substring {
+        let index = try #require(Report.detailsHeader.split(separator: "\t").firstIndex { $0 == column })
+        return Report.detailsLine(of: result, in: "4b").split(separator: "\t", omittingEmptySubsequences: false)[index]
+    }
+    #expect(try value("Repeats", result(known, .failure(TellingError()), repeats: 2)) == "2")
+    #expect(try value("With the rule", result()) == "review")
+    #expect(try value("With the rule", result(ExpectedFiling(folders: ["Auto"]))) == "")
 }
 
 // MARK: Automatic filing
@@ -218,6 +231,7 @@ private func cells(_ text: String, below title: String = "If the checks alone de
     ])
     #expect(try cells(text, below: "With the complete rule for automatic filing:") == [
         "Model": "4b photo", "Asked": "4", "Of these all right": "2", "Filed alone and right": "2", "Filed alone and WRONG": "1",
+        "Failed": "1",
     ])
     #expect(text.contains("\nFiled alone and WRONG (4b photo): folder 1\n"))
     #expect(try cells(text)["Filed and WRONG"] == "2")
@@ -249,8 +263,19 @@ private func cells(_ text: String, below title: String = "If the checks alone de
     user.decide(result(isConfirmedKind: true), folders: folders)
     user.decide(result(folder: "Behörden", isConfirmedKind: true), folders: folders)
     user.decide(result(ExpectedFiling(folders: [], senders: ["Amt"])), folders: folders)
-    user.decide(result(known, withoutSuggestion(.modelRefused)), folders: folders)
+    user.decide(result(known, .failure(TellingError())), folders: folders)
     #expect(user.decisions.isEmpty)
+}
+
+/// The user files it by hand. Nobody knows a type then, so it cannot confirm anything.
+@Test func decidesAboutADocumentWithoutASuggestion() {
+    var user = SimulatedUser()
+    user.decide(result(known, withoutSuggestion(.modelRefused)), folders: folders)
+    user.decide(result(ExpectedFiling(folders: []), withoutSuggestion(.modelRefused)), folders: folders)
+    #expect(user.decisions.map(\.folder.id) == [folders[0].id])
+    #expect(user.decisions.map(\.metadata.sender) == ["Autohaus Müller"])
+    #expect(user.folders(sender: "Autohaus Müller", type: "") == .none)
+    #expect(user.examples(for: "Autohaus Müller").map(\.folder) == ["Auto"])
 }
 
 @Test func showsTheLatestDecisionsOfTheSameSender() {
