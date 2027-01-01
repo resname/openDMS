@@ -41,8 +41,12 @@ extension SQLiteStore {
             try Row.fetchAll(
                 db, sql: "SELECT * FROM document_text WHERE document_id = ? ORDER BY page",
                 arguments: [id.rawValue.uuidString]
-            ).map { PageText(page: try $0.value("page"), text: try $0.value("text"), source: try $0.value("source")) }
+            ).map(Self.page)
         }
+    }
+
+    static func page(_ row: Row) throws -> PageText {
+        PageText(page: try row.value("page"), text: try row.value("text"), source: try row.value("source"))
     }
 
     public func search(_ query: String, limit: Int) async throws -> [SearchHit] {

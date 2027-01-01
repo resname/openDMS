@@ -18,6 +18,7 @@ enum Schema {
         migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
         migrator.registerMigration("engine") { try $0.execute(sql: engine) }
         migrator.registerMigration("replacement") { try $0.execute(sql: replacement) }
+        migrator.registerMigration("document-modified") { try $0.execute(sql: "ALTER TABLE document ADD COLUMN modified_at REAL") }
         return migrator
     }
 

@@ -38,7 +38,7 @@ struct TextReading {
         return portion
     }
 
-    /// Also learns the checksum.
+    /// Also learns the checksum and the date of the last change.
     ///
     /// - Returns: False if the file cannot be read now.
     func read(_ document: Document) async throws -> Bool {
@@ -61,12 +61,12 @@ struct TextReading {
             return false
         }
         return try await filer.exclusively {
-            guard var current = try store.document(document.id), current.fileID == item.fileID else { return false }
-            if current.sha256 != sha256 || current.size != item.size {
-                current.sha256 = sha256
-                current.size = item.size
-                try store.save(current)
-            }
+            // This can have waited for a comparison or a move that has found a newer content.
+            guard var current = try store.document(document.id), current.fileID == item.fileID,
+                  current.sha256 == document.sha256, current.size == document.size
+            else { return false }
+            (current.sha256, current.size, current.modified) = (sha256, item.size, item.modified)
+            try store.save(current)
             try store.saveText(pages, for: document.id)
             return true
         }

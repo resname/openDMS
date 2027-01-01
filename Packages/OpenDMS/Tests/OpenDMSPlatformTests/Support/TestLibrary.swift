@@ -95,7 +95,7 @@ final class TestLibrary: Sendable {
         let id = DocumentID()
         try store.save(Document(
             id: id, state: state, location: location, originalName: file.lastPathComponent, fileID: entry.fileID,
-            size: entry.size, sha256: try await files.sha256(of: file),
+            size: entry.size, sha256: try await files.sha256(of: file), modified: entry.modified,
             reasons: state == .review ? [.needsConfirmation] : [], metadata: nil, folderID: nil,
             receivedAt: Date(timeIntervalSinceReferenceDate: 0), filedAt: nil))
         return id

@@ -76,7 +76,7 @@ private struct Repair {
     let item = try #require(try library.files.entry(at: library.url.appending(path: "A/2025/\(bill.originalName)")))
     #expect(bill == Document(
         id: bill.id, state: .filed, location: .folder(library.a.id, path: "2025/\(bill.originalName)"), originalName: bill.originalName,
-        fileID: item.fileID, size: item.size, sha256: try await library.files.sha256(of: item.url), reasons: [],
+        fileID: item.fileID, size: item.size, sha256: try await library.files.sha256(of: item.url), modified: item.modified, reasons: [],
         metadata: metadata("Stadtwerke", "2025-03-01", "Rechnung"), folderID: library.a.id, receivedAt: bill.receivedAt,
         filedAt: bill.receivedAt))
     #expect(abs(bill.receivedAt.timeIntervalSince(item.modified)) < 0.001)
@@ -144,6 +144,20 @@ private struct Repair {
     #expect(try await repair.librarian.readTexts(after: nil, atMost: 9) == TextPortion(read: 1, unread: 0, last: id))
     #expect(try await repair.store.search("another", limit: 5).map(\.documentID) == [id])
     try library.expectConsistentIndex(repair.store, [id])
+}
+
+/// A comparison finds another content while the old text waits to be saved.
+@Test func doesNotBringBackAnOldText() async throws {
+    let store = Mutex<(SQLiteStore, DocumentID)?>(nil)
+    let repair = try Repair(Reader { _ in
+        guard let (store, id) = store.withLock({ $0 }), var document = try store.document(id) else { return }
+        document.sha256 = "new"
+        try store.saveWithoutText(document)
+    })
+    let id = try await repair.library.addDocument(at: .folder(repair.library.a.id, path: "x.pdf"), state: .filed)
+    store.withLock { $0 = (repair.store, id) }
+    #expect(try await repair.librarian.readTexts(after: nil, atMost: 9) == TextPortion(read: 0, unread: 1, last: id))
+    #expect(try repair.store.text(of: id).isEmpty && repair.store.document(id)?.sha256 == "new")
 }
 
 /// Without waiting for the model, so nobody has read the document.

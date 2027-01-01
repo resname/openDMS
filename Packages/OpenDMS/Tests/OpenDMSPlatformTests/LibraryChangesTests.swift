@@ -283,8 +283,7 @@ private final class Play {
                 let item = try place(of: document).flatMap { items[$0] }
                 guard item?.fileID == document.fileID, !document.reasons.contains(.fileReplaced) else { continue }
                 let text = try library.store.text(of: document.id).first?.text
-                // By design, an edit in place that keeps the size goes unnoticed.
-                #expect(text != nil && text == document.sha256, "not read: \(log)")
+                #expect(text == item.flatMap { sha256($0.url) }, "not read: \(log)")
             }
         }
         let after = try ids.map(document), again = try await librarian.compare()

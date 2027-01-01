@@ -19,10 +19,10 @@ extension SQLiteStore {
     /// Keeps the damaged database as `openDMS-damaged-<date>.sqlite` next to it, and creates a new one.
     /// `replacement` says what is lost.
     ///
-    /// If only the search index is damaged, the new one gets everything else, and a new index. This
-    /// takes about half a minute for 20,000 documents. Otherwise it gets the folders that can still be read, and
-    /// `Librarian.rebuildIndex` adds the documents. Nothing else is taken over then. Most damage is in
-    /// documents and texts, and whether a decision counts depends on the document and its whole journal:
+    /// If only the search index or the texts are damaged, the new one gets everything else, and a new
+    /// index. `Librarian.readTexts` reads texts again that are missing then. This takes about half a
+    /// minute for 20,000 documents. Otherwise it gets the folders that can still be read, and
+    /// `Librarian.rebuildIndex` adds the documents. Nothing else is taken over then: whether a decision counts depends on the document and its whole journal:
     /// with a part of them, the app could learn from a decision that the user has undone, or file alone
     /// without a reason.
     ///
@@ -118,13 +118,21 @@ extension SQLiteStore {
         return try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration).read(work)
     }
 
-    /// SQLite does not know which values the app understands.
+    /// SQLite does not know which tables the app needs, and which values it understands.
     private func canReadEverything() throws -> Bool {
         do {
+            let names = "SELECT name FROM sqlite_master", complete = try DatabaseQueue()
+            try Schema.migrator.migrate(complete)
+            guard try read({ db in
+                try String.fetchSet(db, sql: names).isSuperset(of: complete.read { try String.fetchSet($0, sql: names) })
+                    && String.fetchOne(db, sql: "PRAGMA integrity_check(1)") == "ok"
+            }) else { return false }
             _ = try (folders(), entries(""), decisions(), waitingFiles())
-            for document in try read({ try Self.documents($0, "") }) { _ = try text(of: document.id) }
+            for document in try read({ try Self.documents($0, "") }) {
+                _ = try (text(of: document.id), latestSuggestion(for: document.id))
+            }
             return true
-        } catch StoreError.damaged {
+        } catch where Self.isDamage(error) {
             return false
         }
     }
@@ -185,7 +193,8 @@ extension SQLiteStore {
         }
     }
 
-    /// Everything but the search index, which is built from it.
+    /// Everything but the search index, which is built from it. The texts are left out if one of them
+    /// cannot be read: the files still have them, and nobody would notice that a part is missing.
     ///
     /// - Throws: `.damaged` if anything cannot be read.
     private static func copyAll(from url: URL, to new: SQLiteStore) throws {
@@ -199,13 +208,12 @@ extension SQLiteStore {
                             AND name NOT LIKE 'sqlite_%' AND name NOT IN ('document_word', 'grdb_migrations')
                         """)
                     for table in tables {
-                        guard try isIntact(table, old) else { throw StoreError.damaged }
-                        let rows = try Row.fetchCursor(old, sql: "SELECT * FROM \(table)")
-                        while let row = try rows.next() {
-                            let places = Array(repeating: "?", count: row.count).joined(separator: ", ")
-                            try db.cachedStatement(sql: "INSERT INTO \(table) VALUES (\(places))")
-                                .execute(arguments: StatementArguments(Array(row.databaseValues)))
-                        }
+                        do {
+                            try db.inSavepoint {
+                                try copy(table, from: old, to: db)
+                                return .commit
+                            }
+                        } catch where table == "document_text" && isDamage(error) {}
                     }
                     for document in try documents(db, "") { try index(document.id, db) }
                 }
@@ -214,6 +222,17 @@ extension SQLiteStore {
             throw StoreError.damaged
         }
         guard try new.canReadEverything() else { throw StoreError.damaged }
+    }
+
+    private static func copy(_ table: String, from old: Database, to new: Database) throws {
+        guard try isIntact(table, old) else { throw StoreError.damaged }
+        let rows = try Row.fetchCursor(old, sql: "SELECT * FROM \(table)")
+        while let row = try rows.next() {
+            if table == "document_text" { _ = try page(row) }
+            let places = Array(repeating: "?", count: row.count).joined(separator: ", ")
+            try new.cachedStatement(sql: "INSERT INTO \(table) VALUES (\(places))")
+                .execute(arguments: StatementArguments(Array(row.databaseValues)))
+        }
     }
 
     /// Puts a new database in the place of this one, which is kept with its log.

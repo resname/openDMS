@@ -17,8 +17,9 @@ public struct ComparisonReport: Equatable, Sendable {
     /// Filed or missing, but the file is in the inbox by now. Nothing changed: whoever scans the inbox
     /// has to find the document by the file ID.
     public internal(set) var inInbox: [DocumentID] = []
-    /// Nobody can say where the file is, so nothing changed. Not everything could be searched, the user
-    /// has to settle the folder first, or there is another file that could be the document. The next
+    /// Nobody can say where the file is, or whether it still has the same content, so nothing changed.
+    /// Not everything could be searched, the user has to settle the folder first, there is another file
+    /// that could be the document, or the file was changed and its content is only in iCloud. The next
     /// comparison looks again.
     public internal(set) var unchecked: [DocumentID] = []
 }

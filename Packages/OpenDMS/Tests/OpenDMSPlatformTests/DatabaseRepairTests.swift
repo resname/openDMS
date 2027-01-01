@@ -307,6 +307,28 @@ private let aside = "openDMS-damaged-2027-01-01.sqlite"
     try new.close()
 }
 
+/// The app stops with an error, and SQLite finds nothing wrong. Without a replacement, there would be no
+/// way out.
+@Test(arguments: [
+    "DROP TABLE attempt", "DROP TABLE noted_move", "DROP TABLE finished_move", "DROP TABLE suggestion", "DROP TABLE document_search",
+    "DROP TRIGGER journal_is_never_deleted", "UPDATE suggestion SET answer = 'x'",
+])
+func replacesADatabaseThatTheAppCannotUse(change: String) throws {
+    let databases = try Databases(), store = try databases.fill(closing: false, documents: 20)
+    try store.write { try $0.execute(sql: change) }
+    try store.close()
+    let new = try databases.setAside()
+    // Nothing that is missing was data.
+    let isNothingLost = change.contains("document_search") || change.contains("TRIGGER")
+    #expect(try new.folders() == [databases.a, databases.lost])
+    #expect(try new.replacement() == databases.replacement(isNothingLost ? .damagedSearchIndex : .damaged, isRebuilt: isNothingLost))
+    try new.close()
+    let again = try databases.setAside()
+    #expect(try again.replacement()?.cause == (isNothingLost ? .damagedSearchIndex : .damaged))
+    try again.close()
+    #expect(try databases.names().count == 2)
+}
+
 /// Nothing says that it is damaged, so it stays where it is.
 @Test func changesNothingIfTheDatabaseCannotBeReached() throws {
     let databases = try Databases()
@@ -405,8 +427,25 @@ func buildsOnlyTheSearchIndexAgain(damaged: String) async throws {
     try databases.open().close()
 }
 
+/// The files still have them, so `readTexts` reads them again. Nothing else is lost because of one page.
+@Test(arguments: [false, true]) func keepsTheHistoryIfOnlyTextsAreDamaged(isOneValue: Bool) async throws {
+    let databases = try Databases(), store = try databases.fill(closing: false, documents: 60)
+    if isOneValue { try store.write { try $0.execute(sql: "UPDATE document_text SET source = 'x' WHERE text LIKE 'word57 %'") } }
+    var rows = try Databases.rows(store)
+    try databases.closeWithoutLog(store)
+    if !isOneValue { try databases.damage(table: "document_text") }
+    let before = try databases.data()
+    let new = try databases.setAside()
+    rows["document_text"] = []
+    #expect(try Databases.rows(new) == rows && databases.data(aside) == before)
+    #expect(try new.replacement() == databases.replacement(.damagedSearchIndex, isRebuilt: true))
+    #expect(try new.documentsWithoutText(after: nil, limit: .max).count == 60)
+    #expect(try await new.search("word57", limit: 5).isEmpty)
+    try new.close()
+}
+
 /// A part of the history is worse than none, see `setAsideAndCreate`.
-@Test(arguments: ["document", "document_text", "journal", "decision"])
+@Test(arguments: ["document", "suggestion", "journal", "decision"])
 func takesOverNothingElseIfMoreIsDamaged(damaged: String) throws {
     let databases = try Databases()
     _ = try databases.fill()

@@ -18,12 +18,14 @@ public enum StoreError: Error, Equatable {
 /// That the app has a new database, and what it does not know anymore.
 public struct DatabaseReplacement: Equatable, Sendable {
     public enum Cause: String, Sendable {
-        /// Only the search index was damaged. Nothing is lost, and the app has built it again.
+        /// Only the search index or the texts were damaged. Nothing is lost. The app has built the index
+        /// again, and `Librarian.readTexts` reads the texts again if they are missing.
         case damagedSearchIndex
         /// The database was damaged. It is next to the new one, which got only the folders.
         case damaged
         /// Nothing was in the file. Either it was lost, or the very first start of the app was
-        /// interrupted: then nobody has chosen a library yet, and there is nothing to tell.
+        /// interrupted: then nobody has chosen a library yet, and there is nothing to tell or to build.
+        /// In that case, the app calls `confirmReplacement` and `finishRebuild` itself.
         case empty
     }
 

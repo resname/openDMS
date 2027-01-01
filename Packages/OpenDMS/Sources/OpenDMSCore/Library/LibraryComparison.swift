@@ -201,18 +201,22 @@ struct LibraryComparison {
     private mutating func takeFilesInPlace() async throws {
         for document in documents {
             guard let file = disk.file(of: document) else { continue }
-            // Edited in place. With its new content it can be recognized later. An edit that keeps the
-            // size goes unnoticed, because nobody reads the whole library every hour.
-            guard file.entry.size != document.size else {
-                try await take(file, for: document)
+            let hasSameSize = file.entry.size == document.size
+            if hasSameSize, document.modified == nil || document.modified == file.entry.modified {
+                // Nobody reads the whole library because of dates that were never stored.
+                try await take(file, for: document, sha256: document.sha256.map(Optional.some))
                 continue
             }
+            // Perhaps edited in place. With its new content it can be recognized later.
             let sha256 = try await checksum(of: file)
-            if sha256 != nil || !file.entry.isLocal {
+            if sha256 != nil || (!hasSameSize && !file.entry.isLocal) {
                 try await take(file, for: document, sha256: sha256)
             } else {
                 // It can be read later.
                 try await take(file, for: document)
+                if hasSameSize, document.state != .missing, !report.unchecked.contains(document.id) {
+                    report.unchecked.append(document.id)
+                }
             }
         }
     }
@@ -220,7 +224,7 @@ struct LibraryComparison {
     private mutating func takeFilesWithIDAndContent() async throws {
         for document in openDocuments() {
             guard let file = fileElsewhere(of: document), try await content(of: file, comparedTo: document) == .same else { continue }
-            try await take(file, for: document)
+            try await take(file, for: document, sha256: document.sha256)
         }
     }
 
@@ -240,7 +244,7 @@ struct LibraryComparison {
                 guard let file = stranger(at: location), try await content(of: file, comparedTo: document) == .same,
                       try await !belongsToOthers(file)
                 else { continue }
-                try await take(file, for: document)
+                try await take(file, for: document, sha256: document.sha256)
                 break
             }
         }
@@ -257,7 +261,7 @@ struct LibraryComparison {
             // It can be read later, and then it may turn out to be another document.
             if file.entry.isLocal, sha256 == nil { continue }
             let isUnchanged = !file.entry.isLocal && file.entry.size == document.size
-            try await take(file, for: document, sha256: isUnchanged ? document.sha256 : sha256)
+            try await take(file, for: document, sha256: isUnchanged ? nil : .some(sha256))
         }
     }
 
@@ -276,7 +280,7 @@ struct LibraryComparison {
                 }
             for file in candidates {
                 guard try await content(of: file, comparedTo: document) == .same, try await !belongsToOthers(file) else { continue }
-                try await take(file, for: document)
+                try await take(file, for: document, sha256: document.sha256)
                 break
             }
         }
@@ -290,8 +294,12 @@ struct LibraryComparison {
             func isPossible(_ other: Int64) -> Bool { content == .different || other == file.entry.size }
             if document.state != .missing, let stranger = stranger(at: document.location), isPossible(stranger.entry.size) { continue }
             if claimants(to: file, otherThan: document).contains(where: { isPossible($0.size) }) { continue }
-            let sha256 = content == .different ? try await checksum(of: file) : document.sha256
-            if file.entry.isLocal, sha256 == nil, content == .different { continue }
+            guard content == .different else {
+                try await take(file, for: document, sha256: content == .same ? .some(document.sha256) : nil)
+                continue
+            }
+            let sha256 = try await checksum(of: file)
+            if file.entry.isLocal, sha256 == nil { continue }
             try await take(file, for: document, sha256: sha256)
         }
     }
@@ -379,7 +387,8 @@ struct LibraryComparison {
 
     /// The file is the one of the document.
     ///
-    /// - Parameter sha256: Only if the content may have changed.
+    /// - Parameter sha256: Of the file as it is now, with `nil` inside if only iCloud has the content.
+    ///   `nil` if nobody has looked at it.
     private mutating func take(_ file: File, for document: Document, sha256: String?? = nil) async throws {
         taken.insert(file.entry.fileID)
         open.remove(document.id)
@@ -390,6 +399,7 @@ struct LibraryComparison {
         if let sha256 {
             found.size = file.entry.size
             found.sha256 = sha256
+            found.modified = sha256 == nil ? nil : file.entry.modified
         }
         if document.state == .missing || document.reasons.contains(.fileReplaced) {
             // What was open about it in the inbox does not matter in the library.

@@ -401,6 +401,53 @@ func forgetsTheTextOfAnEditedDocument(change: String) async throws {
     #expect(try await scene.compare() == ComparisonReport())
 }
 
+/// The date of the change says that somebody has to look, and the content says whether it is another one.
+@Test(arguments: [false, true], [false, true]) func noticesAnEditThatKeepsTheSize(isEdited: Bool, isInICloud: Bool) async throws {
+    let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf", "12345")
+    try scene.store.saveText([PageText(page: 1, text: "before", source: .ocr)], for: id)
+    let file = library.url.appending(path: "A/x.pdf"), before = try scene.document(id)
+    try Data((isEdited ? "54321" : "12345").utf8).write(to: file)
+    let entry = try scene.entry("A/x.pdf")
+    #expect(entry.modified != before.modified && entry.size == before.size)
+    if isInICloud {
+        try library.files.makePlaceholder(file)
+        // No content is asked for because of a date.
+        for _ in 0..<2 { #expect(try await scene.compare() == ComparisonReport(unchecked: [id])) }
+        #expect(try scene.document(id) == before && scene.store.text(of: id).count == 1)
+        library.files.state.withLock { $0.placeholders = [] }
+    }
+    #expect(try await scene.compare() == ComparisonReport(changed: isEdited ? [id] : []))
+    #expect(try scene.store.text(of: id).isEmpty == isEdited && scene.document(id).modified == entry.modified)
+    #expect(try await scene.document(id).sha256 == library.files.sha256(of: file))
+    library.files.state.withLock { _ = $0.held.insert("x.pdf") }
+    #expect(try await scene.compare() == ComparisonReport())
+}
+
+/// Reading every new document again would take too long.
+@Test func storesAnUnknownDateOfAChange() async throws {
+    let scene = try Scene(), id = try await scene.add("x.pdf")
+    var document = try scene.document(id)
+    let date = document.modified
+    document.modified = nil
+    try scene.store.save(document)
+    scene.library.files.state.withLock { _ = $0.held.insert("x.pdf") }
+    #expect(try await scene.compare() == ComparisonReport())
+    #expect(try scene.document(id).modified == date && date != nil)
+}
+
+/// The place has changed, and nobody has looked at the content.
+@Test func aMovedPlaceholderKeepsItsDate() async throws {
+    let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf", "12345"), before = try scene.document(id)
+    try library.moveByHand("A/x.pdf", to: "B/y.pdf")
+    let file = library.url.appending(path: "B/y.pdf")
+    try Data("54321".utf8).write(to: file)
+    try library.files.makePlaceholder(file)
+    #expect(try await scene.compare() == ComparisonReport(moved: [id]))
+    #expect(try scene.document(id).modified == before.modified)
+    library.files.state.withLock { $0.placeholders = [] }
+    #expect(try await scene.compare() == ComparisonReport(changed: [id]))
+}
+
 /// The move notices the edit before a comparison does, and learns the new checksum.
 @Test(arguments: [false, true]) func aMoveForgetsTheTextOfAnEditedDocument(isEdited: Bool) async throws {
     let scene = try Scene(), library = scene.library, id = try await scene.add("x.pdf")
