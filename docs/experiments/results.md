@@ -253,6 +253,8 @@ words, which is closest to a bad scan.
   `Angebotsdatum` if the letter's own date is missing, only after a weekday, or older and only in a
   sentence, and the date of a table at the top if no other date is clearly marked. An invitation
   with town and date goes to review if it is scanned after the event.
+  A hyphenated label that the check does not know, such as `Eingangs-Datum` or `Ablauf-Datum`, counts
+  like `Angebotsdatum`.
 - The date check was changed once more after these runs: a newer date with a weaker mark makes a
   clearly marked one doubtful, as in a reminder that names the `Rechnungsdatum` of the invoice.
   This change is only covered by unit tests so far.
