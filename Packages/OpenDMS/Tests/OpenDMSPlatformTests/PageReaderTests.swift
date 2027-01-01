@@ -268,10 +268,10 @@ func readsColumnsOfShortAmounts(type: (size: Double, digits: Int), offset: Doubl
 }
 
 /// Looks like writing, but has no letters.
-private func drawUnreadable(_ sheet: Sheet, lines: Int, y: Double = 400) {
+private func drawUnreadable(_ sheet: Sheet, lines: Int, x: Double = 300, y: Double = 400, width: Double = 1700) {
     var number: UInt32 = 1
     for line in 0..<lines {
-        for x in stride(from: 300.0, to: 2000, by: 7) {
+        for x in stride(from: x, to: x + width, by: 7) {
             number = number &* 1_664_525 &+ 1_013_904_223
             let height = Double(number >> 24) / 20 + 5, top = Double(number >> 16 & 255) / 20
             sheet.fill(CGRect(x: x, y: y + Double(line) * 60 + top, width: 4, height: height))
@@ -298,6 +298,18 @@ func reportsAnUnreadBlock(read: Int, unread: Int, isComplete: Bool) async throws
         drawUnreadable(sheet, lines: unread, y: 2500)
     }
     #expect(try await PageReader().read(image).isComplete == isComplete)
+}
+
+/// Reading takes time, so not every speck is worth another look.
+@Test func ignoresDirt() async throws {
+    let parts = Parts()
+    let image = try page { sheet in
+        drawLetter(sheet)
+        for row in 0..<4 { drawUnreadable(sheet, lines: 1, x: 400 + Double(row) * 400, y: 1700 + Double(row) * 400, width: 50) }
+    }
+    #expect(WrittenLines.find(in: image).count { $0.isShort && !$0.isStrokes } >= 4)
+    #expect(try await parts.reader().read(image).isComplete)
+    #expect(parts.areas.count == 1)
 }
 
 /// What else is on letters, and looks a little like writing.
