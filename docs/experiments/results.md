@@ -16,7 +16,7 @@ listed [at the end](#what-stays-unproven).
 | E4 | Does a crash ever lose or duplicate a file? | passed in the VM: 5,000 operations, 1,769 kills, 0 lost, 0 duplicated, 0 unresolved ([command](../development.md#crash-test-e4)) |
 | E5 | Does the app keep its folder access after an update? | simulated in the VM, open on other Macs |
 | E6 | Does the app slow the Mac down? | waived |
-| E7 | Does Qwen run reliably inside the app? | passed in the VM; the run on the owner's Mac was waived |
+| E7 | Does Qwen run reliably inside the app? | met in the VM, not run on the owner's Mac |
 
 ## Milestone 1
 
@@ -112,7 +112,7 @@ settings of the MLX adapter were the cause, not the model or MLX. Both are now s
 
 **E7 is passed** when, on both machines, all 20 folders are right in all three runs with
 4B, no answer is invalid, and memory after unloading is within 500 MB of the value
-before loading.
+before loading. Met in the VM, not run on the owner's Mac.
 
 ### E1 and E5 simulated in the development VM
 
@@ -180,9 +180,16 @@ every answer was right.
 | | 9B | 45 | 17 | 3 | 29 | **1** |
 
 - The date and year checks halved the wrong ones with 4B, from 8 to 4. In the
-  recognized text of these letters and the 20 samples they accept 57 of 60 right dates of
-  issue and refuse all 121 other dates. They were written while looking at these letters, so
+  text that Vision reads from the single letters and the 20 samples in the quality `photo`,
+  they accept 57 of 60 right dates of issue and refuse all 121 other dates (`clean`: 56 of 59
+  and 121). `worn` and the series are not in these numbers. The checks were written while looking at these letters, so
   they will do worse elsewhere.
+- Known weak points of the wording, left as they are because it is frozen:
+  - The longer description of "Steuern" was written because of one letter of the tuning part,
+    and 9B still files that letter wrong.
+  - The description of "Rechnungen & Garantien" is close to two letters of the tuning part. The
+    counts here flatter it. The report part measures it independently.
+  - The prompt says that the date of issue is not the date of a purchase. On a till receipt it is.
 - en-2 made the models leave out the sender or shorten it. en-3 took that back.
 - With the quality `clean`, the start was the same: 15, 8 and 3 filed wrong. `worn` was not
   measured at the start.
@@ -248,6 +255,10 @@ words, which is closest to a bad scan.
 
 ### Report part
 
+What is measured, and when a model passes, was fixed before the run, see section 13 of the
+[design](../superpowers/specs/2026-12-31-opendms-design.md).
+
+
 Not run yet. It follows when prompt, descriptions and checks are frozen.
 
 ### What E2 does not show
@@ -260,7 +271,13 @@ Not run yet. It follows when prompt, descriptions and checks are frozen.
   any number.
 - The simulated user never makes a mistake, and always uses the same words as the model for
   the type of a document.
-- The app will also show the model similar letters of other senders. That is not simulated.
+- The model sees other examples than in the app. Here they are the last three decisions about any
+  sender that the text names, the oldest first and also if they are the same. The app takes the
+  newest of one sender first, leaves out equal ones, and fills up with similar letters of other
+  senders.
+- A document that could not be read or asked about because of an error, for example because Vision
+  failed while the GPU was busy, is tried again up to twice for each step. That never happens
+  because of an answer. The reports count these repeats.
 - Apple's model was not measured.
 
 ## What stays unproven

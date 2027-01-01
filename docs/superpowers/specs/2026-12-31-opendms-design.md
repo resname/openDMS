@@ -42,7 +42,7 @@ The project has failed, even if it technically works, if:
 | Folders | Fresh start with a small starter set that the user edits. **[Decided]** The set itself is in section 5. |
 | File content | Never changed. The app only renames and moves. No PDF conversion, no added text layer. **[Decided]** |
 | Uncertain cases | Go to review, never filed on a guess. **[Decided]** |
-| Autonomy | Every document needs confirmation at first. A setting switches to automatic filing at any time; after 30 decisions the app offers it. **[Decided]** Even then the app files alone only what the user has confirmed twice before, see 6.4. **[Call]** |
+| Autonomy | Every document needs confirmation at first. After 30 decisions the app begins to file alone, if the chosen model has passed E2 (section 13). **[Decided]** With any other model every document needs confirmation for good, unless the user switches automatic filing on. In both cases the app files alone only what the user has confirmed twice before, see 6.4. **[Call]** |
 | Model choice | Picked automatically from the Mac's hardware, can be overridden in settings. **[Decided]** |
 | Background | A setting decides whether the app keeps running in the background or only works while open. **[Decided]** |
 | Interface languages | English and German. **[Decided]** |
@@ -145,7 +145,7 @@ Privacy rules for backends:
 | Below 16 GB RAM | Qwen3.5 2B, 4-bit, with a note that it makes clearly more mistakes | Apple's model, HTTP |
 | 16 GB or more | Qwen3.5 4B, 4-bit | Qwen3.5 2B or 9B, Apple's model, HTTP |
 
-Whether 9B becomes the default from 32 GB on is decided with the report part of E2.
+From 32 GB on, 9B is recommended instead of 4B if the report part of E2 speaks for it. The rule was fixed before the run, see section 13.
 Apple's model is offered as "untested" and is never a default: experiment E3 was waived, so nobody knows how it files. If the default is not available, the app says so and does not switch silently. Qwen3.5 is licensed under Apache 2.0 **[Verified]**, which is compatible with GPLv3. The app downloads a pinned revision from Hugging Face and checks its checksum.
 
 **Evidence.** 20 invented German documents, text only, in the VM. Runs A and B used two German prompts. Run C used the English prompt with the full field set and is the starting point for version 1.
@@ -248,10 +248,10 @@ The app does not ask the model how sure it is, because small models judge themse
 - no folder fits;
 - almost no text was recognized (fewer than 40 letters or digits);
 - the date is missing, lies in the future, or does not occur in the text in any common notation;
-- the date is in the text but probably not the date of issue: another date has a label such as `Datum:` or stands next to the place, or several dates could be meant and none is marked;
-- the sender is missing, or does not occur in the text (small OCR differences are tolerated);
+- the date is in the text but probably not the date of issue: another date has a label such as `Datum:` or stands next to the place, or several dates could be meant and none is marked. A date after a weekday without a town is an appointment, and one after a name that is years older than the rest is a date of birth;
+- the sender is missing, is only a general word such as `Personalabteilung`, or does not occur in the text (small OCR differences are tolerated);
 - the folder needs a year and `referenceYear` is missing or not in the text, or the text names other or several years;
-- the user has filed at least two documents with the same sender and type, and always in a different folder than the one suggested;
+- the user has filed at least two documents with the same sender and type, and always in a different folder than the one suggested. Senders that were probably only misread count here too;
 - the content is identical to a document already known;
 - iCloud reports an unresolved conflict for the file;
 - the model's answer is invalid after one retry, or the text is too long even when it is cut in half.
@@ -260,9 +260,9 @@ Review shows the reason in plain words.
 
 **Automatic filing needs more than these checks.** They find invented values, but not a wrong folder, because the right folder is in no text. **[Call]** So the app files a document alone only if
 
-1. the user has switched automatic filing on,
+1. automatic filing is on,
 2. no check found anything, and
-3. the user has decided at least twice about documents with the same sender and type, and always for the suggested folder. Decisions that were undone do not count, and neither do documents that the app filed alone, because then a mistake would confirm itself.
+3. the user has decided at least twice about documents with the same sender and type, and always for the suggested folder. These senders must be the same apart from spelling such as case and legal form. A sender that was read a little differently cannot confirm, but one decision about it for another folder is enough to ask. Decisions that were undone do not count, and neither do documents that the app filed alone, because then a mistake would confirm itself.
 
 Everything else goes to review with a complete suggestion, so one click is enough if it is right. "First of its kind" is a reason of its own and not shown as an error.
 
@@ -346,7 +346,7 @@ The app contains no code that deletes, overwrites or edits a user's document. Fo
 - The check in 6.4 also catches answers that contradict the user's own past filing.
 - The model itself is not trained. Examples take effect immediately, and can be removed by undoing or correcting the document.
 
-**First 30 documents.** The app only suggests. After 30 decisions it shows how often folder, date and sender were right without correction, and offers to switch on automatic filing. It never switches by itself. The setting "File automatically" is available from the start and off by default. Next to it stands how often invented documents were filed wrongly in the measurement. When it is on, the rule in 6.4 still decides for each document.
+**First 30 documents.** The app only suggests. After 30 decisions it shows how often folder, date and sender were right without correction. If the chosen model has passed E2, the app then files alone what the rule in 6.4 allows, and says so. With a model that failed or was not measured, it goes on asking about every document. The setting "File automatically" is available from the start. Next to it stands how often invented documents were filed wrongly with the chosen model, or that it was not measured. When it is on, the rule in 6.4 still decides for each document.
 
 ## 8. Data
 
@@ -483,12 +483,20 @@ Small tools may be thrown away, except `opendms-eval`.
 | # | Risk | Experiment | Passed when | If it fails |
 |---|---|---|---|---|
 | E1 | iCloud files are missed or read half-finished | A small tool logs what it sees in a real iCloud inbox and moves nothing. The owner saves 20 scans from the iPhone: singly, in a burst, with the Mac asleep, with the tool closed, one over 50 MB, and once offline | All 20 are found, each within 2 minutes of arriving on the Mac or of wake or launch. No incomplete read | Shorter scan interval; ask the user to set "Keep Downloaded" for the inbox |
-| E2 | The AI files documents wrongly | Changed: in the VM with invented documents, drawn as scans. One part for tuning, one that is run once with the final rules. Series of letters by the same senders measure automatic filing | At most 1 document is filed alone and wrong. The numbers that went to review and that were filed stand next to it, because sending everything to review would pass too | Better folder descriptions, then 9B, then stricter checks. After that, confirming every document stays the default for good, and automatic filing is only a setting with a plain note about the measured errors |
+| E2 | The AI files documents wrongly | Changed: in the VM with invented documents, drawn as scans. One part for tuning, one that is run once with the final rules. Series of letters by the same senders measure automatic filing | For each model: at most 1 different letter is filed alone and wrong, see below. The numbers that went to review and that were filed stand next to it, because sending everything to review would pass too | Confirming every document stays the default for good with this model, and automatic filing is only a setting that names the measured error rate |
 | E3 | Apple's model is too weak, refuses medical or legal texts, or has too little context | Waived. The VM does not have the model | – | Applied: the model is never a default and marked "untested". Qwen3.5 2B is the default below 16 GB |
 | E4 | A crash loses or duplicates a file | Automated in the VM: 1,000 filings, corrections, undos and folder renames while the process is killed at random points | All checksums still present exactly once, every journal entry resolved | Redesign section 6.6 before any real document is moved |
 | E5 | macOS forgets folder access after an update, or the sandbox blocks file events in iCloud Drive | A minimal sandboxed app on the owner's Mac: pick a folder, rebuild with a changed version, start again | Access remains, events arrive | Other signing identity, then no sandbox |
 | E6 | The app slows the Mac down | Waived. Planned was: the owner files 10 documents with 4B while working normally, with Activity Monitor open | Under 10 seconds per document, no noticeable stutter, memory back to normal within 6 minutes | Smaller model, or work only when the Mac is idle |
 | E7 | Qwen does not run reliably inside the app | A small Swift program loads Qwen3.5 4B through `mlx-swift-lm` in the VM and on the owner's Mac, and repeats the 20-document test with the fixed output structure | Same folder results as through Ollama, memory released after unloading | Use Ollama as the engine for version 1 |
+
+**The gate of E2 in detail,** fixed on 2027-01-01, before any result of the report part was known:
+
+- Measured are the series of the report part with the complete rule from 6.4. Each model runs once in each of the qualities `clean`, `photo` and `worn`.
+- A model passes if at most one different letter is filed alone and wrong over its three runs together. The same letter in two qualities counts once.
+- With a model that passes, the app files alone after the first 30 documents. With a model that fails, and with every model that was not measured, each document is confirmed for good. Automatic filing is then only a setting that names the measured error rate.
+- 9B is recommended from 32 GB on if it passes, if its median is under 10 seconds in all three runs, and if either 4B fails or 9B has at most half as many wrong single letters as 4B with the checks alone, over the three runs together. Otherwise 4B stays the recommendation and 9B is offered.
+- Nothing is changed after the run to make a model pass.
 
 No Mac with less than 16 GB is available for testing. Support for it stays marked as untested until someone tries it.
 
