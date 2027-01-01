@@ -80,6 +80,8 @@ public struct FolderService: Sendable {
 
     /// A new folder that the user wants for a document. One in the list with exactly this name is the same:
     /// it can be there from an attempt whose move failed. Only inside `Filer.exclusively`.
+    ///
+    /// - Parameter name: A `usableName`.
     func addForDocument(_ name: String) throws -> Folder {
         try store.folders().first { $0.isActive && $0.path == name } ?? add(name, "", false)
     }
@@ -114,14 +116,21 @@ public struct FolderService: Sendable {
         return try finder.entry(at: url)?.isDirectory == true
     }
 
-    /// `NONE` is how the model says that no folder fits.
-    private func requireUsable(_ name: String) throws {
-        guard isUsable(name) else { throw FileStoreError.other(EINVAL) }
+    /// The name that a new folder gets if the user enters this. `nil` if no folder can have it. The rules are
+    /// those for the names of documents.
+    public static func usableName(for text: String) -> String? {
+        let name = FileNamer.sanitize(text)
+        // More is not possible in one name, see `FileNamer`.
+        let fits = name.decomposedStringWithCanonicalMapping.utf8.count <= 255
+        return name.isEmpty || !fits || isNoFolder(name) ? nil : name
     }
 
-    func isUsable(_ name: String) -> Bool { !name.isEmpty && FileNamer.sanitize(name) == name && !isNoFolder(name) }
+    private func requireUsable(_ name: String) throws {
+        guard Self.usableName(for: name) == name else { throw FileStoreError.other(EINVAL) }
+    }
 
-    private func isNoFolder(_ name: String) -> Bool { name.onOneLine.uppercased() == PromptBuilder.noFolder }
+    /// `NONE` is how the model says that no folder fits.
+    private static func isNoFolder(_ name: String) -> Bool { name.onOneLine.uppercased() == PromptBuilder.noFolder }
 
     // MARK: Changing
 
@@ -134,7 +143,7 @@ public struct FolderService: Sendable {
 
     /// Renames the real folder. This is in the journal and can be undone.
     public func renameFolder(_ id: FolderID, to name: String) async throws -> Folder {
-        if isNoFolder(name) { throw FilingError.store(.other(EINVAL)) }
+        if Self.isNoFolder(name) { throw FilingError.store(.other(EINVAL)) }
         return try await filer.renameFolder(id, to: name)
     }
 
@@ -174,7 +183,7 @@ public struct FolderService: Sendable {
             guard var folder = folders.first(where: { $0.id == id }) else { throw FilingError.folderMissing(id) }
             guard let library = RelativePath(absolute: roots.library),
                   let chosen = RelativePath(absolute: url)?.rest(after: library), !chosen.names.isEmpty,
-                  !chosen.names.contains(where: { $0.hasPrefix(".") }), !roots.isInInbox(chosen), !isNoFolder(chosen.text)
+                  !chosen.names.contains(where: { $0.hasPrefix(".") }), !roots.isInInbox(chosen), !Self.isNoFolder(chosen.text)
             else { throw FileStoreError.other(EINVAL) }
             guard let item = try finder.folder(at: chosen), let path = try finder.realPath(of: chosen)
             else { throw FilingError.folderMissing(id) }
@@ -211,19 +220,23 @@ public struct FolderService: Sendable {
     ///
     /// - Returns: The folders that are not settled.
     public func refresh() async throws -> FolderCheck {
-        try await filer.exclusively {
-            try finder.checkRoots()
-            try requireNoOpenRename()
-            var before = try store.folders(), check = try findFolders()
-            // One that moved along with the folder around it can be recognized in its new place.
-            for _ in before where check != FolderCheck(missing: [], unchecked: []) {
-                let folders = try store.folders()
-                if folders == before { break }
-                before = folders
-                check = try findFolders()
-            }
-            return check
+        try await filer.exclusively { try refreshNow() }
+    }
+
+    /// The same. Only inside `Filer.exclusively`.
+    @discardableResult
+    func refreshNow() throws -> FolderCheck {
+        try finder.checkRoots()
+        try requireNoOpenRename()
+        var before = try store.folders(), check = try findFolders()
+        // One that moved along with the folder around it can be recognized in its new place.
+        for _ in before where check != FolderCheck(missing: [], unchecked: []) {
+            let folders = try store.folders()
+            if folders == before { break }
+            before = folders
+            check = try findFolders()
         }
+        return check
     }
 
     private func findFolders() throws -> FolderCheck {

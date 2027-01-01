@@ -279,7 +279,7 @@ struct IntakePass {
     // MARK: Gone from the inbox
 
     private mutating func dropMissing(present: Set<String>) throws {
-        for document in inInbox where [.pending, .waitingForICloud, .unsupported, .review].contains(document.state) {
+        for document in inInbox where [.pending, .waitingForICloud, .unsupported, .review, .leftInInbox].contains(document.state) {
             guard case .inbox(let name) = document.location, !present.contains(name), !planned.contains(document.id),
                   let url = roots.url(for: document.location, folders: folders)
             else { continue }
@@ -300,6 +300,8 @@ struct IntakePass {
         if let location {
             if location.isInInbox { moved.place(at: location) } else { moved.fileByHand(at: location, now) }
         } else {
+            // If it comes back, nobody else may file it.
+            if moved.state == .leftInInbox { moved.reserveForTheUser() }
             moved.state = .missing
         }
         try store.save(moved)
@@ -329,13 +331,18 @@ extension Document {
     mutating func readAgain(_ entry: FileEntry) {
         reasons = reasons.filter(\.isForTheUserAlone)
         // The user wanted this document in the inbox, so nobody else may file it.
-        if state == .leftInInbox, !reasons.contains(.returnedByUndo) { reasons.append(.returnedByUndo) }
+        if state == .leftInInbox { reserveForTheUser() }
         state = .pending
         // Otherwise it would look as if the user had confirmed the file.
         if !reasons.contains(.fileReplaced) {
             fileID = entry.fileID
             size = entry.size
         }
+    }
+
+    /// The user has decided something about it, so from now on the app never files it alone.
+    mutating func reserveForTheUser() {
+        if !reasons.contains(where: \.isForTheUserAlone) { reasons.append(.returnedByUndo) }
     }
 
     /// The user has moved the file into the library without the app, for example on the iPhone.

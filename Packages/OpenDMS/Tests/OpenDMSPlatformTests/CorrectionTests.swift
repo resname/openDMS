@@ -42,7 +42,7 @@ import Testing
 
 /// The type is not in the name, so there is nothing to move. But it is a decision.
 @Test func countsACorrectionWithoutAMove() async throws {
-    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    let desk = try ReviewDesk(), id = try await desk.scan()
     try await desk.fileAlone(id)
     try await desk.correct(id, letterMetadata(type: "Bescheid"))
     #expect(try desk.store.journal(for: id).count == 1 && desk.document(id).metadata?.documentType == "Bescheid")
@@ -188,4 +188,125 @@ func countsACorrectionOnlyAfterItsMove(failure: FailedMove, otherFolder: Bool) a
     try desk.library.edit("A/\(letterName)", atomically: atomically)
     #expect(try await desk.correct(id, in: desk.library.b).state == .filed)
     try desk.library.expectConsistentIndex(desk.store, [id])
+}
+
+/// The index has the old path of the folder until somebody looks for it.
+@Test(arguments: [true, false]) func followsAFolderThatWasRenamedInFinder(onlyTags: Bool) async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    _ = try await desk.folders.refresh()
+    try await desk.fileAlone(id)
+    try library.moveByHand("A", to: "Z")
+    let new = onlyTags ? letterMetadata(tags: ["neu"]) : letterMetadata(title: "x")
+    let corrected = try await desk.correct(id, new)
+    #expect(corrected.folderID == library.a.id && corrected.metadata == new)
+    #expect(library.paths() == ["Z/\(onlyTags ? letterName : "2026-03-14 Musterhaus Versicherung AG – x.pdf")"])
+    // Nobody has said that the folder is right if only the tags are new.
+    #expect(try desk.store.decisions().count == (onlyTags ? 0 : 1))
+    try library.expectConsistentIndex(library.store, [id])
+}
+
+/// However the folder is named in the decision.
+@Test func tagsAloneAreNeverADecision() async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
+    try await desk.fileAlone(id)
+    let tags = letterMetadata(tags: ["neu"])
+    let corrected = try await desk.review.correct(id, Confirmation(folder: .new(name: "A"), metadata: tags))
+    #expect(corrected.metadata == tags && corrected.folderID == desk.library.a.id)
+    #expect(try desk.store.decisions().isEmpty && desk.store.journal(for: id).count == 1)
+}
+
+// MARK: Names and numbers
+
+/// The number is a part of the title here, and not there because the name was taken.
+@Test func changesANumberInTheTitle() async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
+    try await desk.confirm(id, letterMetadata(title: "Rechnung (2)"))
+    let name = "2026-03-14 Musterhaus Versicherung AG – Rechnung.pdf"
+    #expect(try desk.review.proposedName(for: id, metadata: letterMetadata(title: "Rechnung")) == name)
+    #expect(try await desk.correct(id, letterMetadata(title: "Rechnung")).location == .folder(desk.library.a.id, path: name))
+}
+
+/// It was filed before, and the failure has only put it into review.
+@Test func repeatsAFailedCorrection() async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan(), filed = try await desk.confirm(id)
+    desk.library.files.failNextMoves(.noSpace)
+    await #expect(throws: FilingError.store(.noSpace)) { try await desk.correct(id, in: desk.library.b) }
+    #expect(try desk.document(id).state == .review)
+    let corrected = try await desk.correct(id, in: desk.library.b)
+    #expect(corrected.filedAt == filed.filedAt && corrected.state == .filed)
+    #expect(try desk.store.journal(for: id).map(\.kind) == [.correction, .correction, .filing])
+}
+
+// MARK: Taken back
+
+private let addendum = letterMetadata(sender: "Nordlicht", type: "Brief", date: "2026-05-05", year: 2026, title: "Nachtrag")
+private let addendumName = "2026-05-05 Nordlicht – Nachtrag.pdf"
+
+/// Name and metadata go together, so the same correction works again.
+@Test(arguments: [false, true]) func undoBringsBackTheMetadata(isInterrupted: Bool) async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    try await desk.confirm(id)
+    try await desk.correct(id, addendum)
+    var tagged = addendum
+    tagged.tags = ["neu"]
+    try await desk.correct(id, tagged)
+    if isInterrupted {
+        let power = Power(), files = HookedFiles(library.files, after: { if $0.name == .move { power.cut() } })
+        let store = PoweredStore(base: library.store, power: power)
+        _ = try? await ReviewDesk(library, files: files, store: store).undoNewest(id)
+        #expect(try library.store.plannedEntries().count == 1)
+        _ = try await library.services().recovery.run()
+    } else {
+        _ = try await desk.undoNewest(id)
+    }
+    // The tags are in no name, and the user can have changed them since.
+    #expect(try desk.document(id).metadata == letterMetadata(tags: ["neu"]))
+    #expect(try desk.document(id).location == .folder(library.a.id, path: letterName))
+    #expect(try desk.store.confirmedFilings().map(\.title) == ["Beitragsrechnung"])
+    #expect(try await desk.store.search("Nordlicht", limit: 9).isEmpty)
+
+    let again = try await desk.correct(id, addendum)
+    #expect(again.location == .folder(library.a.id, path: addendumName) && again.metadata == addendum)
+    #expect(try desk.store.confirmedFilings().map(\.title) == ["Nachtrag"])
+}
+
+/// In the inbox, what the user has typed is the better suggestion.
+@Test func undoOfTheFilingKeepsWhatTheUserSaid() async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
+    try await desk.confirm(id, addendum)
+    let returned = try await desk.undoNewest(id)
+    #expect(returned.location.isInInbox && returned.metadata == addendum)
+}
+
+/// After a power failure, the file is where it was before the last move, or before the undo of it.
+@Test(arguments: [false, true]) func aLostMoveBringsBackTheMetadata(isUndo: Bool) async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    try await desk.confirm(id)
+    try await desk.correct(id, addendum)
+    if isUndo { _ = try await desk.undoNewest(id) }
+    let (new, old) = isUndo ? (letterName, addendumName) : (addendumName, letterName)
+    try library.moveByHand("A/\(new)", to: "A/\(old)")
+    let store = try library.restartedStore()
+    _ = try await library.services(store: store).recovery.run()
+    let found = try desk.document(id)
+    #expect(found.state == .review && found.reasons == [.foundAtOldPlace])
+    var expected = isUndo ? addendum : letterMetadata()
+    expected.tags = ["Beitrag"]
+    #expect(found.metadata == expected && found.location == .folder(library.a.id, path: old))
+    // The user simply says it again.
+    let (wanted, name) = isUndo ? (letterMetadata(), letterName) : (addendum, addendumName)
+    #expect(try await desk.confirm(id, wanted).location == .folder(library.a.id, path: name))
+    #expect(try desk.store.confirmedFilings().map(\.title) == [wanted.title])
+}
+
+/// What the user said about the type was about the document in the other folder. Too few decisions only mean
+/// one more question.
+@Test func undoBelowAChangeWithoutAMoveLeavesNoDecision() async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
+    try await desk.confirm(id)
+    try await desk.correct(id, in: desk.library.b)
+    try await desk.correct(id, in: desk.library.b, letterMetadata(type: "Brief"))
+    let undone = try await desk.undoNewest(id)
+    #expect(undone.folderID == desk.library.a.id && undone.metadata == letterMetadata())
+    #expect(try desk.store.confirmedFilings().isEmpty)
 }

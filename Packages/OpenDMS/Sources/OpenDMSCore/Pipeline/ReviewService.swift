@@ -2,7 +2,7 @@ import Foundation
 
 public enum FolderSelection: Equatable, Sendable {
     case existing(FolderID)
-    /// Directly in the library. Created only when the decision is carried out.
+    /// Directly in the library. Created only when the decision is carried out, as `FolderService.usableName`.
     case new(name: String)
 }
 
@@ -24,7 +24,7 @@ public enum ReviewError: Error, Equatable {
     /// Something else has the name of the new folder: another folder in the list that looks the same, a
     /// file, or the inbox.
     case folderNameTaken
-    /// No folder can have this name.
+    /// No folder can have this name, see `FolderService.usableName`.
     case folderNameInvalid
     /// The document is not in the inbox, so it can neither stay there nor be processed.
     case notInInbox
@@ -67,13 +67,14 @@ public struct ReviewService: Sendable {
 
     /// Files a document that waits for the user.
     ///
-    /// - Throws: `FilingError`, `ReviewError`, or an error of the store. The document then still waits,
-    ///   unless the error says something else about its file.
+    /// - Throws: `FilingError`, `ReviewError`, `CancellationError`, or an error of the store. The document
+    ///   then goes on as before, unless the error says something about its file. But the app never files it
+    ///   alone anymore.
     public func confirm(_ id: DocumentID, _ confirmation: Confirmation) async throws -> Document {
-        try await change(id) { document in
+        try await decide(id, confirmation) { document in
             // While the user looked at it, the app can have filed it alone. Then this corrects it.
             if document.state == .filed, try isFiledByHand(id) { throw ReviewError.movedByHand }
-            return try await carryOut(confirmation, for: document, isConfirmed: true)
+            return true
         }
     }
 
@@ -82,15 +83,18 @@ public struct ReviewService: Sendable {
     /// - Throws: As `confirm`. After a failed move, the metadata are as before, so that they match the
     ///   name of the file.
     public func correct(_ id: DocumentID, _ confirmation: Confirmation) async throws -> Document {
-        try await change(id) { try await carryOut(confirmation, for: $0, isConfirmed: $0.state != .filed) }
+        try await decide(id, confirmation) { $0.state != .filed }
     }
 
     /// The file stays where it is, and the app does nothing with it until `processAgain` or until its
     /// content changes.
     public func leaveInInbox(_ id: DocumentID) async throws {
         try await change(id) { document in
+            try await filer.requireNothingUnfinished(for: id)
             guard document.location.isInInbox else { throw ReviewError.notInInbox }
-            var document = document
+            try roots.check(in: files)
+            // Nobody looks for the file of a document that stays there, so it has to be there now.
+            var document = try await follow(document, selection: nil)
             document.state = .leftInInbox
             try store.save(document)
         }
@@ -100,6 +104,7 @@ public struct ReviewService: Sendable {
     /// can settle stays: such a document is not filed alone.
     public func processAgain(_ id: DocumentID) async throws {
         try await change(id) { document in
+            try await filer.requireNothingUnfinished(for: id)
             guard document.location.isInInbox else { throw ReviewError.notInInbox }
             var document = document
             document.state = .pending
@@ -118,9 +123,11 @@ public struct ReviewService: Sendable {
         do {
             result = .success(try await filer.exclusively {
                 guard let document = try store.document(id) else { throw FilingError.sourceMissing }
-                try await filer.requireNothingUnfinished(for: id)
                 return try await work(document)
             })
+        } catch FilingError.store(.notLocal) where Task.isCancelled {
+            // `FileStore` says the same for both. This one says nothing about iCloud.
+            result = .failure(CancellationError())
         } catch {
             result = .failure(error)
         }
@@ -129,45 +136,65 @@ public struct ReviewService: Sendable {
         return try result.get()
     }
 
-    /// - Parameter isConfirmed: The user decides about the whole document, and not only about what is
+    /// - Parameter isConfirmed: Whether the user decides about the whole document, and not only about what is
     ///   different now.
+    private func decide(
+        _ id: DocumentID, _ confirmation: Confirmation, _ isConfirmed: @Sendable (Document) throws -> Bool
+    ) async throws -> Document {
+        try await change(id) { document in
+            var known = document
+            if document.location.isInInbox, document.state != .filed, document.state != .missing {
+                // Before anything can fail. Also if the engine works on it: what it finds out does not count
+                // anymore, and it starts again.
+                known.reserveForTheUser()
+                if known != document { try store.save(known) }
+            }
+            do {
+                if case .new(let name) = confirmation.folder, FolderService.usableName(for: name) == nil {
+                    throw ReviewError.folderNameInvalid
+                }
+                try await filer.requireNothingUnfinished(for: id)
+                return try await carryOut(confirmation, for: known, isConfirmed: isConfirmed(known))
+            } catch {
+                // If this fails, the document waits for the user, or the next scan notices the new content.
+                if error as? FilingError == .contentChanged { try? readAgain(id) } else { try? goOn(as: known) }
+                throw error
+            }
+        }
+    }
+
     private func carryOut(_ confirmation: Confirmation, for known: Document, isConfirmed: Bool) async throws -> Document {
-        try holdForTheUser(known)
         try roots.check(in: files)
         let document = try await follow(known, selection: confirmation.folder), metadata = confirmation.metadata.cleaned
-        if !isConfirmed, case .existing(let id) = confirmation.folder, id == known.folderID, let old = known.metadata,
-           old.withTags(metadata.tags) == metadata {
-            // Needs neither the file nor its content, and says nothing about the folder.
+        // That says nothing about the folder, so it is never a decision.
+        let isOnlyTags = !isConfirmed && document.metadata?.withTags(metadata.tags) == metadata
+        if isOnlyTags, confirmation.folder == document.folderID.map(FolderSelection.existing) {
+            // Needs neither the file nor its content.
             return try save(document, metadata)
         }
-        do {
-            let (file, sha256) = try await read(document)
-            let folder = try folder(for: confirmation.folder, document)
-            // A new folder can change the place of others.
-            guard let document = try store.document(known.id) else { throw FilingError.sourceMissing }
-            let target = target(in: folder, for: document, metadata)
-            let decision = try decision(for: document, folder, metadata, needsMove: target != document.location)
-            guard decision.needsMove else {
-                var accepted = document
-                (accepted.fileID, accepted.size, accepted.sha256) = (file.fileID, file.size, sha256)
-                accepted.place(at: document.location)
-                accepted.state = .filed
-                accepted.reasons = []
-                accepted.filedAt = document.filedAt ?? now()
-                // First, so that a decision never counts for something that was not saved.
-                accepted = try save(accepted, metadata)
-                try store.save(decision)
-                return accepted
-            }
-            // `Filer` takes the metadata from it when the file has moved, and so does `Recovery`.
+        let (file, sha256) = try await read(document)
+        let folder = try folder(for: confirmation.folder, document)
+        // A new folder can change the place of others.
+        guard let document = try store.document(known.id) else { throw FilingError.sourceMissing }
+        let target = target(in: folder, for: document, metadata)
+        if isOnlyTags, target == document.location { return try save(document, metadata) }
+        let decision = try decision(for: document, folder, metadata, needsMove: target != document.location)
+        guard decision.needsMove else {
+            var accepted = document
+            (accepted.fileID, accepted.size, accepted.sha256) = (file.fileID, file.size, sha256)
+            accepted.place(at: document.location)
+            accepted.state = .filed
+            accepted.reasons = []
+            accepted.filedAt = document.filedAt ?? now()
+            // First, so that a decision never counts for something that was not saved.
+            accepted = try save(accepted, metadata)
             try store.save(decision)
-            return try await filer.perform(
-                known.id, to: target, kind: document.state == .filed ? .correction : .filing, trigger: .user, undoes: nil)
-        } catch FilingError.contentChanged {
-            // If this fails, the next scan notices it as well.
-            try? readAgain(known.id)
-            throw FilingError.contentChanged
+            return accepted
         }
+        // `Filer` takes the metadata from it when the file has moved, and so does `Recovery`.
+        try store.save(decision)
+        return try await filer.perform(
+            known.id, to: target, kind: document.location.isInInbox ? .filing : .correction, trigger: .user, undoes: nil)
     }
 
     private func save(_ document: Document, _ metadata: DocumentMetadata) throws -> Document {
@@ -177,14 +204,15 @@ public struct ReviewService: Sendable {
         return document
     }
 
-    /// The engine can be working on it. Whatever it finds out does not count anymore, also if the decision
-    /// cannot be carried out now: it must not file the document somewhere else.
-    private func holdForTheUser(_ document: Document) throws {
-        guard ![.review, .filed, .missing].contains(document.state) else { return }
-        var held = document
-        held.state = .review
-        if held.reasons.isEmpty { held.reasons = [.needsConfirmation] }
-        try store.save(held)
+    /// A failed move says nothing about the document. It is still analyzed, or it still stays in the inbox.
+    private func goOn(as known: Document) throws {
+        guard ![.review, .filed, .missing].contains(known.state), var document = try store.document(known.id),
+              document.state == .review, document.location.isInInbox,
+              try !store.plannedEntries().contains(where: { $0.documentID == known.id })
+        else { return }
+        document.state = known.state
+        document.reasons = known.reasons
+        try store.save(document)
     }
 
     private func readAgain(_ id: DocumentID) throws {
@@ -200,9 +228,13 @@ public struct ReviewService: Sendable {
 
     /// The document as it is now. Corrects the index if the file was moved or deleted without the app.
     ///
+    /// - Parameter selection: What the user has chosen. `nil` if the file has to be in the inbox.
     /// - Throws: If that settles what the user wanted to decide, or if the user could not know of it.
-    private func follow(_ known: Document, selection: FolderSelection) async throws -> Document {
-        let folders = try store.folders(), file: FileEntry, location: Location
+    private func follow(_ known: Document, selection: FolderSelection?) async throws -> Document {
+        // Otherwise a folder that was renamed in Finder would seem to be another one. This can change the
+        // place of the document in the index.
+        try self.folders.refreshNow()
+        let known = try store.document(known.id) ?? known, folders = try store.folders(), file: FileEntry, location: Location
         do {
             (file, location) = try await finder.currentFile(of: known, isConfirmed: true, folders)
             if finder.isHidden(file) { throw FilingError.fileNotFound }
@@ -223,15 +255,15 @@ public struct ReviewService: Sendable {
             throw ReviewError.movedByHand
         }
         document.place(at: location)
-        if location.isInInbox {
+        if location.isInInbox, !known.location.isInInbox || known.state == .missing {
             document.state = .review
-            if document.reasons.isEmpty { document.reasons = [known.location.isInInbox ? .needsConfirmation : .returnedByUndo] }
+            document.reserveForTheUser()
         } else if known.state == .missing {
             document.state = .filed
         }
         try store.save(document)
         // The user saw the old folder and did not choose it: it was only there.
-        if selection == known.folderID.map(FolderSelection.existing), document.folderID != known.folderID {
+        if let selection, selection == known.folderID.map(FolderSelection.existing), document.folderID != known.folderID {
             throw ReviewError.movedByHand
         }
         return document
@@ -259,7 +291,7 @@ public struct ReviewService: Sendable {
             else { throw FilingError.folderMissing(id) }
             return folder
         case .new(let name):
-            guard folders.isUsable(name) else { throw ReviewError.folderNameInvalid }
+            guard let name = FolderService.usableName(for: name) else { throw ReviewError.folderNameInvalid }
             do { return try folders.addForDocument(name) } catch FilingError.nameTaken { throw ReviewError.folderNameTaken }
         }
     }
@@ -272,31 +304,36 @@ public struct ReviewService: Sendable {
         if case .folder(folder.id, let path) = document.location, let path = RelativePath(path) {
             let keepsYear = document.metadata.map { $0.referenceYear == metadata.referenceYear } ?? false
             if !folder.subfolderPerYear || keepsYear { parent = path.parent.names.map { $0 + "/" }.joined() }
-            if path.text == parent + document.fileName, isNumbered(document.fileName, name) { return document.location }
+            if path.text == parent + document.fileName, document.fileName == name || isNumbered(document, metadata) {
+                return document.location
+            }
         }
         return .folder(folder.id, path: parent + name)
     }
 
     /// In the library, a name stays as long as nothing changes that is in it: the user can have given it.
     private func name(for document: Document, _ metadata: DocumentMetadata) -> String {
-        let current = document.fileName
-        // The extension never changes, and the user can have renamed the file.
-        let keepsExtension = RelativePath(current)?.fileExtension == RelativePath(document.originalName)?.fileExtension
-        func name(_ metadata: DocumentMetadata) -> String {
-            FileNamer.name(for: metadata, originalName: keepsExtension ? document.originalName : current)
-        }
-        let new = name(metadata)
-        guard !document.location.isInInbox, let old = document.metadata, name(old) == new, !isNumbered(current, new)
-        else { return new }
-        return current
+        let new = computedName(for: document, metadata)
+        let isSame = document.metadata.map { computedName(for: document, $0) } == new
+        return !document.location.isInInbox && isSame && !isNumbered(document, metadata) ? document.fileName : new
     }
 
-    /// True for `name`, and for the same with a number because it was taken.
-    private func isNumbered(_ current: String, _ name: String) -> Bool {
-        if current == name { return true }
-        guard let match = current.firstMatch(of: /\ \(([1-9][0-9]{0,2})\)(\.[A-Za-z0-9]{1,16})?$/), let number = Int(match.1)
+    private func computedName(for document: Document, _ metadata: DocumentMetadata) -> String {
+        // The extension never changes, and the user can have renamed the file.
+        let extensions = [document.fileName, document.originalName].map { RelativePath($0)?.fileExtension }
+        return FileNamer.name(
+            for: metadata, originalName: extensions[0] == extensions[1] ? document.originalName : document.fileName)
+    }
+
+    /// True if the file already has its name, with a number because the name was taken. If the name was
+    /// another one before, the number can have been a part of the title.
+    private func isNumbered(_ document: Document, _ metadata: DocumentMetadata) -> Bool {
+        let name = computedName(for: document, metadata)
+        guard document.metadata.map({ computedName(for: document, $0) }) == name,
+              let match = document.fileName.firstMatch(of: /\ \(([1-9][0-9]{0,2})\)(\.[A-Za-z0-9]{1,16})?$/),
+              let number = Int(match.1)
         else { return false }
-        return number > 1 && FileNamer.withSuffix(name, number) == current
+        return number > 1 && FileNamer.withSuffix(name, number) == document.fileName
     }
 
     private func decision(
@@ -305,7 +342,9 @@ public struct ReviewService: Sendable {
         let suggestion = try store.latestSuggestion(for: document.id)?.suggestion
         return Decision(
             documentID: document.id, folderID: folder.id, metadata: metadata,
-            folderCorrect: suggestion.map { ($0.folderName ?? $0.suggestedFolder) == folder.path } ?? false,
+            folderCorrect: suggestion.map {
+                ($0.folderName ?? $0.suggestedFolder.flatMap(FolderService.usableName)) == folder.path
+            } ?? false,
             dateCorrect: suggestion.map { $0.metadata.date == metadata.date } ?? false,
             senderCorrect: suggestion.map { $0.metadata.cleaned.sender == metadata.sender } ?? false, decidedAt: now(),
             needsMove: needsMove)

@@ -119,8 +119,9 @@ func leavesOutWhatTheUserLeavesEmpty(metadata: DocumentMetadata, name: String) a
     let desk = try ReviewDesk(), id = try await desk.scan()
     try desk.library.addFile("file")
     let names: [(String, ReviewError)] = [
-        ("", .folderNameInvalid), ("a/b", .folderNameInvalid), ("..", .folderNameInvalid), (".x", .folderNameInvalid),
-        ("none", .folderNameInvalid), ("a", .folderNameTaken), ("file", .folderNameTaken), ("_Inbox", .folderNameTaken),
+        ("", .folderNameInvalid), (" ", .folderNameInvalid), ("..", .folderNameInvalid), ("none", .folderNameInvalid),
+        (String(repeating: "ü", count: 90), .folderNameInvalid), ("a", .folderNameTaken), ("file", .folderNameTaken),
+        ("_Inbox", .folderNameTaken),
     ]
     for (name, error) in names {
         try await desk.expectNoMove(error) {
@@ -128,6 +129,15 @@ func leavesOutWhatTheUserLeavesEmpty(metadata: DocumentMetadata, name: String) a
         }
     }
     #expect(try desk.document(id).state == .review)
+}
+
+/// The same rules as for the names of documents.
+@Test(arguments: [(" Auto ", "Auto"), ("Steuer: 2025", "Steuer- 2025"), ("a/b", "a-b"), (".x", "x"), ("U\u{308}ber", "Über"), ("A ", "A")])
+func makesTheNameOfANewFolderSafe(text: String, name: String) async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
+    #expect(FolderService.usableName(for: text) == name)
+    let filed = try await desk.review.confirm(id, Confirmation(folder: .new(name: text), metadata: letterMetadata()))
+    #expect(try desk.store.folders().first { $0.id == filed.folderID }?.path == name)
 }
 
 /// The folder stays, and the user can simply confirm again.
@@ -227,6 +237,8 @@ func movesNothingThatTheUserHasFiledByHand(path: String) async throws {
             _ = try await desk.review.confirm(id, Confirmation(folder: .new(name: "Auto"), metadata: letterMetadata()))
         }
         #expect(try desk.document(id).state == .pending)
+        // The user has decided about it, so the engine must not file the new content alone.
+        #expect(try desk.document(id).reasons == [.returnedByUndo])
     }
 }
 
@@ -248,13 +260,51 @@ func movesNothingThatTheUserHasFiledByHand(path: String) async throws {
     try await desk.expectNoMove(FilingError.unfinished(entry.id)) { try await desk.review.processAgain(id) }
 }
 
-/// The engine could still file it somewhere else, although the user has decided.
-@Test func keepsAPendingDocumentForTheUserIfItCannotBeFiled() async throws {
+enum FailedConfirmation: CaseIterable, Sendable { case folderNameInvalid, folderNameTaken, folderMissing, onlyInICloud, noSpace }
+
+/// None of these says anything about the file. So the document goes on as before: it is analyzed, or it stays
+/// where the user has left it. But the user has decided about it, so the app never files it alone.
+@Test(arguments: [DocumentState.pending, .waitingForICloud, .leftInInbox, .review], FailedConfirmation.allCases)
+func aFailedConfirmationKeepsTheState(state: DocumentState, failure: FailedConfirmation) async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    try desk.change(id) { ($0.state, $0.reasons) = (state, []) }
+    var folder = FolderSelection.existing(library.a.id)
+    switch failure {
+    case .folderNameInvalid: folder = .new(name: "..")
+    case .folderNameTaken: folder = .new(name: "a")
+    case .folderMissing: folder = .existing(FolderID())
+    case .onlyInICloud: library.files.failNextMoves(.notLocal)
+    case .noSpace: library.files.failNextMoves(.noSpace)
+    }
+    await #expect(throws: (any Error).self) {
+        try await desk.review.confirm(id, Confirmation(folder: folder, metadata: letterMetadata()))
+    }
+    let document = try desk.document(id)
+    #expect(document.state == state && document.location == .inbox(name: "Scan 1.pdf"))
+    #expect(try document.reasons.contains(.returnedByUndo) && desk.store.confirmedFilings().isEmpty)
+    let filed = try await desk.confirm(id)
+    #expect(filed.state == .filed && filed.reasons.isEmpty)
+}
+
+/// Otherwise nobody would read it later for the search.
+@Test func aDocumentConfirmedBeforeItWasReadHasNoText() async throws {
     let desk = try ReviewDesk(), id = try await desk.scan()
     try desk.change(id) { ($0.state, $0.reasons) = (.pending, []) }
+    #expect(try await desk.confirm(id).state == .filed)
+    #expect(try desk.store.text(of: id).isEmpty)
+}
+
+/// Says nothing about iCloud.
+@Test func tellsACancelledDecisionFromAFileInICloud() async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
     desk.library.files.failNextMoves(.notLocal)
     await #expect(throws: FilingError.store(.notLocal)) { try await desk.confirm(id) }
-    #expect(try desk.document(id).state == .review && desk.document(id).reasons == [.needsConfirmation])
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        _ = try await desk.confirm(id)
+    }
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    #expect(try desk.document(id).state == .review)
 }
 
 // MARK: Another file at the place of the document
@@ -303,4 +353,36 @@ func movesNothingThatTheUserHasFiledByHand(path: String) async throws {
     await #expect(throws: ReviewError.notInInbox) { try await desk.review.processAgain(id) }
     await #expect(throws: FilingError.sourceMissing) { try await desk.review.processAgain(DocumentID()) }
     #expect(try desk.document(id).state == .filed)
+}
+
+enum NewPlace: CaseIterable, Sendable { case library, trash, nowhere, subfolderOfInbox }
+
+/// Otherwise it would stay in the inbox of the app forever.
+@Test(arguments: NewPlace.allCases) func leavesNoFileThatIsNotInTheInbox(place: NewPlace) async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    let isDeleted = place != .library
+    switch place {
+    case .library: try library.moveByHand("_Inbox/Scan 1.pdf", to: "B/x.pdf")
+    case .trash:
+        try library.addFolder(".Trash")
+        try library.moveByHand("_Inbox/Scan 1.pdf", to: ".Trash/Scan 1.pdf")
+    case .nowhere: try FileManager.default.removeItem(at: library.inbox.appending(path: "Scan 1.pdf"))
+    case .subfolderOfInbox:
+        try library.addFolder("_Inbox/Sub")
+        try library.moveByHand("_Inbox/Scan 1.pdf", to: "_Inbox/Sub/Scan 1.pdf")
+    }
+    if isDeleted {
+        try await desk.expectNoMove(FilingError.sourceMissing) { try await desk.review.leaveInInbox(id) }
+    } else {
+        try await desk.expectNoMove(ReviewError.movedByHand) { try await desk.review.leaveInInbox(id) }
+    }
+    #expect(try desk.document(id).state == (isDeleted ? .missing : .filed))
+    if !isDeleted { #expect(try desk.document(id).location == .folder(library.b.id, path: "x.pdf")) }
+}
+
+@Test func leavesAFileThatWasRenamed() async throws {
+    let desk = try ReviewDesk(), id = try await desk.scan()
+    try desk.library.moveByHand("_Inbox/Scan 1.pdf", to: "_Inbox/Other.pdf")
+    try await desk.review.leaveInInbox(id)
+    #expect(try desk.document(id).state == .leftInInbox && desk.document(id).location == .inbox(name: "Other.pdf"))
 }

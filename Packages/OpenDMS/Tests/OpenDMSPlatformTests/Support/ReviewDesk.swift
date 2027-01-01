@@ -17,6 +17,7 @@ struct ReviewDesk: Sendable {
     let parts: EngineParts
     let review: ReviewService
     let undo: UndoService
+    let folders: FolderService
     var store: SQLiteStore { library.store }
 
     init(_ library: TestLibrary, files: (any FileStore)? = nil, store: (any Store)? = nil) {
@@ -24,6 +25,7 @@ struct ReviewDesk: Sendable {
         parts = library.parts(store: store, files: files)
         review = ReviewService(parts, storeChanged: {})
         undo = UndoService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
+        folders = FolderService(files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer)
     }
 
     init() throws { self.init(try TestLibrary()) }
@@ -80,10 +82,11 @@ struct ReviewDesk: Sendable {
         _ error: some Error & Equatable, sourceLocation: SourceLocation = #_sourceLocation, _ work: () async throws -> Void
     ) async throws {
         let paths = library.paths(), before = library.checksums(), journal = try store.journal(before: nil, limit: 99)
-        let folders = try store.folders(), decisions = try store.decisions().count
+        // Looking for the folders can find out their file IDs.
+        let folders = try store.folders().map(\.path), decisions = try store.decisions().count
         await #expect(throws: error, sourceLocation: sourceLocation) { try await work() }
         #expect(library.paths() == paths && library.checksums() == before, sourceLocation: sourceLocation)
         #expect(try store.journal(before: nil, limit: 99) == journal, sourceLocation: sourceLocation)
-        #expect(try store.folders() == folders && store.decisions().count == decisions, sourceLocation: sourceLocation)
+        #expect(try store.folders().map(\.path) == folders && store.decisions().count == decisions, sourceLocation: sourceLocation)
     }
 }

@@ -171,11 +171,12 @@ struct FileFinder: Sendable {
         return result
     }
 
-    /// True if nobody would look for the file where it is, for example in the trash.
+    /// True if nobody would look for the file where it is: in the trash, or in a folder inside the inbox,
+    /// where the app does not look and which is not the library either.
     func isHidden(_ file: FileEntry) -> Bool {
         guard let library = RelativePath(absolute: roots.library), let path = RelativePath(absolute: file.url)?.rest(after: library)
         else { return file.isHidden }
-        return file.isHidden || path.names.contains { $0.hasPrefix(".") }
+        return file.isHidden || path.names.contains { $0.hasPrefix(".") } || roots.isInInbox(path.parent.parent)
     }
 
     /// All files that have a location, without links. Throws if the search is not complete.

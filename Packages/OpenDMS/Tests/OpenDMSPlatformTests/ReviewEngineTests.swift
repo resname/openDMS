@@ -171,3 +171,83 @@ enum Moment: CaseIterable, Sendable { case recognizing, asking, moving }
     #expect(try office.scene.document("Scan 1.pdf").state == .review && office.store.text(of: id).map(\.text) == [letter(2)])
     #expect(try await office.review.confirm(id, confirmation).folderID == library.b.id)
 }
+
+/// The new content would be filed alone into `A`. But the user has decided about this document.
+@Test(arguments: [false, true]) func neverFilesAChangedDocumentAgainstTheUser(wasLeft: Bool) async throws {
+    let library = try TestLibrary()
+    try await library.confirmLetters(2)
+    let office = Office(library)
+    try await office.scene.start()
+    try library.addFile("_Inbox/Scan 1.pdf", "nothing that fits")
+    try await office.scene.look()
+    let id = try office.scene.document("Scan 1.pdf").id
+    if wasLeft { try await office.review.leaveInInbox(id) }
+    try Data(letter().utf8).write(to: library.inbox.appending(path: "Scan 1.pdf"))
+    let confirmation = Confirmation(folder: .existing(library.b.id), metadata: answer)
+    await #expect(throws: FilingError.contentChanged) { try await office.review.confirm(id, confirmation) }
+    for _ in 1...3 { try await office.scene.look() }
+    let document = try office.scene.document("Scan 1.pdf")
+    #expect(document.state == .review && document.reasons.contains(.returnedByUndo))
+    #expect(try office.store.journal(for: id).isEmpty && office.store.text(of: id).map(\.text) == [letter()])
+}
+
+/// A name that is not allowed, while the model answers. The user corrects it a moment later, and the text is
+/// there for the search all the same.
+@Test func analyzesADocumentAfterAFailedConfirmation() async throws {
+    let library = try TestLibrary(), office = Mutex<Office?>(nil)
+    try await library.confirmLetters(2)
+    let here = Office(library, model: ModelStub { _ in
+        let office = try #require(office.withLock { $0 }), id = try office.scene.document("Scan 1.pdf").id
+        let typo = Confirmation(folder: .new(name: ".."), metadata: answer)
+        await #expect(throws: ReviewError.folderNameInvalid) { try await office.review.confirm(id, typo) }
+        return letterAnswer()
+    })
+    office.withLock { $0 = here }
+    try await here.scene.start()
+    _ = try await here.add("Scan 1.pdf")
+    for _ in 1...2 { try await here.scene.look() }
+    let document = try here.scene.document("Scan 1.pdf")
+    #expect(document.state == .review && document.reasons.contains(.returnedByUndo))
+    #expect(try here.store.text(of: document.id).map(\.text) == [letter()])
+    office.withLock { $0 = nil }
+}
+
+/// Otherwise the app would say forever that a later scan of the same letter is there already.
+@Test func followsDocumentsThatWereLeft() async throws {
+    let library = try TestLibrary(), office = Office(library)
+    try await office.scene.start()
+    for (number, name) in ["gone.pdf", "moved.pdf", "renamed.pdf"].enumerated() {
+        try await office.review.leaveInInbox(office.add(name, number).id)
+    }
+    try FileManager.default.removeItem(at: library.inbox.appending(path: "gone.pdf"))
+    try library.moveByHand("_Inbox/moved.pdf", to: "B/by hand.pdf")
+    try library.moveByHand("_Inbox/renamed.pdf", to: "_Inbox/other.pdf")
+    try await office.scene.look()
+    #expect(try office.scene.document("gone.pdf").state == .missing)
+    #expect(try office.scene.document("moved.pdf").state == .filed)
+    #expect(try office.scene.document("moved.pdf").location == .folder(library.b.id, path: "by hand.pdf"))
+    #expect(try office.scene.document("renamed.pdf").state == .leftInInbox)
+    #expect(try office.scene.document("renamed.pdf").location == .inbox(name: "other.pdf"))
+    let again = try await office.add("again.pdf", 0)
+    #expect(again.state == .review && !again.reasons.contains { if case .duplicate = $0 { true } else { false } })
+}
+
+/// The app never looks there, and it is not the library either, wherever the inbox is.
+@Test(arguments: [true, false], [true, false])
+func aFileInASubfolderOfTheInboxIsMissing(inboxInside: Bool, isLeft: Bool) async throws {
+    let library = try TestLibrary(inboxInside: inboxInside), office = Office(library)
+    try await office.scene.start()
+    let file = library.inbox.appending(path: "Scan 1.pdf"), folder = library.inbox.appending(path: "Sub")
+    try Data(letter().utf8).write(to: file)
+    try await office.scene.look()
+    let id = try office.scene.document("Scan 1.pdf").id
+    if isLeft { try await office.review.leaveInInbox(id) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try FileManager.default.moveItem(at: file, to: folder.appending(path: "Scan 1.pdf"))
+    try await office.scene.look()
+    #expect(try office.scene.document("Scan 1.pdf").state == .missing)
+    try FileManager.default.moveItem(at: folder.appending(path: "Scan 1.pdf"), to: file)
+    try await office.scene.look()
+    let back = try office.scene.document("Scan 1.pdf")
+    #expect(back.id == id && back.state == .review && (!isLeft || back.reasons.contains(.returnedByUndo)))
+}
