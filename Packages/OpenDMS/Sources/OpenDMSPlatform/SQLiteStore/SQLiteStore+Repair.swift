@@ -28,7 +28,7 @@ extension SQLiteStore {
     ///
     /// - Parameter url: Nobody may use this database anymore, see `close`. If it turns out to be fine, it
     ///   is only opened. If this is interrupted, `open` finds the damaged or the new one.
-    /// - Throws: `StoreError`. Then the database is still where it was.
+    /// - Throws: `StoreError`. Nothing is lost then, and it can be called again.
     public static func setAsideAndCreate(at url: URL, now: Date = Date()) throws -> SQLiteStore {
         try open(at: url, now: now, replacesDamaged: true)
     }
