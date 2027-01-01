@@ -262,3 +262,64 @@ private struct MovesWait: FileStore {
     #expect(try await scene.notices == [])
     #expect(try library.store.folders().first?.path == "B/Inner/A")
 }
+
+// MARK: After a decision of the user
+
+/// The notice is gone as soon as the user has said where the folder is, also while the engine is busy.
+@Test func forgetsAFolderThatTheUserHasFound() async throws {
+    let library = try TestLibrary(), scene = library.scene()
+    _ = try await library.folderService().refresh()
+    for name in ["A", "B"] { try FileManager.default.moveItem(at: library.url.appending(path: name), to: library.root.appending(path: name)) }
+    try await scene.start()
+    #expect(try await scene.notices == [.folderMissing(library.a.id), .folderMissing(library.b.id)])
+    // Something else about a folder settles nothing.
+    var other = try #require(try library.store.folders().last)
+    other.details = "New description"
+    try library.store.save(other)
+    // The same folder with another name, and another folder with the same name.
+    try FileManager.default.moveItem(at: library.root.appending(path: "A"), to: library.url.appending(path: "A new"))
+    _ = try await library.folderService().relocate(library.a.id, to: library.url.appending(path: "A new"))
+    #expect(try await scene.notices == [.folderMissing(library.b.id)])
+    try library.addFolder("B")
+    _ = try await library.folderService().relocate(library.b.id, to: library.url.appending(path: "B"))
+    #expect(try await scene.notices == [])
+
+    try library.moveByHand("A new", to: "Renamed")
+    await scene.engine.storeChanged()
+    try await scene.rest()
+    #expect(try await scene.notices == [] && library.store.folders().map(\.path) == ["Renamed", "B"])
+}
+
+/// The user wants a document to be read again.
+@Test func readsADocumentAgainAtOnceIfTheAppSaysSo() async throws {
+    let library = try TestLibrary(), model = ModelStub(), scene = library.scene(model: model)
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    try await scene.advance(by: 5)
+    var document = try scene.document("Scan 1.pdf")
+    #expect(document.state == .review && model.requests.count == 1)
+    document.state = .pending
+    try library.store.save(document)
+    await scene.engine.storeChanged()
+    try await scene.rest()
+    #expect(try scene.document("Scan 1.pdf").state == .review && model.requests.count == 2)
+}
+
+/// Unlike `processNow`, it neither asks a missing model again nor works with low power.
+@Test func storeChangedKeepsAllPauses() async throws {
+    let library = try TestLibrary(), model = ModelStub(), saving = Mutex(false)
+    let scene = library.scene(model: model, conditions: { MachineConditions(lowPowerMode: saving.withLock { $0 }, isHot: false) })
+    model.setProblem(.unreachable)
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    try await scene.start()
+    try await scene.advance(by: 5)
+    let checks = model.checks
+    for _ in 1...5 { await scene.engine.storeChanged(); try await scene.rest() }
+    #expect(model.checks == checks)
+    model.setProblem(nil)
+    saving.withLock { $0 = true }
+    try await scene.advance(by: 60)
+    for _ in 1...5 { await scene.engine.storeChanged(); try await scene.rest() }
+    #expect(model.requests.isEmpty)
+    #expect(await scene.status == .waitingForConditions)
+}

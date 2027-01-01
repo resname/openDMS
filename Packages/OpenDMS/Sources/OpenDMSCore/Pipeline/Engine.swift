@@ -105,6 +105,14 @@ public actor Engine {
         wakeUp()
     }
 
+    /// To be called after the user has settled something in the store, such as a folder or a document that
+    /// has to be read again. Looks for the folders and into the inbox at once. Unlike `processNow`, it
+    /// ends no pause.
+    public func storeChanged() {
+        (mustCheckFolders, mustScan) = (true, true)
+        wakeUp()
+    }
+
     /// Uses this model from now on. To be called as well when the same one can work again, for example
     /// after its download. An answer that is not finished does not count.
     public func setClassifier(_ classifier: any DocumentClassifier) {
