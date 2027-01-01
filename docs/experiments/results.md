@@ -100,6 +100,9 @@ ran from the unpacked zip.
 | Qwen3.5 4B | 3 | 20 | 20 | 20 | 0 | 0 | 2.7 | 97 | 2845 | 196 |
 | Qwen3.5 2B | 1 | 17 | 18 | 19 | 0 | 0 | 1.7 | 4 | 1394 | 128 |
 
+These runs used prompt en-1. The final prompt, en-3, was not run over these 20 samples. It was
+measured only with the letters of [E2](#e2-in-the-vm-with-invented-documents).
+
 Planning measured folder 20, date 19 and sender 20 with 4B in Ollama.
 
 **The first run with 4B failed:** folder 19, date 18, sender 19, 1 invalid answer. Two
@@ -156,6 +159,21 @@ count.
 
 An answer is right only if folder, whole name of the sender, date of issue and, for taxes,
 the year are right. "WRONG" means that something is wrong and no check noticed.
+
+**A name with wrong dots or accents counts as right,** for example `Wuhlmaus` for `Wühlmaus`. Case,
+punctuation and legal forms do not count either. The check of the app accepts such a name too, so
+it would be in the name of the file. How often that happened, in all runs with the final version:
+
+| Part | Quality | Model | Letters | Where the mistake comes from |
+|---|---|---|---|---|
+| Report, series | `clean` | 9B | 6 | the model |
+| Report, series | `photo` | 9B | 6, the same ones | the model |
+| Tuning, series | `clean` | 4B | 6, of these 4 filed alone | text recognition |
+| Tuning, series | `photo` | 4B | 1 | text recognition |
+| Tuning, single | `clean` | 9B | 1, in review | text recognition |
+| Tuning, single | `photo` | 2B, 4B, 9B | 1 each, the same one | text recognition |
+
+It is 0 in every other run, so for 2B and 4B in the whole report part, and for all models in `worn`.
 
 ### Tuning
 
@@ -269,6 +287,11 @@ work ran in the VM during this one. No document failed or had to be repeated.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
   filing as long as the user has not confirmed the same misspelled name twice.
+- The same holds for dates. In `report-series-34` in `worn`, the year 2026 was read as 2020, and all
+  three models answered 2020-08-13 instead of 2026-08-13. With 2B and 9B no check noticed. With 4B the
+  letter went to review, but because of the sender. With the complete rule the app asked each time.
+- Single letters at the end of a name can count as a legal form. So `Schmidt, A. G.` and `Schmidt` are
+  the same sender for the rule of two confirmations, although `A. G.` could be initials.
 - The wrong ones that were filed alone are always the same kind: a known sender writes about
   another subject, here the town about a fine and the municipal utilities about charging a car.
 - 2B files clearly more wrong than 4B. The app has to say so where the model is chosen.
@@ -305,6 +328,10 @@ nothing was changed afterwards.
   instruments. Sender, type and date are right and the model takes the usual folder, so nothing
   speaks against it. In `worn` 4B chose the folder for insurance, and the rule asked because that is
   not the usual one.
+- **9B wrote one sender wrong in 12 answers that count as right:** `Landkreis Moorfrösch` for
+  `Landkreis Moorfrosch`, in the same 6 letters in `clean` and in `photo`. Text recognition had read the
+  name right, the model added the dots. These letters are in "Filed right" and in "of these all
+  right" below. None of them was filed alone, so the verdict stays.
 
 **Single letters, checks alone.** With the complete rule nothing is filed alone here, because the
 letters hardly share senders.
@@ -361,6 +388,14 @@ run. Their SHA-256:
 - **A passed gate is not an error rate for real post.** It says that at most one of 48 invented
   letters was filed alone and wrong. The three qualities show the same letters, so they are not
   three independent tests.
+- **PDFs with their own text were never measured with a model.** All letters were drawn as scans
+  without text. The app takes the text of a PDF if it has a usable one, and files such documents
+  alone too. Their text has another order of lines than a scan. Only text recognition and date check
+  were tried, without a model: all 193 letters as PDFs with a text layer, in `clean`. The date check
+  accepted 2 dates that are not the date of issue, the same 2 as with scans. In the series of the
+  report part it doubted 23 of 48 right dates, with scans 6. So the app asks more often there.
+- **Wrong dots and accents in a name are in no count of mistakes,** see
+  [above](#e2-in-the-vm-with-invented-documents). With 9B that concerns 12 answers in the report part.
 - Titles are part of the file name, but nobody noted the right ones. Wrong titles are not in
   any number.
 - The simulated user never makes a mistake, and always uses the same words as the model for
@@ -377,6 +412,8 @@ run. Their SHA-256:
 ## What stays unproven
 
 - **Real documents.** All of them here are invented, see [E2](#what-e2-does-not-show).
+- **PDFs with their own text,** such as invoices from an e-mail: no model has filed one yet, see
+  [E2](#what-e2-does-not-show).
 - **Real iCloud Drive:** whether every scan arrives in time, and whether folder access there
   survives an update.
 - **Apple's model:** nobody has seen it file a document.
