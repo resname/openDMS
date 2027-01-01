@@ -101,6 +101,15 @@ func doesNotOpenAnImageThatWasCutOff(type: UTType) async throws {
     #expect(try await !probe.opens(.temporaryDirectory.appending(path: "missing-\(UUID()).pdf"), as: .pdf))
 }
 
+/// The caller notes it before PDFKit or ImageIO gets the content.
+@Test func saysWhenItBeginsToParse() async throws {
+    struct Full: Error {}
+    let file = URL.temporaryDirectory.appending(path: "DocumentProbeTests-\(UUID()).pdf")
+    try renderer.pdf(["Rechnung"], quality: .clean, textLayer: nil).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    await #expect(throws: Full.self) { try await DocumentProbe().opens(file, as: .pdf) { throw Full() } }
+}
+
 /// A real app holds one of two files, and it is not the fault of the file.
 @Test func aFileHeldByAnotherAppHoldsUpNoOther() async throws {
     let inbox = URL.temporaryDirectory.appending(path: "DocumentProbeTests-\(UUID().uuidString)")
@@ -112,7 +121,8 @@ func doesNotOpenAnImageThatWasCutOff(type: UTType) async throws {
     await app.hold(held)
 
     let probe = DocumentProbe(access: CoordinatedAccess(waitLimit: 1)), time = Mutex(Date.now)
-    await #expect(throws: FileStoreError.notLocal) { try await probe.opens(held, as: .pdf) }
+    // It was not parsed, so it has not failed to open either.
+    await #expect(throws: FileStoreError.notLocal) { try await probe.opens(held, as: .pdf) { Issue.record() } }
     let scanner = InboxScanner(
         files: CoordinatedFileStore(), probe: probe, clock: { time.withLock { $0 } },
         uptime: { time.withLock { $0.timeIntervalSinceReferenceDate } }, patience: .seconds(60))

@@ -12,7 +12,9 @@ public struct DocumentProbe: ReadabilityProbe {
 
     /// - Parameter kind: Does not matter. The content decides, not the name, as it does when the
     ///   text is read. Photos are often HEIC files with the name of a JPEG.
-    @concurrent public func opens(_ url: URL, as kind: FileKind) async throws -> Bool {
+    @concurrent public func opens(
+        _ url: URL, as kind: FileKind, beforeParsing: @Sendable () throws -> Void
+    ) async throws -> Bool {
         let data: Data
         do {
             // A copy in memory, so that nothing can change or load the file while it is examined.
@@ -20,9 +22,9 @@ public struct DocumentProbe: ReadabilityProbe {
         } catch let error as FileStoreError where error != .notLocal {
             return false
         }
-        return autoreleasepool {
-            !DocumentContent.isCutOff(data) && (DocumentContent.isPDF(data) ? Self.isPDF(data) : Self.isImage(data))
-        }
+        if DocumentContent.isCutOff(data) { return false }
+        try beforeParsing()
+        return autoreleasepool { DocumentContent.isPDF(data) ? Self.isPDF(data) : Self.isImage(data) }
     }
 
     private static func isPDF(_ data: Data) -> Bool {

@@ -2,6 +2,9 @@
 ///
 /// `returnedByUndo` also stands for a document that the user has put back into the inbox by hand, and for
 /// one that the user has left there and that was edited since.
+///
+/// The app must not show the pages of a document that is `damaged`: it can be one that has ended the app each
+/// time when PDFKit or ImageIO opened it.
 public enum ReviewReason: Codable, Hashable, Sendable {
     case needsConfirmation, noFolderFits, tooLittleText, dateMissing, dateInFuture, dateNotInText
     case senderMissing, senderNotInText, yearMissing, yearNotInText

@@ -22,6 +22,20 @@ import Testing
     #expect(try library.store.countAttempt(for: id) == 1)
 }
 
+@Test func countsHowOftenAFileWasOpened() throws {
+    let library = try TestLibrary(), store = library.store, url = try library.addFile("_Inbox/a.pdf", "1")
+    let file = try #require(try library.files.entry(at: url))
+    #expect(try store.openings(of: file) == 0 && store.countOpening(of: file) == 1)
+    #expect(try library.reopenedStore().countOpening(of: file) == 2 && store.openings(of: file) == 2)
+    let other = try #require(try library.files.entry(at: try library.addFile("_Inbox/b.pdf", "1")))
+    #expect(try store.openings(of: other) == 0)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: 5)], ofItemAtPath: url.path(percentEncoded: false))
+    let edited = try #require(try library.files.entry(at: url))
+    #expect(try store.openings(of: edited) == 0 && store.countOpening(of: edited) == 1)
+    try store.forgetOpenings(of: edited)
+    #expect(try store.openings(of: edited) == 0)
+}
+
 /// Also if the document leaves `pending` through the journal.
 @Test func forgetsAttemptsWhenADocumentIsFiled() async throws {
     let library = try TestLibrary(), id = try await library.addDocument(state: .pending)

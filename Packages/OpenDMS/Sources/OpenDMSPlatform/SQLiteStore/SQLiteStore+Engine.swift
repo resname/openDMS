@@ -27,6 +27,29 @@ extension SQLiteStore {
         }
     }
 
+    public func countOpening(of file: FileEntry) throws -> Int {
+        try write { db in
+            let count = try Self.openings(of: file, db) + 1
+            try Self.insert(into: "opening", [
+                "file_id": Int64(bitPattern: file.fileID), "size": file.size,
+                "modified": file.modified.timeIntervalSinceReferenceDate, "count": count,
+            ], db, orElse: "ON CONFLICT DO UPDATE SET size = excluded.size, modified = excluded.modified, count = excluded.count")
+            return count
+        }
+    }
+
+    public func openings(of file: FileEntry) throws -> Int { try read { try Self.openings(of: file, $0) } }
+
+    public func forgetOpenings(of file: FileEntry) throws {
+        try write { try $0.execute(sql: "DELETE FROM opening WHERE file_id = ?", arguments: [Int64(bitPattern: file.fileID)]) }
+    }
+
+    private static func openings(of file: FileEntry, _ db: Database) throws -> Int {
+        try Int.fetchOne(
+            db, sql: "SELECT count FROM opening WHERE file_id = ? AND size = ? AND modified = ?",
+            arguments: [Int64(bitPattern: file.fileID), file.size, file.modified.timeIntervalSinceReferenceDate]) ?? 0
+    }
+
     public func noteMoves(_ entries: [JournalID]) throws {
         try write { db in
             for id in entries {

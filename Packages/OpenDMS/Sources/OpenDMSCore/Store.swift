@@ -95,6 +95,15 @@ public protocol Store: Sendable {
     /// has changed. Does nothing if nothing was counted.
     func setAttempts(_ count: Int, for id: DocumentID) throws
 
+    /// To be called before the content of a file is parsed for the first time, when it is no document yet.
+    /// Another version of the file counts from the beginning.
+    ///
+    /// - Returns: How often it has begun without an end, this time included.
+    func countOpening(of file: FileEntry) throws -> Int
+    func openings(of file: FileEntry) throws -> Int
+    /// To be called at the end, whatever came out.
+    func forgetOpenings(of file: FileEntry) throws
+
     /// Remembers moves that the user has to hear about if they did not happen. To be called before
     /// `Recovery` closes their entries, so that nothing is missed if the app ends in between.
     func noteMoves(_ entries: [JournalID]) throws

@@ -368,6 +368,9 @@ struct PoweredStore: Store {
     func countAttempt(for id: DocumentID) throws -> Int { try power.use(); return try base.countAttempt(for: id) }
     func attempts(for id: DocumentID) throws -> Int { try power.use(); return try base.attempts(for: id) }
     func setAttempts(_ count: Int, for id: DocumentID) throws { try power.use(); try base.setAttempts(count, for: id) }
+    func countOpening(of file: FileEntry) throws -> Int { try power.use(); return try base.countOpening(of: file) }
+    func openings(of file: FileEntry) throws -> Int { try power.use(); return try base.openings(of: file) }
+    func forgetOpenings(of file: FileEntry) throws { try power.use(); try base.forgetOpenings(of: file) }
     func noteMoves(_ entries: [JournalID]) throws { try power.use(); try base.noteMoves(entries) }
     func notedMoves() throws -> [JournalEntry] { try power.use(); return try base.notedMoves() }
     func forgetMoves(_ entries: [JournalID]) throws { try power.use(); try base.forgetMoves(entries) }

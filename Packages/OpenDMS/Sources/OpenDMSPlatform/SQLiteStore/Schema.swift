@@ -17,6 +17,7 @@ enum Schema {
         // Depends only on v1, so it can come before or after any other.
         migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
         migrator.registerMigration("engine") { try $0.execute(sql: engine) }
+        migrator.registerMigration("opening") { try $0.execute(sql: opening) }
         return migrator
     }
 
@@ -168,6 +169,16 @@ enum Schema {
             file_id INTEGER NOT NULL,
             cause TEXT NOT NULL,
             since REAL NOT NULL
+        );
+        """
+
+    private static let opening = """
+        -- How often a parser got this version of a file without coming to an end.
+        CREATE TABLE opening (
+            file_id INTEGER PRIMARY KEY,
+            size INTEGER NOT NULL,
+            modified REAL NOT NULL,
+            count INTEGER NOT NULL
         );
         """
 }

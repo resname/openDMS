@@ -41,7 +41,7 @@ private final class Inbox: ReadabilityProbe {
         state.withLock { if opens { $0.unopenable.remove(name) } else { $0.unopenable.insert(name) } }
     }
 
-    func opens(_ url: URL, as kind: FileKind) async throws -> Bool {
+    func opens(_ url: URL, as kind: FileKind, beforeParsing: @Sendable () throws -> Void) async throws -> Bool {
         state.withLock { $0.opened.append(url.lastPathComponent) }
         try await whileOpening(self)
         return state.withLock { !$0.unopenable.contains(url.lastPathComponent) }

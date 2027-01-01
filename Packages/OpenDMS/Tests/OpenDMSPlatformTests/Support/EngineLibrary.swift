@@ -87,9 +87,18 @@ final class ModelStub: DocumentClassifier {
 
 /// Every file is a valid document, unless its content says something else.
 struct PlainTextProbe: ReadabilityProbe {
-    func opens(_ url: URL, as kind: FileKind) async throws -> Bool {
-        try String(contentsOf: url, encoding: .utf8) != "damaged"
+    var parse: @Sendable (_ name: String) throws -> Void = { _ in }
+
+    func opens(_ url: URL, as kind: FileKind, beforeParsing: @Sendable () throws -> Void) async throws -> Bool {
+        let text = try String(contentsOf: url, encoding: .utf8)
+        try beforeParsing()
+        try parse(url.lastPathComponent)
+        return text != "damaged"
     }
+}
+
+extension ReadabilityProbe {
+    func opens(_ url: URL, as kind: FileKind) async throws -> Bool { try await opens(url, as: kind) {} }
 }
 
 /// Triggers a scan when the test says so.
@@ -134,12 +143,10 @@ final class EngineScene: Sendable {
     let library: TestLibrary, engine: Engine, time: TestTime
     private let filer: Filer
 
-    init(_ library: TestLibrary, _ parts: EngineParts, _ time: TestTime) {
+    init(_ library: TestLibrary, _ parts: EngineParts, _ time: TestTime, priority: TaskPriority = .medium) {
         (self.library, self.time, filer) = (library, time, parts.filer)
         // Its patience is real time. On a busy Mac, a file would have to wait for the next scan.
-        engine = Engine(parts, scanner: InboxScanner(
-            files: parts.files, probe: parts.probe, clock: parts.now, uptime: parts.uptime, patience: .seconds(60)),
-            priority: .medium)
+        engine = Engine(parts, scanner: InboxScanner(parts, patience: .seconds(60)), priority: priority)
     }
 
     /// Returns when the engine has nothing to do until the time moves or something happens.
@@ -147,8 +154,9 @@ final class EngineScene: Sendable {
         // Long, because all tests share this Mac. What it waits for takes milliseconds.
         let end = ContinuousClock.now + .seconds(120)
         while ContinuousClock.now < end {
-            // Every alarm sleeps, so none of them is about to ring.
-            if await engine.isResting, await engine.numberOfAlarms == time.clock.sleepers { return }
+            // Every alarm sleeps, so none of them is about to ring. One that rings between two questions to
+            // the engine would be missed.
+            if let alarms = await engine.alarmsAtRest, alarms == time.clock.sleepers { return }
             try await Task.sleep(for: .milliseconds(5))
         }
         let state = await (engine.currentStatus, engine.isResting, engine.numberOfAlarms, time.clock.sleepers)

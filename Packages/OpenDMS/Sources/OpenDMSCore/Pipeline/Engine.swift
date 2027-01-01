@@ -48,7 +48,7 @@ public actor Engine {
     private(set) var currentStatus = EngineStatus.idle
 
     public init(_ parts: EngineParts) {
-        self.init(parts, scanner: InboxScanner(files: parts.files, probe: parts.probe, clock: parts.now, uptime: parts.uptime))
+        self.init(parts, scanner: InboxScanner(parts))
     }
 
     /// - Parameter priority: Of all work. Only tests use another one than `utility`: they share the
@@ -179,6 +179,8 @@ public actor Engine {
 
     /// True while nothing happens until an alarm rings or something else calls `wakeUp`.
     var isResting: Bool { news != nil || loop == nil }
+    /// The number of alarms if it rests, in one step.
+    var alarmsAtRest: Int? { isResting ? alarms.count : nil }
     var isStopping: Bool { loop?.isCancelled == true }
     var numberOfAlarms: Int { alarms.count }
 

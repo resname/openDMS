@@ -367,6 +367,7 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 | `decision` | What the user confirmed or changed |
 | `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
 | `attempt` | How often the work on a waiting document has begun. Written before the work, so that it also counts if the work ended the app |
+| `opening` | How often PDFKit or ImageIO got this version of a file without coming to an end. Written before that, because such a file is no document yet, and deleted when it is open |
 | `noted_move` | Interrupted moves of which the user has to hear if they did not happen. A row disappears when that is settled or read |
 | `waiting_file` | Files in the inbox that are not ready, why, and since when |
 | `finished_move` | The moves that have to be checked after the next restart of the Mac, with the boot session in which they were finished. A row disappears with its check |
@@ -421,6 +422,7 @@ Principle: when in doubt, leave the file where it is and say so.
 | Reading a document takes more than 2 minutes per page or 30 minutes, or an answer more than 10 minutes | Cancel the work, which counts as an attempt: try again after 1 and 5 minutes, then review. The time in which the Mac sleeps does not count |
 | The system or the model ignores that the work was cancelled | Say so. Other documents go on if only one text recognition is stuck. They wait if the model or a second recognition is stuck. Only a new start of the app helps |
 | A document ends the app or the model three times | Review. It is not read again unless it changes |
+| A file ends the app three times when it is opened for the first time | Review as damaged. It is not opened again unless it changes, also not for the preview |
 | The Mac has too little memory | Unload the model and wait 5 minutes |
 | HTTP model not reachable | Files wait. Retry after 1, 5 and 30 minutes, then hourly |
 | Target folder missing | Stop filing into it, ask in settings |

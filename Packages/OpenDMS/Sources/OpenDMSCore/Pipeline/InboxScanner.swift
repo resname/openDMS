@@ -7,7 +7,10 @@ public protocol ReadabilityProbe: Sendable {
     /// the file.
     ///
     /// Throws if nobody can say it now, for example because another app keeps the file.
-    func opens(_ url: URL, as kind: FileKind) async throws -> Bool
+    ///
+    /// - Parameter beforeParsing: To be called when the content was read, before code gets it that a broken
+    ///   file could crash. If it throws, this does as well.
+    func opens(_ url: URL, as kind: FileKind, beforeParsing: @Sendable () throws -> Void) async throws -> Bool
 }
 
 /// What is in the inbox. Subfolders, hidden files and `.icloud` files are left out.
@@ -112,6 +115,11 @@ public actor InboxScanner {
         self.clock = clock
         self.uptime = uptime
         self.patience = patience
+    }
+
+    init(_ parts: EngineParts, patience: Duration = .seconds(2)) {
+        let probe = CarefulProbe(base: parts.probe, files: parts.files, store: parts.store)
+        self.init(files: parts.files, probe: probe, clock: parts.now, uptime: parts.uptime, patience: patience)
     }
 
     /// Throws `FileStoreError` if the inbox itself cannot be listed. With `.notLocal`, the
@@ -246,7 +254,7 @@ public actor InboxScanner {
         probing.insert(url)
         observations[url]?.lastAttempt = uptime()
         let attempt = Task {
-            let opens = try? await probe.opens(url, as: kind)
+            let opens = try? await probe.opens(url, as: kind) {}
             probing.remove(url)
             if let opens, !Task.isCancelled { remember(opens, url, seen) }
             end.finish()

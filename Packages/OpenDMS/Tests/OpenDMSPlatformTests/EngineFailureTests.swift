@@ -377,6 +377,53 @@ private struct Unknown: Error, CustomStringConvertible { let description = "Must
     #expect(recognizer.names == ["b.pdf"])
 }
 
+/// The scanner opens a file before it is a document, and a broken PDF can crash the system's parser.
+@Test func doesNotCrashForEverWithOneFile() async throws {
+    let library = try TestLibrary(), time = TestTime(), file = try library.addFile("_Inbox/a.pdf", letter(1))
+    try library.addFile("_Inbox/b.pdf", letter(2))
+    func scene(_ power: Power, _ parse: @escaping @Sendable (String) throws -> Void) -> EngineScene {
+        var parts = library.parts(store: PoweredStore(base: library.store, power: power), time: time)
+        parts.probe = PlainTextProbe(parse: parse)
+        return EngineScene(library, parts, time)
+    }
+    for _ in 1...3 {
+        let power = Power(), scene = scene(power) { if $0 == "a.pdf" { power.cut(); throw Power.Cut() } }
+        try await scene.start()
+        try await scene.advance(by: 5)
+        #expect(!power.isOn)
+        await scene.engine.stop()
+    }
+    let parsed = Mutex<[String]>([]), last = scene(Power()) { name in parsed.withLock { $0.append(name) } }
+    try await last.start()
+    for _ in 1...3 { try await last.advance(by: 5 * 60) }
+    #expect(parsed.withLock { $0 } == ["b.pdf"])
+    #expect(try last.document("a.pdf").reasons == [.damaged] && last.document("b.pdf").state == .review)
+
+    // Another version is another file.
+    try Data(letter(33).utf8).write(to: file)
+    try await last.look()
+    #expect(parsed.withLock { $0 } == ["b.pdf", "a.pdf"])
+    #expect(try last.document("a.pdf").reasons == [.firstOfItsKind])
+}
+
+@Test func forgetsCrashesOnlyAfterAnOpening() async throws {
+    struct Held: ReadabilityProbe {
+        func opens(_ url: URL, as kind: FileKind, beforeParsing: @Sendable () throws -> Void) async throws -> Bool {
+            throw FileStoreError.notLocal
+        }
+    }
+    let library = try TestLibrary(), url = try library.addFile("_Inbox/a.pdf", letter())
+    let file = try #require(try library.files.entry(at: url))
+    for _ in 1...2 { _ = try library.store.countOpening(of: file) }
+    let held = CarefulProbe(base: Held(), files: library.files, store: library.store)
+    await #expect(throws: FileStoreError.notLocal) { try await held.opens(url, as: .pdf) }
+    #expect(try library.store.openings(of: file) == 2)
+    let store = library.store
+    let probe = CarefulProbe(base: PlainTextProbe { _ in try #expect(store.openings(of: file) == 3) }, files: library.files, store: store)
+    #expect(try await probe.opens(url, as: .pdf))
+    #expect(try store.openings(of: file) == 0)
+}
+
 // MARK: Errors at every call
 
 private enum Break: CaseIterable, Sendable {
