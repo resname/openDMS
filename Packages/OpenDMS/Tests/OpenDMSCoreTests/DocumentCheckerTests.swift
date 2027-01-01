@@ -81,14 +81,14 @@ func aDocumentFromTodayIsNotInTheFuture(now: String) throws {
 }
 
 @Test(arguments: [
-    "Personalabteilung", "Apotheke", "Der Bürgermeister", "Freie Tankstelle", "Head of People", "Die Geschäftsführung",
+    "Personalabteilung", "Apotheke", "Der Bürgermeister", "Freie Tankstelle", "Head of People", "Die Geschäftsführung", "Der Markt", "HR-Department",
     "Abteilung Buchhaltung", "Praxis", "KUNDENSERVICE",
 ])
 func doubtsASenderWithoutAName(sender: String) {
     #expect(reasons(input(sender: sender, text: letter + "\n" + sender)) == [.senderDoubtful])
 }
 
-@Test(arguments: ["Finanzamt", "Finanzamt Bonn", "Muster Apotheke", "Praxis Dr. Muster", "Stadt Köln", "Birnbaum", "Deutsche Bank", "Bau + Garten Müller"])
+@Test(arguments: ["Finanzamt", "Finanzamt Bonn", "Muster Apotheke", "Markt-Apotheke", "Stadt-Sparkasse", "Markt Apotheke", "Praxis Dr. Muster", "Stadt Köln", "Birnbaum", "Deutsche Bank", "Bau + Garten Müller"])
 func trustsASenderWithAName(sender: String) {
     #expect(reasons(input(sender: sender, text: letter + "\n" + sender)) == [])
 }

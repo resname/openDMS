@@ -80,21 +80,27 @@ public struct DocumentChecker: Sendable {
         else { return [.senderMissing] }
         if !SenderMatcher.occurs(sender, in: input.text, similarity: thresholds.senderSimilarity) { return [.senderNotInText] }
         let words = SenderMatcher.normalize(sender).split(separator: " ").map(String.init)
-        return Self.generalWords.isSuperset(of: words) ? [.senderDoubtful] : []
+        let trades = words.filter(Self.trades.contains)
+        // Two trades are a name: `Markt-Apotheke`, `Stadt-Sparkasse`.
+        let isGeneral = trades.count < 2 && words.allSatisfy { Self.trades.contains($0) || Self.departments.contains($0) }
+        return isGeneral ? [.senderDoubtful] : []
     }
 
-    /// Words for departments, offices and trades. Alone they do not say who wrote, and every other
-    /// pharmacy would have the same name. Offices are missing here: a household has one `Finanzamt`.
-    private static let generalWords: Set = [
+    /// General words for who wrote. Alone they do not say a name, and every other pharmacy would
+    /// have the same one. Offices are missing here: a household has one `Finanzamt`.
+    private static let trades: Set = [
+        "apotheke", "praxis", "arztpraxis", "zahnarztpraxis", "klinik", "krankenhaus", "labor", "tankstelle", "werkstatt",
+        "autohaus", "supermarkt", "baumarkt", "markt", "restaurant", "hotel", "bank", "sparkasse", "versicherung",
+        "krankenkasse", "verein", "schule", "kita", "stadt", "gemeinde",
+    ]
+
+    private static let departments: Set = [
         "der", "die", "das", "ihr", "ihre", "eure", "fur", "und", "of", "the", "freie", "abteilung", "referat", "sachgebiet", "team",
         "leitung", "geschaftsfuhrung", "geschaftsfuhrer", "vorstand", "verwaltung", "hausverwaltung", "immobilienverwaltung",
         "personalabteilung", "personalwesen", "personal", "buchhaltung", "rechnungsstelle", "kundenservice", "kundendienst",
-        "schadenabteilung", "vertrieb", "burgermeister", "burgermeisterin", "oberburgermeister", "stadtverwaltung",
-        "apotheke", "praxis", "arztpraxis",
-        "zahnarztpraxis", "klinik", "krankenhaus", "labor", "arzt", "arztin", "oberarzt", "oberarztin", "tankstelle", "werkstatt",
-        "autohaus", "supermarkt", "baumarkt", "markt", "filiale", "restaurant", "hotel", "bank", "sparkasse", "versicherung",
-        "krankenkasse", "verein", "schule", "kita", "vermieter", "vermieterin", "handler", "verkaufer", "arbeitgeber", "absender",
-        "stadt", "gemeinde", "head", "people", "department", "hr", "human", "resources", "customer", "service", "accounts",
+        "schadenabteilung", "vertrieb", "filiale", "burgermeister", "burgermeisterin", "oberburgermeister", "stadtverwaltung",
+        "arzt", "arztin", "oberarzt", "oberarztin", "vermieter", "vermieterin", "handler", "verkaufer", "arbeitgeber",
+        "absender", "head", "people", "department", "hr", "human", "resources", "customer", "service", "accounts",
         "management", "office", "manager",
     ]
 
