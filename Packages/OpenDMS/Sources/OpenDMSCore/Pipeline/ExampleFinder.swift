@@ -61,13 +61,16 @@ public struct ExampleFinder: Sendable {
 
 extension [ConfirmedFiling] {
     /// Where the user filed documents of this sender and type, one entry per document, newest first.
-    /// For `AnalysisContext.sameSenderAndType`.
+    /// For `AnalysisContext.sameSenderAndType`. It can decide that a document is filed without the
+    /// user, so only names that certainly mean the same sender count: `SenderMatcher.filingKey`.
     public func folders(sender: String, type: String) -> [FolderID] {
         let type = Self.comparable(type)
-        guard !type.isEmpty else { return [] }
-        return filter(by: \.documentType) { Self.comparable($0) == type }.of(sender).map(\.folderID)
+        guard !type.isEmpty, let key = SenderMatcher.filingKey(sender) else { return [] }
+        return filter(by: \.documentType) { Self.comparable($0) == type }
+            .filter(by: \.sender) { $0.flatMap(SenderMatcher.filingKey) == key }.map(\.folderID)
     }
 
+    /// Also with misreadings, because the model only sees them as examples.
     fileprivate func of(_ sender: String) -> [ConfirmedFiling] {
         filter(by: \.sender) { $0.map { SenderMatcher.same($0, sender) } ?? false }
     }

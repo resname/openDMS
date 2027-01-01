@@ -247,6 +247,7 @@ public final class SQLiteStore: Store {
                 "metadata": try JSON.text(decision.metadata), "folder_correct": decision.folderCorrect,
                 "date_correct": decision.dateCorrect, "sender_correct": decision.senderCorrect,
                 "decided_at": decision.decidedAt.timeIntervalSinceReferenceDate, "is_active": decision.isActive,
+                "after_sequence": try Int64.fetchOne(db, sql: "SELECT max(sequence) FROM journal") ?? 0,
             ], db)
         }
     }
@@ -254,14 +255,26 @@ public final class SQLiteStore: Store {
     /// The numbers of the decisions that count, see `Decision.isActive`. Found out when reading,
     /// so that nothing that moves a document has to think of it: undo, recovery after a crash, or the
     /// check after a restart.
+    ///
+    /// The journal says what came after a decision, because the clock of the Mac can change. `move` is
+    /// what the user did with a decision: after it and before the next one.
     private static let counting = """
-        SELECT max(decision.number) FROM decision JOIN document ON document.id = decision.document_id
-        WHERE decision.is_active AND document.state IN ('filed', 'missing')
-            AND document.location_kind = 'folder' AND document.location_folder_id = decision.folder_id
+        SELECT decision.number FROM document JOIN decision ON decision.number = (
+            SELECT max(latest.number) FROM decision AS latest
+            WHERE latest.document_id = document.id AND latest.is_active AND NOT EXISTS (
+                SELECT 1 FROM journal AS move JOIN journal AS undo
+                    ON undo.document_id = move.document_id AND undo.undoes = move.id AND undo.state = 'done'
+                WHERE move.document_id = latest.document_id AND move.sequence > latest.after_sequence
+                    AND move.state = 'done' AND move.cause = 'user' AND move.target_folder_id = latest.folder_id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM decision AS next WHERE next.document_id = latest.document_id
+                            AND next.number > latest.number AND next.after_sequence < move.sequence)))
+        WHERE document.state = 'filed' AND document.location_kind = 'folder'
+            AND document.location_folder_id = decision.folder_id
             AND NOT EXISTS (
-                SELECT 1 FROM journal WHERE journal.document_id = document.id AND journal.cause = 'automatic'
-                    AND journal.state = 'done' AND journal.created_at > decision.decided_at)
-        GROUP BY decision.document_id
+                SELECT 1 FROM journal WHERE journal.document_id = document.id AND (
+                    journal.state = 'planned'
+                    OR journal.state = 'done' AND journal.cause = 'automatic' AND journal.sequence > decision.after_sequence))
         """
 
     public func decisions() throws -> [Decision] {

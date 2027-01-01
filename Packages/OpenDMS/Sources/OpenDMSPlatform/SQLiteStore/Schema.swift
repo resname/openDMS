@@ -126,11 +126,14 @@ enum Schema {
         );
         """
 
-    /// Fills the search index, which nothing used before. Prefixes get an index of their own,
+    /// Fills the search index and prepares the table of decisions, which nothing used before. Prefixes get an index of their own,
     /// because every search looks for them.
     ///
     /// `document_content` is what belongs into the index, so that there is only one rule for it.
     private static let v3 = """
+        -- The newest journal entry when it was saved. Nothing saved a decision before this version.
+        ALTER TABLE decision ADD COLUMN after_sequence INTEGER NOT NULL DEFAULT 0;
+
         DROP TABLE document_search;
         CREATE VIRTUAL TABLE document_search USING fts5 (
             text, title, sender, type, tags, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3'

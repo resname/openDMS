@@ -56,8 +56,9 @@ public protocol Store: Sendable {
     func save(_ suggestion: StoredSuggestion) throws
     func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion?
 
-    /// Keeps earlier decisions about the same document, because an undo can bring one back. Can be
-    /// called before the move: a decision counts only while the document is where it says.
+    /// Keeps earlier decisions about the same document, because an undo can bring one back. To be
+    /// called before the move that carries it out: a decision counts only when the document is where
+    /// it says, and the store finds its move among the later ones.
     func save(_ decision: Decision) throws
     /// Oldest first, also those that do not count.
     func decisions() throws -> [Decision]
@@ -111,9 +112,12 @@ public struct Decision: Codable, Equatable, Sendable {
     /// Whether the suggestion was right without a correction.
     public let folderCorrect, dateCorrect, senderCorrect: Bool
     public let decidedAt: Date
-    /// Whether it counts. When reading, the store finds out: it is the newest decision for the
-    /// folder in which the document is filed now, and the document was not filed automatically since.
-    /// So an undone filing does not count, and after an undone correction the decision before it does.
+    /// Whether it counts. When reading, the store finds out: it is the newest decision about the
+    /// document whose move was not undone, the document is filed in its folder, no move is open, and
+    /// the document was not filed automatically since.
+    ///
+    /// So after an undone correction the decision before it counts again, but not after one that
+    /// failed: the user still thinks that the old folder is wrong.
     public var isActive: Bool
 
     public init(

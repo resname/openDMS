@@ -24,10 +24,11 @@ private struct Desk {
         _ = try await library.services().filer.move(id, to: folder.id, subfolder: nil, name: "\(id.rawValue).pdf", kind: kind, trigger: .user)
     }
 
-    func decide(_ id: DocumentID, _ folder: Folder, _ metadata: DocumentMetadata) throws {
+    /// The clock of the Mac can be changed at any time, so it must not matter.
+    func decide(_ id: DocumentID, _ folder: Folder, _ metadata: DocumentMetadata, at date: Date = .distantPast) throws {
         try store.save(Decision(
             documentID: id, folderID: folder.id, metadata: metadata, folderCorrect: true, dateCorrect: true,
-            senderCorrect: true, decidedAt: library.tick()))
+            senderCorrect: true, decidedAt: date))
     }
 
     func scan(_ text: String = "") async throws -> DocumentID {
@@ -137,7 +138,7 @@ private struct Desk {
 
     // The user confirmed a filing that failed, and the app filed the document later by itself.
     let failed = try await desk.scan()
-    try desk.decide(failed, a, metadata("Amt", "Brief", "Titel"))
+    try desk.decide(failed, a, metadata("Amt", "Brief", "Titel"), at: .distantFuture)
     #expect(try desk.store.confirmedFilings().isEmpty)
     try await fileAutomatically(failed)
     #expect(try desk.store.confirmedFilings().isEmpty)
@@ -160,11 +161,80 @@ private struct Desk {
     #expect(try store.confirmedFilings().isEmpty && store.decisions().map(\.isActive) == [false])
 }
 
+/// The user said that the first folder was wrong. That stays true if the file could not be moved.
+@Test func aReplacedDecisionDoesNotComeBackIfTheCorrectionFails() async throws {
+    let desk = Desk(), library = desk.library, id = try await desk.file("Amt", "Brief", "Alt", in: library.a)
+    let new = metadata("Amt", "Brief", "Neu"), name = "\(id.rawValue).pdf"
+    func expectNothing(_ comment: Comment) throws {
+        #expect(try desk.store.confirmedFilings().isEmpty, comment)
+        #expect(try desk.store.similarFiled(to: "", limit: 9).isEmpty, comment)
+        #expect(try desk.store.decisions().allSatisfy { !$0.isActive }, comment)
+    }
+
+    try library.files.makePlaceholder(library.url.appending(path: "A/\(name)"))
+    await #expect(throws: FilingError.store(.notLocal)) { try await desk.confirm(id, in: library.b, as: new, kind: .correction) }
+    try expectNothing("only in iCloud")
+    library.files.state.withLock { $0.placeholders = [] }
+
+    try desk.decide(id, library.b, new)
+    let interrupted = try library.plan(id, to: .folder(library.b.id, path: name), kind: .correction)
+    try expectNothing("open")
+    #expect(try await library.services().recovery.run() == [.leftInPlace(interrupted.id)])
+    #expect(try desk.store.document(id)?.state == .filed)
+    try expectNothing("interrupted")
+
+    // It counts as soon as the user gets it done.
+    try await desk.confirm(id, in: library.b, as: new, kind: .correction)
+    #expect(try desk.store.confirmedFilings().map(\.title) == ["Neu"])
+
+    // Neither here nor there, and later back at the old place.
+    try desk.decide(id, library.a, metadata("Amt", "Brief", "Wieder"))
+    _ = try library.plan(id, to: .folder(library.a.id, path: name), kind: .correction)
+    let outside = library.root.appending(path: name)
+    try FileManager.default.moveItem(at: library.url.appending(path: "B/\(name)"), to: outside)
+    _ = try await library.services().recovery.run()
+    #expect(try desk.store.document(id)?.state == .missing)
+    try expectNothing("missing")
+    var document = try #require(try desk.store.document(id))
+    document.state = .filed
+    try desk.store.save(document)
+    try expectNothing("back at the old place")
+}
+
+/// A correction that was taken back, and one that failed after it.
+@Test func onlyTheNewestDecisionThatWasNotUndoneCanCount() async throws {
+    let desk = Desk(), a = desk.library.a, b = desk.library.b
+    let id = try await desk.file("Amt", "Brief", "Eins", in: a)
+    try await desk.confirm(id, in: b, as: metadata("Amt", "Brief", "Zwei"), kind: .correction)
+    try await desk.undo(id)
+    #expect(try desk.store.confirmedFilings().map(\.title) == ["Eins"])
+    try desk.decide(id, b, metadata("Amt", "Brief", "Drei"))
+    #expect(try desk.store.confirmedFilings().isEmpty)
+    try await desk.confirm(id, in: b, as: metadata("Amt", "Brief", "Vier"), kind: .correction)
+    #expect(try desk.store.confirmedFilings().map(\.title) == ["Vier"])
+}
+
+/// Nobody knows yet where the document will be.
+@Test func anInterruptedUndoCountsOnlyWhenItIsSettled() async throws {
+    let desk = Desk(), library = desk.library, id = try await desk.file("Amt", "Brief", "Titel", in: library.a)
+    let undo = try library.plan(id, to: .inbox(name: "Scan.pdf"), kind: .undo)
+    #expect(try desk.store.confirmedFilings().isEmpty)
+    #expect(try desk.store.decisions().map(\.isActive) == [false])
+    #expect(try await library.services().recovery.run() == [.leftInPlace(undo.id)])
+    #expect(try desk.store.confirmedFilings().map(\.title) == ["Titel"])
+
+    _ = try library.plan(id, to: .inbox(name: "Scan.pdf"), kind: .undo)
+    try library.moveByHand("A/\(id.rawValue).pdf", to: "_Inbox/Scan.pdf")
+    #expect(try desk.store.confirmedFilings().isEmpty)
+    _ = try await library.services().recovery.run()
+    #expect(try desk.store.document(id)?.state == .review && desk.store.confirmedFilings().isEmpty)
+}
+
 /// For example because another file was found at its place after a crash.
 @Test func aDocumentInReviewDoesNotCount() async throws {
     let desk = Desk(), id = try await desk.file("Amt", "Brief", "Titel", in: desk.library.a)
     var document = try #require(try desk.store.document(id))
-    for (state, count) in [(DocumentState.review, 0), (.missing, 1), (.filed, 1)] {
+    for (state, count) in [(DocumentState.review, 0), (.missing, 0), (.filed, 1)] {
         document.state = state
         try desk.store.save(document)
         #expect(try desk.store.confirmedFilings().count == count, "\(state)")
@@ -210,6 +280,16 @@ private struct Desk {
     #expect(filings.folders(sender: "Musterhaus", type: "Rechnung").isEmpty)
     #expect(filings.folders(sender: "Nordlicht", type: "").isEmpty)
     #expect(filings.folders(sender: "", type: "Rechnung").isEmpty)
+}
+
+/// What decides about filing alone must not take one sender for another.
+@Test(arguments: [("Köhler", "Kohler"), ("Hellermann", "Hallermann"), ("Hellermann", "Kellermann"), ("Finanzamt Köln", "Finanzamt Köin")])
+func neverMergesSendersForAutomaticFiling(sender: String, other: String) throws {
+    let folder = FolderID()
+    let filings = [ConfirmedFiling(documentID: DocumentID(), folderID: folder, sender: other, documentType: "Brief", title: "")]
+    #expect(filings.folders(sender: sender, type: "Brief").isEmpty)
+    #expect(filings.folders(sender: other, type: "Brief") == [folder])
+    #expect(filings.folders(sender: "KOEHLER", type: "Brief").isEmpty)
 }
 
 @Test func keepsSuggestionsAndDecisions() async throws {
