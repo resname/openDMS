@@ -1,5 +1,6 @@
 import Foundation
 @testable import OpenDMSCore
+import Synchronization
 import Testing
 @testable import OpenDMSPlatform
 
@@ -49,21 +50,43 @@ private func file(_ desk: ReviewDesk, _ document: Document) throws -> FileEntry 
 }
 
 /// The engine files a document with the date that belongs to its checksum. So the first comparison notices
-/// an edit that keeps the size, and an edit during the move as well.
-@Test(arguments: [false, true]) func noticesAnEditRightAfterTheFiling(isDuringTheMove: Bool) async throws {
+/// an edit that keeps the size.
+@Test func noticesAnEditRightAfterTheFiling() async throws {
     let library = try TestLibrary()
-    @Sendable func edit(_ file: URL) throws { try Data(letter(7).utf8).write(to: file) }
-    let files = TestFiles(afterMove: { _, target in if isDuringTheMove { try edit(target) } })
     try await library.confirmLetters(2)
-    let scene = library.scene(files: files)
+    let scene = library.scene()
     try library.addFile("_Inbox/Scan 1.pdf", letter())
     try await scene.start()
     try await scene.advance(by: 5)
     let filed = try scene.document("Scan 1.pdf"), desk = ReviewDesk(library)
     #expect(filed.state == .filed && filed.modified != nil)
-    if !isDuringTheMove { try edit(library.url.appending(path: "A/\(letterName)")) }
+    try Data(letter(7).utf8).write(to: library.url.appending(path: "A/\(letterName)"))
     #expect(try await desk.librarian.compare() == ComparisonReport(changed: [filed.id]))
     #expect(try desk.store.text(of: filed.id).isEmpty)
+}
+
+/// The last moment before the move is too late for the engine to ask again. But the text has to be the one of
+/// the file.
+@Test(arguments: [false, true]) func neverKeepsTheTextOfAFileSavedDuringTheFiling(isAfterTheMove: Bool) async throws {
+    let library = try TestLibrary(), desk = ReviewDesk(library), isOn = Mutex(false)
+    @Sendable func save(_ file: URL) throws {
+        if isOn.withLock({ let old = $0; $0 = false; return old }) { try Data(letter(7).utf8).write(to: file) }
+    }
+    let files = TestFiles(
+        beforeMove: { source, _ in if !isAfterTheMove { try save(source) } },
+        afterMove: { _, target in if isAfterTheMove { try save(target) } })
+    try await library.confirmLetters(2)
+    let scene = library.scene(files: files)
+    try library.addFile("_Inbox/Scan 1.pdf", letter())
+    isOn.withLock { $0 = true }
+    try await scene.start()
+    for _ in 1...3 { try await scene.look() }
+    let filed = try scene.document("Scan 1.pdf")
+    #expect(!isOn.withLock { $0 } && filed.state == .filed)
+    #expect(try desk.store.text(of: filed.id).isEmpty)
+    try library.expectConsistentIndex(desk.store, [filed.id])
+    _ = try await desk.librarian.readTexts(after: nil, atMost: 99)
+    #expect(try desk.store.text(of: filed.id).map(\.text) == [letter(7)])
 }
 
 /// The comparison and the review have to agree on where nobody looks for a document.

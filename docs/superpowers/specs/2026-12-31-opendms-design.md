@@ -282,8 +282,8 @@ Review shows the reason in plain words. The thresholds are starting values and a
 
 ### 6.6 Filing
 
-1. Write a journal entry with state `planned`: kind of move (filing, correction, undo), original path, target path, file ID, size and SHA-256.
-2. Inside a coordinated move, rename the file with `renamex_np` and `RENAME_EXCL`. The system then refuses to replace an existing file, with no gap between check and move. If the name is taken, try the next suffix and update the entry first. If the volume does not support the flag, the document goes to review.
+1. Write a journal entry with state `planned`: kind of move (filing, correction, undo), original path, target path, file ID, size and SHA-256. Directly before that, file ID, size and date of the last change must still be those from when the file was read.
+2. Inside a coordinated move, rename the file with `renamex_np` and `RENAME_EXCL`. The system then refuses to replace an existing file, with no gap between check and move. If the name is taken, try the next suffix and update the entry first. If the volume does not support the flag, the document goes to review. Afterwards the file must have the same ID, size and date. If only the date is another one, its content decides. If an app has saved other content in that moment, the check for interrupted moves below takes over its checksum, and the old text is removed and read again.
 3. Put the move on the disk: the file, its old and new folder, and the folders above the new one. **[Call]** If that fails, the move still counts, because the file has moved.
 4. Set the entry to `done` and update the index.
 

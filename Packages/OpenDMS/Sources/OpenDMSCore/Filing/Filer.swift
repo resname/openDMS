@@ -152,6 +152,9 @@ public actor Filer {
             else { throw FilingError.contentChanged }
         }
         try lastCheck()
+        // All of that took time since the file was read.
+        guard let now = try finder.entry(at: source) else { throw FilingError.sourceMissing }
+        guard now.hasVersion(of: file) else { throw FilingError.contentChanged }
 
         let planned = try store.append(JournalEntry(
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
@@ -161,9 +164,8 @@ public actor Filer {
         runningMove = planned
         defer { runningMove = nil }
         fault(.afterPlanned)
-        let (entry, moved) = try await carryOut(planned, from: source, folders)
-        // The date from before, because that is the one of the checksum.
-        return try await completeMove(entry, as: moved, sha256: sha256, modified: file.modified)
+        let (entry, moved) = try await carryOut(planned, from: source, of: file, folders)
+        return try await completeMove(entry, as: moved, sha256: sha256, modified: moved.modified)
     }
 
     /// Closes the entry of a move that happened, and updates the document.
@@ -274,7 +276,7 @@ public actor Filer {
         runningMove = planned
         defer { runningMove = nil }
         fault(.afterPlanned)
-        let (entry, renamed) = try await carryOut(planned, from: item.url, folders)
+        let (entry, renamed) = try await carryOut(planned, from: item.url, of: nil, folders)
         return try await completeRename(entry, as: renamed)
     }
 
@@ -361,8 +363,10 @@ public actor Filer {
 
     /// Moves the item of a planned entry and proves that it arrived. A document gets the
     /// next free name. If it did not move, the entry is closed when this throws.
+    ///
+    /// - Parameter read: The file of a document, as it was when its checksum was computed.
     private func carryOut(
-        _ planned: JournalEntry, from source: URL, _ folders: [Folder]
+        _ planned: JournalEntry, from source: URL, of read: FileEntry?, _ folders: [Folder]
     ) async throws -> (JournalEntry, FileEntry) {
         var entry = planned
         do {
@@ -387,6 +391,12 @@ public actor Filer {
         guard let item = try finder.entry(at: try url(for: entry, folders)), item.fileID == entry.fileID,
               entry.documentID == nil || item.size == entry.size
         else { throw FilingError.fileNotFound }
+        if let read, !item.hasVersion(of: read) {
+            // An app has saved it meanwhile. A move keeps the date. If the content cannot be read now, the
+            // entry stays planned as well, and `Recovery` finds out.
+            guard try await files.sha256(of: item.url) == entry.sha256, try finder.entry(at: item.url) == item
+            else { throw FilingError.fileNotFound }
+        }
         fault(.beforeDone)
         return (entry, item)
     }
@@ -469,6 +479,13 @@ extension Document {
     /// ID of the original stays in the index until the user has confirmed the other one.
     func requireConfirmed(_ file: FileEntry) throws {
         if reasons.contains(.fileReplaced), file.fileID != fileID { throw FilingError.fileNotConfirmed }
+    }
+}
+
+extension FileEntry {
+    /// True if nobody has written into the file in between, wherever it is now.
+    fileprivate func hasVersion(of other: FileEntry) -> Bool {
+        fileID == other.fileID && size == other.size && modified == other.modified
     }
 }
 
