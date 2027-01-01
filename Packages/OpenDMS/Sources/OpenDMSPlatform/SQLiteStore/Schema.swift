@@ -28,6 +28,10 @@ enum Schema {
         migrator.registerMigration("journal-previous-metadata") {
             try $0.execute(sql: "ALTER TABLE journal ADD COLUMN previous_metadata TEXT")
         }
+        // A sequence of the journal. Depends only on v1.
+        migrator.registerMigration("document-file-chosen") {
+            try $0.execute(sql: "ALTER TABLE document ADD COLUMN file_chosen_after INTEGER")
+        }
         return migrator
     }
 

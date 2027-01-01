@@ -20,11 +20,14 @@ public struct Document: Codable, Equatable, Sendable {
     public var folderID: FolderID?
     public var receivedAt: Date
     public var filedAt: Date?
+    /// The last entry of the journal when the user said that the file in the place of this document is the right
+    /// one. Every move until then was about the file before it, see `UndoService.undoableEntry`.
+    public var fileChosenAfter: Int64?
 
     public init(
         id: DocumentID, state: DocumentState, location: Location, originalName: String, fileID: UInt64, size: Int64,
         sha256: String?, modified: Date? = nil, reasons: [ReviewReason], metadata: DocumentMetadata?, folderID: FolderID?,
-        receivedAt: Date, filedAt: Date?
+        receivedAt: Date, filedAt: Date?, fileChosenAfter: Int64? = nil
     ) {
         self.id = id
         self.state = state
@@ -39,5 +42,6 @@ public struct Document: Codable, Equatable, Sendable {
         self.folderID = folderID
         self.receivedAt = receivedAt
         self.filedAt = filedAt
+        self.fileChosenAfter = fileChosenAfter
     }
 }

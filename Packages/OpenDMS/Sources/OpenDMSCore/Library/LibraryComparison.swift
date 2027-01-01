@@ -13,6 +13,18 @@ import Foundation
 /// 6. the ID alone, if nothing speaks against it: the file was edited and moved
 ///
 /// If two files could be the document, or two documents have a claim to one file, nothing changes.
+extension Document {
+    /// For one in the library that was missing or had another file in its place. Everything else stays as it is.
+    mutating func fileIsFound(since before: Document, _ clock: () -> Date) {
+        guard before.state == .missing || before.reasons.contains(.fileReplaced) else { return }
+        // What was open about it in the inbox does not matter in the library.
+        let lasting: [ReviewReason] = [.foundAtOldPlace, .bothCopiesFound, .moveFailed, .exclusiveMoveUnsupported]
+        reasons = before.location.isInInbox ? [] : before.reasons.filter(lasting.contains)
+        state = reasons.isEmpty ? .filed : .review
+        if filedAt == nil { filedAt = clock() }
+    }
+}
+
 struct LibraryComparison {
     private typealias File = LibraryFiles.File
 
@@ -417,13 +429,7 @@ struct LibraryComparison {
             found.sha256 = sha256
             found.modified = sha256 == nil ? nil : file.entry.modified
         }
-        if document.state == .missing || document.reasons.contains(.fileReplaced) {
-            // What was open about it in the inbox does not matter in the library.
-            let lasting: [ReviewReason] = [.foundAtOldPlace, .bothCopiesFound, .moveFailed, .exclusiveMoveUnsupported]
-            found.reasons = document.location.isInInbox ? [] : document.reasons.filter(lasting.contains)
-            found.state = found.reasons.isEmpty ? .filed : .review
-            if found.filedAt == nil { found.filedAt = clock() }
-        }
+        found.fileIsFound(since: document, clock)
         guard found != document else { return }
         let isChanged = found.size != document.size || found.sha256 != document.sha256
         guard try await save(found, insteadOf: document, file, forgetsText: isChanged) else {

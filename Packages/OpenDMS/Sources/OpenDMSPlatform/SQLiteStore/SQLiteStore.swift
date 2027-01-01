@@ -152,7 +152,8 @@ public final class SQLiteStore: Store {
                 reasons: try row.json("reasons"), metadata: try row.metadata(),
                 folderID: try row.optional("chosen_folder_id").map(FolderID.init(rawValue:)),
                 receivedAt: Date(timeIntervalSinceReferenceDate: try row.value("received_at")),
-                filedAt: try row.optional("filed_at").map(Date.init(timeIntervalSinceReferenceDate:)))
+                filedAt: try row.optional("filed_at").map(Date.init(timeIntervalSinceReferenceDate:)),
+                fileChosenAfter: try row.optional("file_chosen_after"))
         }
     }
 
@@ -166,7 +167,7 @@ public final class SQLiteStore: Store {
             "date": metadata?.date?.iso, "reference_year": metadata?.referenceYear, "title": metadata?.title,
             "tags": try metadata.map { try JSON.text($0.tags) }, "chosen_folder_id": document.folderID?.rawValue.uuidString,
             "received_at": document.receivedAt.timeIntervalSinceReferenceDate,
-            "filed_at": document.filedAt?.timeIntervalSinceReferenceDate,
+            "filed_at": document.filedAt?.timeIntervalSinceReferenceDate, "file_chosen_after": document.fileChosenAfter,
         ]
         values.merge(columns(for: document.location, "location")) { $1 }
         // Indexing a long text again takes time, and most changes are about the place.

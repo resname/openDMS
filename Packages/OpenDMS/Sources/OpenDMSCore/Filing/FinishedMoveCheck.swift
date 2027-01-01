@@ -172,7 +172,10 @@ struct FinishedMoveCheck: Sendable {
     private func checkDocument(
         _ moves: [JournalEntry], _ renames: [JournalEntry], _ outcomes: inout [RecoveryOutcome]
     ) async throws -> Finding {
-        guard let id = moves[0].documentID, let location = try store.document(id)?.location else { return .unclear }
+        guard let id = moves[0].documentID, let document = try store.document(id) else { return .unclear }
+        // These were about the file before, which is not the one of the document anymore, wherever it is.
+        if let chosen = document.fileChosenAfter, chosen >= moves[0].sequence { return .atNewPlace }
+        let location = document.location
         // Until that is settled, nobody knows where the document should be.
         try await filer.requireNothingUnfinished(for: id)
         // A later move started where these ended.

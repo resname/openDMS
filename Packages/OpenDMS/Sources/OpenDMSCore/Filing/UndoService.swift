@@ -16,10 +16,15 @@ public struct UndoService: Sendable {
         finder = FileFinder(files: files, store: store, roots: roots)
     }
 
-    /// The newest move of the document that was not taken back yet.
+    /// The newest move of the document that was not taken back yet. `nil` as well if that was about another file,
+    /// before the user chose the one that the document has now.
     public func undoableEntry(for document: DocumentID) throws -> JournalEntry? {
         var finder = UndoableEntryFinder()
-        return try store.journal(for: document).first { finder.isUndoable($0) }
+        guard let entry = try store.journal(for: document).first(where: { finder.isUndoable($0) }),
+              let document = try store.document(document)
+        else { return nil }
+        let isOfThisFile = entry.fileID == document.fileID || (entry.sha256 != nil && entry.sha256 == document.sha256)
+        return entry.sequence > document.fileChosenAfter ?? 0 || isOfThisFile ? entry : nil
     }
 
     /// Returns the file to the folder and name it had directly before that move, with a

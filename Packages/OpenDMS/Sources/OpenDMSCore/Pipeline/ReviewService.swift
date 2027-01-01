@@ -28,6 +28,11 @@ public enum ReviewError: Error, Equatable {
     case folderNameInvalid
     /// The document is not in the inbox, so it can neither stay there nor be processed.
     case notInInbox
+    /// The document is in the inbox, where `ReviewService.confirm` decides about its file.
+    case notInLibrary
+    /// The file in the place of the document is the one of this other document, or that one has the same place.
+    /// Two documents never have one file. Nothing was changed.
+    case fileBelongsTo(DocumentID)
 }
 
 /// Carries out what the user decides about a document. The user always wins, whatever the checks say.
@@ -112,6 +117,110 @@ public struct ReviewService: Sendable {
             try store.save(document)
             try store.setAttempts(0, for: id)
         }
+    }
+
+    // MARK: The right file
+
+    /// What to show if nobody but the user can say whose file is in the place of a document: for one of the
+    /// `Engine.uncheckedDocuments`, and if `FilingError.fileOfAnotherDocument` comes again after a comparison.
+    ///
+    /// - Throws: `FilingError.sourceMissing` if there is no file, `.contentChanged` if it changes at this moment,
+    ///   `.store(.notLocal)` if it has to be downloaded first, which this asks for. `ReviewError.notInLibrary`, or
+    ///   an error of the store.
+    public func fileInPlace(of id: DocumentID) async throws -> FileInPlace {
+        do {
+            guard let document = try store.document(id) else { throw FilingError.sourceMissing }
+            let (url, file) = try fileInPlace(of: document)
+            try await filer.requireLocal(file)
+            let sha256 = try await files.sha256(of: url)
+            guard try finder.entry(at: url) == file else { throw FilingError.contentChanged }
+            return FileInPlace(
+                documentID: id, path: RelativePath(of: document.location, folders: try store.folders())?.text ?? "",
+                sameContentAs: try store.documents(sha256: sha256).map(\.id).filter { $0 != id }, file: file, sha256: sha256)
+        } catch let error as FileStoreError {
+            throw Task.isCancelled ? CancellationError() : FilingError.store(error) as any Error
+        }
+    }
+
+    /// The user says: this is the right file. Changes only the index, never a file: the document has this file and
+    /// this content from now on, and its text is read again. Earlier moves were about another file, so they cannot
+    /// be undone anymore, unless it is the same content.
+    ///
+    /// - Parameter shown: What the user has seen.
+    /// - Throws: Nothing was changed then.
+    ///   - `FilingError.contentChanged` or `.sourceMissing` if it is another file or content by now, or none. Show
+    ///     it again.
+    ///   - `.unfinished` if a move that is not settled yet can be about this file or this place.
+    ///   - `.fileOfAnotherDocument` if the file can be the one of a document that is without its own, or if the own
+    ///     one of this document is somewhere else. The engine compares the library then, and that settles it.
+    ///   - `ReviewError.fileBelongsTo`, and everything that `fileInPlace` throws.
+    public func useFile(_ shown: FileInPlace) async throws -> Document {
+        try await change(shown.documentID) { _ in
+            // Otherwise its place could be in another folder than the user thinks.
+            let unchecked = try folders.refreshNow().unchecked
+            guard let document = try store.document(shown.documentID) else { throw FilingError.sourceMissing }
+            if let id = document.folderID, unchecked.contains(id) { throw FilingError.folderNotConfirmed(id) }
+            let (url, file) = try fileInPlace(of: document), list = try store.folders()
+            try requireNothingUnfinished(about: document, file, at: url, list)
+            guard file == shown.file else { throw FilingError.contentChanged }
+            try await filer.requireLocal(file)
+            let sha256 = try await files.sha256(of: url)
+            guard sha256 == shown.sha256, try finder.entry(at: url) == file else { throw FilingError.contentChanged }
+            try await requireNoOwner(of: file, sha256, than: document, at: url, list)
+            // That can have taken time as well.
+            guard try finder.entry(at: url) == file else { throw FilingError.contentChanged }
+
+            var chosen = document
+            chosen.take(file, sha256: sha256, modified: file.modified)
+            chosen.fileChosenAfter = try store.journal(before: nil, limit: 1).first?.sequence
+            chosen.fileIsFound(since: document, now)
+            try store.saveWithoutText(chosen)
+            return chosen
+        }
+    }
+
+    private func fileInPlace(of document: Document) throws -> (URL, FileEntry) {
+        guard !document.location.isInInbox else { throw ReviewError.notInLibrary }
+        try roots.check(in: files)
+        guard let url = roots.url(for: document.location, folders: try store.folders()),
+              let file = try finder.entry(at: url), file.kind != nil, !finder.isHidden(file)
+        else { throw FilingError.sourceMissing }
+        return (url, file)
+    }
+
+    private func requireNothingUnfinished(about document: Document, _ file: FileEntry, at url: URL, _ folders: [Folder]) throws {
+        let place = RelativePath(absolute: url)
+        let open = try (store.plannedEntries() + store.entriesToCheck()).first { entry in
+            // A folder can take every document along.
+            entry.documentID == nil || entry.documentID == document.id || entry.fileID == file.fileID
+                || [entry.source, entry.target].contains { location in
+                    roots.url(for: location, folders: folders).flatMap(RelativePath.init(absolute:)) == place
+                }
+        }
+        if let open { throw FilingError.unfinished(open.id) }
+    }
+
+    private func requireNoOwner(
+        of file: FileEntry, _ sha256: String, than document: Document, at url: URL, _ folders: [Folder]
+    ) async throws {
+        let others = try store.documents(in: Set(DocumentState.allCases)).filter { $0.id != document.id }
+        func place(of other: Document) -> URL? { roots.url(for: other.location, folders: folders) }
+        let owner = others.first { $0.fileID == file.fileID } ?? others.first {
+            $0.state != .missing && place(of: $0).flatMap(RelativePath.init(absolute:)) == RelativePath(absolute: url)
+        }
+        if let owner { throw ReviewError.fileBelongsTo(owner.id) }
+        guard sha256 != document.sha256 else { return }
+        // A copy is one only if the original is there.
+        for other in others where other.sha256 == sha256 {
+            guard other.state != .missing, let place = place(of: other), try finder.entry(at: place)?.fileID == other.fileID
+            else { throw FilingError.fileOfAnotherDocument }
+        }
+        // What cannot be searched must not keep the user from the decision.
+        guard file.fileID != document.fileID, let known = document.sha256,
+              let own = try? finder.file(withID: document.fileID), !finder.isHidden(own), own.isLocal,
+              let content = try? await files.sha256(of: own.url), content == known
+        else { return }
+        throw FilingError.fileOfAnotherDocument
     }
 
     // MARK: One decision
