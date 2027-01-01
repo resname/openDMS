@@ -108,7 +108,9 @@ public struct UndoService: Sendable {
                 guard try await files.sha256(of: file.url) == sha256 else { continue }
             } catch {
                 // One that can be read later may be the document. Any other error is there to stay.
-                if error as? FileStoreError == .notLocal { isSearchComplete = false }
+                if error as? FileStoreError == .notLocal, try !finder.belongsToAnother(file, than: document.id, folders) {
+                    isSearchComplete = false
+                }
                 continue
             }
             if try !finder.belongsToAnother(file, than: document.id, folders) { return file }

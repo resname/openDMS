@@ -234,6 +234,10 @@ func undoesAfterAnEdit(atomically: Bool, isCorrected: Bool) async throws {
     try FileManager.default.removeItem(at: library.url.appending(path: "A/Name.pdf"))
     let before = library.checksums()
     await #expect(throws: FilingError.fileNotFound) { try await services.undo.undo(entry.id) }
+    // Nor is there anything to wait for if another app keeps it.
+    library.files.state.withLock { $0.held = ["other.pdf"] }
+    await #expect(throws: FilingError.fileNotFound) { try await services.undo.undo(entry.id) }
+    library.files.state.withLock { $0.held = [] }
     // Not even if iCloud gave that file a new ID.
     try replaceByCopy(library, "B/other.pdf", at: "B/temporary.pdf")
     try library.moveByHand("B/temporary.pdf", to: "B/other.pdf")

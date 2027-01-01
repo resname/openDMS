@@ -23,8 +23,8 @@ public struct ScanResult: Equatable, Sendable {
     public var unsupported: [FileEntry] = []
     /// The system says nothing about these items, not even what they are.
     public var unreadable: [URL] = []
-    /// When to scan again at the latest. Can already be over if files took long to read. `nil`
-    /// if time alone changes nothing.
+    /// When to scan again at the latest. Can already be over if there was no time to open all
+    /// files. `nil` if time alone changes nothing.
     public var nextCheck: Date?
 
     fileprivate mutating func check(at date: Date) { nextCheck = min(nextCheck ?? date, date) }
@@ -117,13 +117,20 @@ public actor InboxScanner {
     /// Throws `FileStoreError` if the inbox itself cannot be listed. With `.notLocal`, the
     /// download of the folder is requested. Single items never cause an error.
     public func scan(_ inbox: URL) async throws -> ScanResult {
-        let now = currentTime(), deadline = ContinuousClock.now + patience
+        let now = currentTime()
         var (result, held) = try look(at: inbox, now)
+        // Not before the look, which can take longer than that in a slow folder.
+        let deadline = ContinuousClock.now + patience
         // Files that another app keeps must not come first every time.
         held.sort { $0.seen.lastAttempt < $1.seen.lastAttempt }
         for (entry, kind, seen) in held {
-            if ContinuousClock.now < deadline, mayOpen(entry.url, seen, now) {
-                await open(entry.url, as: kind, seen, until: deadline)
+            if mayOpen(entry.url, seen, now) {
+                if ContinuousClock.now < deadline {
+                    await open(entry.url, as: kind, seen, until: deadline)
+                } else {
+                    // Its turn comes with the next scan, which need not wait for anything.
+                    result.check(at: now)
+                }
             }
             try Task.checkCancellation()
             sort(entry, now, into: &result)

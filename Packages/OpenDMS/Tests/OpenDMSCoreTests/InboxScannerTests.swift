@@ -244,15 +244,34 @@ func afterSleepDuringTheScanTheFiveSecondsStartAgain(seconds: TimeInterval, hasI
     for name in ["a.pdf", "b.pdf", "c.pdf"] { inbox.files.addFile(inbox[name]) }
     _ = try await inbox.scan()
     inbox.wait(5)
-    var scans = 0
+    // Two files had no turn, so the next scan can begin at once.
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf", "b.pdf", "c.pdf"], next: 5))
+    #expect(gate.visitors <= 1)
+    var scans = 1
     while gate.visitors < 3, scans < 50 {
-        #expect(try await inbox.scan() == Names(unsettled: ["a.pdf", "b.pdf", "c.pdf"], next: 10))
+        #expect(try await inbox.scan().unsettled == ["a.pdf", "b.pdf", "c.pdf"])
         scans += 1
         // On a busy Mac it can be fewer, but never more than one new file for each scan.
         #expect(gate.visitors <= scans)
     }
     #expect(gate.visitors == 3 && !gate.isOpen)
+    // All were asked. Scanning at once would only be a busy loop.
+    #expect(try await inbox.scan().next == 10)
     gate.open()
+}
+
+/// The time for looking at a slow folder does not count, or no file would ever have its turn.
+@Test func aFolderThatIsSlowerThanThePatienceStillGetsItsFilesOpened() async throws {
+    let inbox = Inbox(patience: .milliseconds(50))
+    // Real time, unlike that of the clock.
+    inbox.files.beforeCalls { if $0.call == .names { Thread.sleep(forTimeInterval: 0.1) } }
+    inbox.files.addFile(inbox["a.pdf"])
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    // On a busy Mac, the answer can come late.
+    var scans = 0
+    while try await inbox.scan().ready.isEmpty, scans < 20 { scans += 1 }
+    #expect(try await inbox.scan().ready == ["a.pdf"])
 }
 
 /// Every attempt with a held file ends some time and could begin again. The others come first.
