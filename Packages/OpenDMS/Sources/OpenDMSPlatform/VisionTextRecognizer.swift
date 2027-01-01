@@ -35,15 +35,14 @@ public struct VisionTextRecognizer: TextRecognizer {
         let data: Data
         do { data = try await read(file) } catch FileStoreError.notLocal { throw TextRecognitionError.notLocal }
         // The content decides, not the name. A PDF may have a few other bytes first.
-        let isPDF = data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil
-        return isPDF ? try await pagesOfPDF(data) : try await pagesOfImage(data)
+        return DocumentContent.isPDF(data) ? try await pagesOfPDF(data) : try await pagesOfImage(data)
     }
 
     // MARK: PDF
 
     private func pagesOfPDF(_ data: Data) async throws -> [PageText] {
         // PDFKit opens some files although their end is missing, and their last pages are blank.
-        guard data.suffix(1024).range(of: Data("%%EOF".utf8)) != nil, let document = PDFDocument(data: data)
+        guard !DocumentContent.isCutOff(data), let document = PDFDocument(data: data)
         else { throw TextRecognitionError.damaged }
         if document.isLocked { throw TextRecognitionError.passwordProtected }
         guard document.pageCount > 0 else { throw TextRecognitionError.damaged }
@@ -109,7 +108,7 @@ public struct VisionTextRecognizer: TextRecognizer {
     // MARK: Images
 
     private func pagesOfImage(_ data: Data) async throws -> [PageText] {
-        guard !ImageEnd.isMissing(in: data),
+        guard !DocumentContent.isCutOff(data),
               let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0
         else { throw TextRecognitionError.damaged }
         // Only TIFF has pages. In other formats, further images are versions of the same photo.

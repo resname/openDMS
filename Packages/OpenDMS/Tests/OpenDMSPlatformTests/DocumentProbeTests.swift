@@ -88,13 +88,11 @@ func doesNotOpenOtherContent(kind: FileKind) async throws {
     #expect(names(third.unsupported) == ["letter.docx"] && third.unreadable.isEmpty)
 }
 
-/// Waits for the check of image ends, which comes with the changes to text recognition. Once
-/// `DocumentContent.isCutOff` uses it, this fails: then remove `withKnownIssue`.
 @Test(arguments: [UTType.jpeg, .png, .heic])
 func doesNotOpenAnImageThatWasCutOff(type: UTType) async throws {
     let data = try image(type)
     let opened = try await opens(data.prefix(data.count * 3 / 4), as: .jpeg)
-    withKnownIssue { #expect(!opened) }
+    #expect(!opened)
 }
 
 @Test func doesNotOpenWhatIsNotAFile() async throws {

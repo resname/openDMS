@@ -7,9 +7,7 @@ enum DocumentContent {
     static func isPDF(_ data: Data) -> Bool { data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil }
 
     /// True if the end is missing, although PDFKit or ImageIO may open the file without an error.
-    ///
-    /// For images, always false until the check of image ends is here.
     static func isCutOff(_ data: Data) -> Bool {
-        isPDF(data) && data.suffix(1024).range(of: Data("%%EOF".utf8)) == nil
+        isPDF(data) ? data.suffix(1024).range(of: Data("%%EOF".utf8)) == nil : ImageEnd.isMissing(in: data)
     }
 }
