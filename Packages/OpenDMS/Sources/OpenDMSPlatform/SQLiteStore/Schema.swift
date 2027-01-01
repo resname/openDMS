@@ -16,6 +16,7 @@ enum Schema {
         }
         // Depends only on v1, so it can come before or after any other.
         migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
+        migrator.registerMigration("engine") { try $0.execute(sql: engine) }
         return migrator
     }
 
@@ -148,5 +149,25 @@ enum Schema {
         );
         -- In how many documents a word occurs.
         CREATE VIRTUAL TABLE document_word USING fts5vocab (document_search, row);
+        """
+
+    /// What has to survive the end of the app while documents are processed. Depends only on v1.
+    private static let engine = """
+        -- How often the work on a document in the state `pending` has begun.
+        CREATE TABLE attempt (
+            document_id TEXT PRIMARY KEY REFERENCES document (id),
+            count INTEGER NOT NULL
+        );
+        -- Moves that the user has to hear about if they did not happen.
+        CREATE TABLE noted_move (
+            entry_id TEXT PRIMARY KEY REFERENCES journal (id)
+        );
+        CREATE TABLE waiting_file (
+            number INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            file_id INTEGER NOT NULL,
+            cause TEXT NOT NULL,
+            since REAL NOT NULL
+        );
         """
 }

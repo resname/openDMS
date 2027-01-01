@@ -236,6 +236,8 @@ public struct Recovery: Sendable {
             }
             switch error {
             case FilingError.contentChanged:
+                // Without the disk, it looks like this as well.
+                try finder.checkRoots()
                 return try reprocess(entry)
             // Wait for a download, or for the end of another entry.
             case FileStoreError.notLocal, FilingError.unfinished:
@@ -266,7 +268,7 @@ public struct Recovery: Sendable {
 
     private func reprocess(_ entry: JournalEntry) throws -> RecoveryOutcome {
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
-        if document.reasons.contains(where: { [.returnedByUndo, .foundAtOldPlace, .fileReplaced].contains($0) }) {
+        if document.reasons.contains(where: \.isForTheUserAlone) {
             // Processing it again could file it automatically. That is up to the user.
             document.state = .review
             try store.finish(entry.id, state: .notMoved, document: document, folder: nil)

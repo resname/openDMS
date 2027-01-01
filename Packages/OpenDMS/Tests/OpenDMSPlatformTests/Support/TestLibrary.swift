@@ -360,4 +360,11 @@ struct PoweredStore: Store {
         try power.use()
         return try base.similarFiled(to: text, limit: limit)
     }
+    func countAttempt(for id: DocumentID) throws -> Int { try power.use(); return try base.countAttempt(for: id) }
+    func setAttempts(_ count: Int, for id: DocumentID) throws { try power.use(); try base.setAttempts(count, for: id) }
+    func noteMoves(_ entries: [JournalID]) throws { try power.use(); try base.noteMoves(entries) }
+    func notedMoves() throws -> [JournalEntry] { try power.use(); return try base.notedMoves() }
+    func forgetMoves(_ entries: [JournalID]) throws { try power.use(); try base.forgetMoves(entries) }
+    func waitingFiles() throws -> [WaitingFile] { try power.use(); return try base.waitingFiles() }
+    func save(_ waitingFiles: [WaitingFile]) throws { try power.use(); try base.save(waitingFiles) }
 }
