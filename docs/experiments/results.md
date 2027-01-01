@@ -379,6 +379,37 @@ run. Their SHA-256:
 36bcd02c326fc1021deed7ee7b308f25d0c128bf6441fe5fa76a805b16eb5a1c  evaluation-report-series.json
 ```
 
+### English starter folders
+
+Run once on 2027-01-02 with commit `b324985`, prompt en-3, on the same VM, which did nothing else: the
+series of the report part again, but with the names and descriptions of `StarterSet.folders(.english)`.
+Each German folder has exactly one English counterpart. No run failed, none had to be repeated, and
+nothing was changed before or after it.
+
+**This is weaker evidence than the run above.** The letters were used before, so this is no new test
+with unknown letters. They are German, and only the folders are English. Nobody has measured English
+letters in series. The single letters were not run again.
+
+The gate is the same: at most one different letter filed alone and wrong over the three runs.
+
+| Model | Filed alone in `clean` / `photo` / `worn` | Of these WRONG | Different letters wrong | Gate | Checks alone, WRONG of 144 | The same with German folders |
+|---|---|---|---|---|---|---|
+| 4B | 13 / 13 / 10 | 1 / 1 / 0 | 1 (`report-series-23`) | **passed** | 5 + 5 + 3 = 13 | 11 |
+| 2B | 6 / 6 / 7 | 0 / 0 / 0 | 0 | **passed** | 11 + 11 + 12 = 34 | 19 |
+| 9B | 3 / 3 / 4 | 0 / 0 / 0 | 0 | **passed** | 1 + 1 + 2 = 4 | 10 |
+
+- **All three pass, so automatic filing has the same rule in both languages.** The numbers in
+  `MeasuredModels` are those of the German folders.
+- **4B makes the same mistake as before,** with the invoice for the insurance of an instrument. One
+  more wrong letter and it would not have passed, with either set of folders.
+- **For 2B and 9B, 0 wrong is weak evidence here too:** 19 and 10 letters filed alone, which are 9
+  and 4 different ones.
+- **2B suggests clearly more wrong things with English folders,** 34 instead of 19 of 144, mostly the
+  sender. It also writes some types of German letters in English, such as `Employment contract`. The
+  rule asked about all of them, so the user has to find them when confirming.
+- 9B had fewer mistakes than with German folders. Why was not examined, and with so few letters it
+  can be chance.
+
 ### What E2 does not show
 
 - **The invented letters are easier than real post.** They are short and clean, have one
@@ -396,10 +427,11 @@ run. Their SHA-256:
   report part it doubted 23 of 48 right dates, with scans 6. So the app asks more often there.
 - **Wrong dots and accents in a name are in no count of mistakes,** see
   [above](#e2-in-the-vm-with-invented-documents). With 9B that concerns 12 answers in the report part.
-- **The English starter folders were not measured.** All runs used the German names and
-  descriptions, and a test makes sure that the app sends exactly these. The same holds for folders
-  that the user adds, renames or describes differently: `MeasuredModels` only knows the model and
-  the prompt, so "passed" stays, but the numbers are not about these folders.
+- **The English starter folders were measured only with the series, and with German letters,** see
+  [above](#english-starter-folders). Tests make sure that the app sends exactly the measured names and
+  descriptions in both languages. Folders that the user adds, renames or describes differently were
+  not measured: `MeasuredModels` only knows the model and the prompt, so "passed" stays, but the
+  numbers are not about these folders.
 - Titles are part of the file name, but nobody noted the right ones. Wrong titles are not in
   any number.
 - The simulated user never makes a mistake, and always uses the same words as the model for

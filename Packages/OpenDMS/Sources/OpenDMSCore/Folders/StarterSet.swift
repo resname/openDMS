@@ -1,7 +1,7 @@
 /// The folders that openDMS offers to create during setup.
 ///
 /// The only place for their names and descriptions. The model reads the descriptions, so a change
-/// needs a new measurement. Only the German ones were measured.
+/// needs a new measurement. The English ones were measured only with German letters in series.
 public enum StarterSet {
     public enum Language: Sendable { case german, english }
 

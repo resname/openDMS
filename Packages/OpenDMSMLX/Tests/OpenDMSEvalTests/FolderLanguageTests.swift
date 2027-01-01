@@ -5,6 +5,10 @@ import OpenDMSSamples
 import Testing
 @testable import opendms_eval
 
+private func checksum(_ text: String) -> String {
+    SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+}
+
 /// Everything that the model is told before a document.
 private func instructions(_ folders: [Folder]) -> String {
     PromptBuilder.instructions(
@@ -18,8 +22,7 @@ private func instructions(_ folders: [Folder]) -> String {
     #expect(language == .german)
     let prompt = instructions(StarterFolders.all(language))
     #expect(prompt == instructions(SampleDocuments.starterFolders))
-    #expect(SHA256.hash(data: Data(prompt.utf8)).map { String(format: "%02x", $0) }.joined()
-        == "7fa26089cc31cfa1db9bca609cfe5a95d357564618b40d026eec061c9e91dfe9")
+    #expect(checksum(prompt) == "7fa26089cc31cfa1db9bca609cfe5a95d357564618b40d026eec061c9e91dfe9")
     for part in EvaluationSet.Part.allCases {
         for document in try EvaluationSet.load(part).documents {
             #expect(ExpectedFiling(document, language).folders == document.acceptedFolders)
@@ -34,6 +37,8 @@ private func instructions(_ folders: [Folder]) -> String {
     #expect(folders.map { "\($0.path)|\($0.details)|\($0.subfolderPerYear)" }
         == StarterSet.folders(.english).map { "\($0.name)|\($0.details)|\($0.subfolderPerYear)" })
     #expect(folders.allSatisfy(\.isActive) && Set(folders.map(\.id)).count == 9)
+    // That of the measurement on 2027-01-02. After a change, its result says nothing anymore.
+    #expect(checksum(instructions(folders)) == "c0fe8bfd21a2eb4aae1898e04b423732c67383ca4b8e59a70b174e32adb7a998")
 }
 
 /// A folder without a counterpart, or two with the same one, would make right answers wrong.
