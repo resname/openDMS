@@ -243,11 +243,15 @@ words, which is closest to a bad scan.
 | `worn` | 4B | 22 (3) | 22 | **3** | 30 | 18 | **1** | 5.5 | 3.2 GB |
 | `worn` | 9B | 19 (3) | 24 | **4** | 35 | 13 | **0** | 6.0 | 5.7 GB |
 
-- After this, a review opened the checks once more: a misread sender can now speak against filing
-  alone, and the date check knows weekdays, dates of birth and more labels. Repeated in `photo` and
-  `worn` with all three models, every letter had the same result as in this table. So these letters
+- After this, two reviews opened the checks once more: a misread sender can now speak against
+  filing alone, and the date check knows more labels, weekdays and dates of birth, and doubts both
+  dates where it cannot decide. Each time the letters were measured again in `photo` and `worn`
+  with all three models, and every letter had the same result as in this table. So these letters
   do not show what the changes are worth. Only unit tests do. The times were up to 1.6 times as
-  long, because the VM was busy: 9B took 9.5 seconds for the single letters in `worn`.
+  long, because other work ran in the VM.
+- Known limits of the date check: it accepts `Elternabend, Dienstag, 14.04.2026` or a date after
+  `Angebotsdatum` if the letter's own date is missing or only in a sentence, and the date of a
+  table at the top if it is the only date with a mark.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
   filing as long as the user has not confirmed the same misspelled name twice.
