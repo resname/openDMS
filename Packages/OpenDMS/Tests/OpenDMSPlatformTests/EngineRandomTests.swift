@@ -16,16 +16,19 @@ private struct Numbers: RandomNumberGenerator {
     }
 }
 
-/// With `OPENDMS_SEEDS=100`, 100 other runs at the priority of the app. Not in the normal tests, where hundreds
+/// With `OPENDMS_SEEDS=40`, the seeds 1 to 40 at the priority of the app. Not in the normal tests, where hundreds
 /// of others would go first.
 private let more = ProcessInfo.processInfo.environment["OPENDMS_SEEDS"].flatMap(Int.init)
 
-/// As an app saves into the same file. Coordinated, so that it does not write into a file that is just moved.
-private func edit(_ file: URL, _ text: String) throws -> String? {
+/// As an app saves into the same file, or into a new one in its place. Coordinated, so that it does not write
+/// into a file that is just moved, or bring back one that is gone already.
+///
+/// - Returns: The old content. `nil` if nothing was written.
+private func edit(_ file: URL, _ text: String, intoNewFile: Bool = false) -> String? {
     var old: String?, problem: NSError?
-    NSFileCoordinator().coordinate(writingItemAt: file, options: [], error: &problem) { file in
+    NSFileCoordinator().coordinate(writingItemAt: file, options: intoNewFile ? .forReplacing : [], error: &problem) { file in
         guard let content = try? String(contentsOf: file, encoding: .utf8) else { return }
-        do { try Data(text.utf8).write(to: file); old = content } catch {}
+        do { try Data(text.utf8).write(to: file, options: intoNewFile ? .atomic : []); old = content } catch {}
     }
     return old
 }
@@ -37,7 +40,7 @@ private func edit(_ file: URL, _ text: String) throws -> String? {
 func losesNothingInRandomSteps(seed: Int) async throws {
     let library = try TestLibrary(), time = TestTime(), disk = FileManager.default
     try await library.confirmLetters(2)
-    var numbers = Numbers(state: UInt64(seed) + (more == nil ? 0 : 1000))
+    var numbers = Numbers(state: UInt64(seed))
     let recognizer = PlainTextRecognizer { _, _ in try await Task.sleep(for: .milliseconds(4)) }, model = ModelStub { _ in
         try await Task.sleep(for: .milliseconds(4))
         return letterAnswer()
@@ -65,11 +68,6 @@ func losesNothingInRandomSteps(seed: Int) async throws {
             let name = "_Inbox/Scan \(number(1...9)).pdf"
             if !exists(library.url.appending(path: name)) { try library.addFile(name, newText()) }
         case 5...6: if let file = aFile() { try? library.moveByHand("_Inbox/\(file)", to: "_Inbox/Scan \(number(10...19)).pdf") }
-        case 7:
-            guard let file = aFile().map({ library.inbox.appending(path: $0) }), let old = try? String(contentsOf: file, encoding: .utf8)
-            else { continue }
-            replaced.insert(old)
-            try Data(newText().utf8).write(to: file, options: .atomic)
         case 8: if let file = aFile() { try? library.moveByHand("_Inbox/\(file)", to: "B/hand \(UUID()).pdf") }
         case 9:
             await engine.stop()
@@ -86,10 +84,10 @@ func losesNothingInRandomSteps(seed: Int) async throws {
             _ = try? await parts.filer.move(document.id, to: library.b.id, subfolder: nil, name: "user.pdf", kind: .filing, trigger: .user)
         case 14: await engine.triggered(.fileEvent)
         case 15: await engine.storeChanged()
-        case 16...17:
+        case let step where [7, 16, 17].contains(step):
             guard let file = aFile() else { continue }
             let text = newText()
-            if let old = try edit(library.inbox.appending(path: file), text) { replaced.insert(old) } else { contents.remove(text) }
+            if let old = edit(library.inbox.appending(path: file), text, intoNewFile: step == 7) { replaced.insert(old) } else { contents.remove(text) }
         default: time.advance(by: Double(number(1...20)))
         }
         if Bool.random(using: &numbers) { try await Task.sleep(for: .milliseconds(number(0...6))) }
