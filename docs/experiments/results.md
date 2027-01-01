@@ -4,19 +4,28 @@ Counts and durations only. No file names, no document content and no personal da
 The experiments are described in section 13 of the
 [design](../superpowers/specs/2026-12-31-opendms-design.md).
 
-## Milestone 1
+**Nothing here was measured on the owner's Mac.** On 2026-12-31 the owner waived all
+experiments there and only tries the finished app. What stays unproven because of this is
+listed [at the end](#what-stays-unproven).
 
-| # | Question | Guide | Status | Date | Result |
-|---|---|---|---|---|---|
-| E1 | Are all scans in iCloud Drive found in time and read completely? | [E1](E1-icloud-inbox.md) | simulated in the VM without iCloud, open with real iCloud | 2026-12-31 | see below |
-| E4 | Does a crash ever lose or duplicate a file? | [command](../development.md#crash-test-e4) | passed in the VM | 2026-12-31 | 5,000 operations, 1,769 kills, 0 lost, 0 duplicated, 0 unresolved, see below |
-| E5 | Does the app keep its folder access after an update? | [E5](E5-folder-access.md) | simulated in the VM, open on the owner's Mac | 2026-12-31 | see below |
-| E7 | Does Qwen run reliably inside the app? | [E7](E7-qwen-in-app.md) | passed in the VM, open on the owner's Mac | 2026-12-31 | see below |
+| # | Question | Status |
+|---|---|---|
+| E1 | Are all scans in iCloud Drive found in time and read completely? | simulated in the VM without iCloud, open with real iCloud |
+| E2 | How many documents are filed wrongly without anyone noticing? | measured in the VM with invented documents, [see below](#e2-in-the-vm-with-invented-documents); real documents waived |
+| E3 | Is Apple's model good enough? | waived. The VM does not have the model, so it stays "untested" |
+| E4 | Does a crash ever lose or duplicate a file? | passed in the VM: 5,000 operations, 1,769 kills, 0 lost, 0 duplicated, 0 unresolved ([command](../development.md#crash-test-e4)) |
+| E5 | Does the app keep its folder access after an update? | simulated in the VM, open on other Macs |
+| E6 | Does the app slow the Mac down? | waived |
+| E7 | Does Qwen run reliably inside the app? | passed in the VM; the run on the owner's Mac was waived |
+
+## Milestone 1
 
 **E1 is passed** when 20 of 20 files are found and ready within 2 minutes of arriving
 on the Mac, waking or launching, **including the iCloud download**, with 0 incomplete
-reads. The count without the download is recorded as an explanation. If only the
-downloads were too slow, the owner and the developer decide together.
+reads. The count without the download is recorded as an explanation.
+
+**E5 is passed** when a second version of the app, also after a restart, reads the folder
+without asking again, and a new file causes an event.
 
 ### E4 in the development VM
 
@@ -131,6 +140,109 @@ no real sleep, no restart and no macOS check of a downloaded app. In an earlier 
 also kept the access after a change of the signature, so it cannot show that the signature
 matters. What is known about iCloud Drive from other sources is in
 [How iCloud Drive behaves](icloud-drive.md).
+
+## E2 in the VM with invented documents
+
+`opendms-eval invented` draws invented letters as scans and runs the code of the app over
+them: text recognition, model, checks. Models are Qwen3.5 with 4 bits, in the quality
+`photo` (a photographed page) unless another one is named. The time is the median per
+document with text recognition; the VM often did other work at the same time.
+
+There are two parts, written by two authors. **Tuning** has 47 single letters, 8 of them for
+no folder, and 48 letters in 8 series of the same senders, 6 of them for another folder than
+the rest of the series. Prompt, folder descriptions and checks were changed with this part
+only. **Report** is run once, when nothing is changed any more. Its numbers are the ones that
+count.
+
+An answer is right only if folder, whole name of the sender, date of issue and, for taxes,
+the year are right. "WRONG" means that something is wrong and no check noticed.
+
+### Tuning
+
+First the checks alone, over the single letters. "In vain" counts letters in review although
+every answer was right.
+
+| Step | Model | Folder right | To review | In vain | Filed right | Filed WRONG |
+|---|---|---|---|---|---|---|
+| Start: prompt en-1 | 2B | 33 | 16 | 0 | 16 | **15** |
+| | 4B | 42 | 13 | 0 | 26 | **8** |
+| | 9B | 44 | 13 | 0 | 31 | **3** |
+| Doubt about date of issue and tax year | 2B | 33 | 19 | 2 | 15 | **13** |
+| | 4B | 42 | 19 | 2 | 24 | **4** |
+| Longer folder descriptions, address removed from the sender | 4B | 46 | 18 | 3 | 27 | **2** |
+| Prompt en-2: which date, year and sender are meant | 2B | 39 | 17 | 2 | 19 | **11** |
+| | 4B | 46 | 18 | 2 | 26 | **3** |
+| Prompt en-3: sender again "exactly as written" | 2B | 40 | 16 | 2 | 22 | **9** |
+| | 4B | 44 | 21 | 3 | 26 | **0** |
+| Doubt about a sender without a name | 9B | 45 | 17 | 3 | 29 | **1** |
+| Taxes described more clearly (**final**) | 2B | 40 | 17 | 2 | 22 | **8** |
+| | 4B | 45 | 20 | 3 | 27 | **0** |
+| | 9B | 45 | 17 | 3 | 29 | **1** |
+
+- The date and year checks halved the wrong ones with 4B, from 8 to 4. In the
+  recognized text of these letters and the 20 samples they accept 57 of 60 right dates of
+  issue and refuse all 121 other dates. They were written while looking at these letters, so
+  they will do worse elsewhere.
+- en-2 made the models leave out the sender or shorten it. en-3 took that back.
+- With the quality `clean`, the start was the same: 15, 8 and 3 filed wrong.
+- The quality `poor` cannot be read. With 2B all 47 letters went to review. It was not run
+  again with the later steps.
+- The same letters were used to change and to measure. These counts are therefore too good.
+
+**Automatic filing.** The app files alone only what passes the checks and what the user has
+put into the same folder twice before, with the same sender and type. To measure this, a
+simulated user decides rightly about every letter that the app asks about, one after the
+other. The single letters hardly share senders, so nothing at all was filed alone there, with
+any model. Only the series say something:
+
+| Step | Model | Asked | Of these all right | Filed alone, right | Filed alone, WRONG |
+|---|---|---|---|---|---|
+| Prompt en-1 with the new checks | 2B | 35 | 23 | 12 | **1** |
+| | 4B | 30 | 30 | 18 | **0** |
+| Longer folder descriptions | 4B | 32 | 32 | 16 | **0** |
+| Prompt en-2 | 2B | 32 | 22 | 14 | **2** |
+| | 4B | 28 | 28 | 19 | **1** |
+| Prompt en-3 | 2B | 34 | 24 | 13 | **1** |
+| | 4B | 32 | 32 | 16 | **0** |
+| Doubt about a sender without a name | 9B | 35 | 34 | 13 | **0** |
+| Taxes described more clearly (**final**) | 2B | 37 | 29 | 11 | **0** |
+| | 4B | 30 | 29 | 17 | **1** |
+| | 9B | 35 | 34 | 13 | **0** |
+| Final, but earlier decisions not shown to the model | 2B | 33 | 24 | 14 | **1** |
+| | 4B | 32 | 28 | 16 | **0** |
+
+0 or 1 wrong is the same result here. A single letter, a fine for speeding that 4B puts under
+the town's other letters, decides it, and it changed sides with small changes of the
+descriptions. The final version was not chosen for its count in the series: with 4B the version
+before had 0. Showing earlier decisions to the model gave 3 (4B) and 2 (2B) more right folders.
+
+"Of these all right" needs one click. A letter of a known sender about another subject is the
+dangerous case: the model then tends to the usual folder, and no check can see that.
+
+### Report part
+
+Not run yet. It follows when prompt, descriptions and checks are frozen.
+
+### What E2 does not show
+
+- **The invented letters are easier than real post.** They are short and clean, have one
+  printed font and no logos, stamps, handwriting, folds or second columns in small print. An
+  AI model wrote them, and the folder descriptions as well. Real letters are longer, and their
+  wording is not chosen to fit a folder.
+- Titles are part of the file name, but nobody noted the right ones. Wrong titles are not in
+  any number.
+- The simulated user never makes a mistake, and always uses the same words as the model for
+  the type of a document.
+- The app will also show the model similar letters of other senders. That is not simulated.
+- Apple's model was not measured.
+
+## What stays unproven
+
+- **Real documents.** All of them here are invented, see [E2](#what-e2-does-not-show).
+- **Real iCloud Drive:** whether every scan arrives in time, and whether folder access there
+  survives an update.
+- **Apple's model:** nobody has seen it file a document.
+- **Other Macs:** speed, memory and stutter while somebody works with the Mac.
 
 ## Limits to keep in mind
 

@@ -79,12 +79,19 @@ counts, times and memory. It asks before it downloads a model. Models are stored
 ```
 
 This draws harder invented documents as scans in the qualities `clean`, `photo` and `poor`,
-and reads, classifies and checks them with the code of the app. The documents are in
+and reads, classifies and checks them with the code of the app. It prints what the checks
+alone would file, and what the complete rule for automatic filing would file after the
+decisions of a simulated user. The documents are in
 `Packages/OpenDMS/Sources/OpenDMSSamples/Resources/evaluation-<part>.json`:
 
 - `tuning` is for finding out what goes wrong. `--details <file>` shows every document.
 - `report` gives the numbers that count. Whoever changes the prompt, the folder
   descriptions or the thresholds must not read it, and runs it once at the end.
+- `tuning-series` and `report-series` have several letters of each sender, some of which
+  belong elsewhere. Only they say something about automatic filing.
+
+After every change of the prompt, raise `PromptBuilder.version` and note the counts in
+[results.md](experiments/results.md).
 
 ```bash
 .build/xcode/Build/Products/Release/opendms-eval run <folder> --models 4b
