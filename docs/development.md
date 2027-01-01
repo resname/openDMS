@@ -78,7 +78,8 @@ counts, times and memory. It asks before it downloads a model. Models are stored
 .build/xcode/Build/Products/Release/opendms-eval invented --part tuning --models 2b,4b
 ```
 
-This draws harder invented documents as scans in the qualities `clean`, `photo` and `poor`,
+This draws harder invented documents as scans in the qualities `clean`, `photo`,
+`worn` (some letters misread) and `poor` (unreadable),
 and reads, classifies and checks them with the code of the app. It prints what the checks
 alone would file, and what the complete rule for automatic filing would file after the
 decisions of a simulated user. The documents are in

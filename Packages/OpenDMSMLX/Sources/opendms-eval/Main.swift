@@ -22,7 +22,7 @@ struct Main {
         --repeat   how many runs to do in one process, 1 if left out
         --part     tuning, or report for the final numbers. tuning-series and report-series have
                    several letters of each sender, to measure the rule for automatic filing
-        --quality  one or more of clean, photo and poor, with commas; all if left out
+        --quality  one or more of clean, photo, worn and poor, with commas; all if left out
         --details  a new file that gets one line for every document. With your own documents
                    it contains personal data. Without it, only counts are shown.
         --models-folder
@@ -117,7 +117,7 @@ struct Options {
     func qualities() throws -> [ScanQuality] {
         if values["--quality"] == nil { return ScanQuality.allCases }
         guard let qualities: [ScanQuality] = list("--quality") else {
-            throw UsageError(message: "--quality must be one or more of clean, photo and poor, with commas.")
+            throw UsageError(message: "--quality must be one or more of clean, photo, worn and poor, with commas.")
         }
         return qualities
     }

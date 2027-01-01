@@ -35,7 +35,7 @@ import Testing
     #expect(try options.folder() == URL.homeDirectory.appending(path: "Scans", directoryHint: .isDirectory))
     #expect(options.details == URL.homeDirectory.appending(path: "out.tsv"))
     #expect(options.modelsFolder.path() == "/tmp/m/")
-    #expect(try options.qualities() == [.clean, .photo, .poor])
+    #expect(try options.qualities() == [.clean, .photo, .worn, .poor])
 }
 
 @Test func refusesWrongOptions() throws {

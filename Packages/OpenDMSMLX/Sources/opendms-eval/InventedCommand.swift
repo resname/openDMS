@@ -58,12 +58,13 @@ extension ExpectedFiling {
 }
 
 enum ScanQuality: String, CaseIterable {
-    case clean, photo, poor
+    case clean, photo, worn, poor
 
     var rendering: SampleRenderer.Quality {
         switch self {
         case .clean: .clean
         case .photo: .photo
+        case .worn: .worn
         case .poor: .poor
         }
     }
