@@ -260,6 +260,30 @@ func afterSleepDuringTheScanTheFiveSecondsStartAgain(seconds: TimeInterval, hasI
     gate.open()
 }
 
+/// Files that were asked before can wait. Otherwise many of them would make one scan follow the
+/// other without a pause.
+@Test func onlyFilesThatWereNeverAskedAreUrgent() async throws {
+    let gate = Gate(), isSlow = Mutex(false)
+    let inbox = Inbox(patience: .milliseconds(100)) { _ in
+        if isSlow.withLock({ $0 }) { await gate.wait() }
+        throw FileStoreError.notLocal
+    }
+    for name in ["a.pdf", "b.pdf", "c.pdf"] { inbox.files.addFile(inbox[name]) }
+    _ = try await inbox.scan()
+    inbox.wait(5)
+    var scans = 0
+    while Set(inbox.opened).count < 3, scans < 50 {
+        _ = try await inbox.scan()
+        scans += 1
+    }
+    try #require(Set(inbox.opened).count == 3)
+    // Now there is only time for one of them.
+    isSlow.withLock { $0 = true }
+    #expect(try await inbox.scan() == Names(unsettled: ["a.pdf", "b.pdf", "c.pdf"], next: 10))
+    #expect(gate.visitors <= 1 && !gate.isOpen)
+    gate.open()
+}
+
 /// The time for looking at a slow folder does not count, or no file would ever have its turn.
 @Test func aFolderThatIsSlowerThanThePatienceStillGetsItsFilesOpened() async throws {
     let inbox = Inbox(patience: .milliseconds(50))

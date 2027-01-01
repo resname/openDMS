@@ -127,8 +127,9 @@ public actor InboxScanner {
             if mayOpen(entry.url, seen, now) {
                 if ContinuousClock.now < deadline {
                     await open(entry.url, as: kind, seen, until: deadline)
-                } else {
-                    // Its turn comes with the next scan, which need not wait for anything.
+                } else if seen.lastAttempt == -.infinity {
+                    // It was never asked, so the next scan need not wait for anything. Not for the
+                    // others, or many files that do not open would keep the scans going for ever.
                     result.check(at: now)
                 }
             }
