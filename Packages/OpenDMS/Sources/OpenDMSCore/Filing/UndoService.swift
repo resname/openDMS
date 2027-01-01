@@ -77,45 +77,15 @@ public struct UndoService: Sendable {
         return roots.location(of: url, folders: usable) ?? location
     }
 
-    // MARK: Files moved by hand
-
-    /// Corrects the index if the file is somewhere else than it says.
+    /// Corrects the index if the file was moved by hand.
     private func followFile(of document: Document) async throws {
-        let folders = try store.folders()
-        let file = try await file(of: document, folders)
-        try document.requireConfirmed(file)
-        guard let location = roots.location(of: file.url, folders: folders) else { throw FilingError.fileNotFound }
+        let (file, location) = try await finder.currentFile(of: document, isConfirmed: false, try store.folders())
         try await filer.requireLocal(file)
         guard location != document.location else { return }
         var found = document
         found.location = location
         found.fileID = file.fileID
         try store.save(found)
-    }
-
-    /// By file ID, then at the indexed place, then by size and checksum among downloaded files.
-    private func file(of document: Document, _ folders: [Folder]) async throws -> FileEntry {
-        if let file = try finder.file(of: document, folders) {
-            // In the inbox, a file with another ID is rather a new scan.
-            if file.fileID == document.fileID || !document.location.isInInbox { return file }
-            try document.requireConfirmed(file)
-        }
-        guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
-        var isSearchComplete = true
-        for file in try finder.allFiles(folders)
-        where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size {
-            do {
-                guard try await files.sha256(of: file.url) == sha256 else { continue }
-            } catch {
-                // One that can be read later may be the document. Any other error is there to stay.
-                if error as? FileStoreError == .notLocal, try !finder.belongsToAnother(file, than: document.id, folders) {
-                    isSearchComplete = false
-                }
-                continue
-            }
-            if try !finder.belongsToAnother(file, than: document.id, folders) { return file }
-        }
-        throw isSearchComplete ? FilingError.fileNotFound : FileStoreError.notLocal
     }
 }
 

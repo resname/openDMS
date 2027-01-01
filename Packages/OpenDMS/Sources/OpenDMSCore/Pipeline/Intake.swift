@@ -278,9 +278,8 @@ struct IntakePass {
 
     // MARK: Gone from the inbox
 
-    /// Documents that wait for the user are not touched. Confirming one that is gone moves nothing.
     private mutating func dropMissing(present: Set<String>) throws {
-        for document in inInbox where [.pending, .waitingForICloud, .unsupported].contains(document.state) {
+        for document in inInbox where [.pending, .waitingForICloud, .unsupported, .review].contains(document.state) {
             guard case .inbox(let name) = document.location, !present.contains(name), !planned.contains(document.id),
                   let url = roots.url(for: document.location, folders: folders)
             else { continue }
@@ -297,28 +296,15 @@ struct IntakePass {
     /// - Parameter file: Where the file of the document is now. `nil` if it is gone.
     private mutating func follow(_ document: Document, to file: FileEntry?) throws {
         var moved = document
-        let location = file.flatMap { isHidden($0) ? nil : roots.location(of: $0.url, folders: folders) }
+        let location = file.flatMap { finder.isHidden($0) ? nil : roots.location(of: $0.url, folders: folders) }
         if let location {
-            moved.place(at: location)
-            if !location.isInInbox {
-                // The user has filed it by hand.
-                moved.state = .filed
-                moved.reasons = []
-                moved.filedAt = now
-            }
+            if location.isInInbox { moved.place(at: location) } else { moved.fileByHand(at: location, now) }
         } else {
             moved.state = .missing
         }
         try store.save(moved)
         inInbox.removeAll { $0.id == moved.id }
         if moved.location.isInInbox, moved.state != .missing { inInbox.append(moved) }
-    }
-
-    /// For example in the trash.
-    private func isHidden(_ file: FileEntry) -> Bool {
-        guard let library = RelativePath(absolute: roots.library), let path = RelativePath(absolute: file.url)?.rest(after: library)
-        else { return file.isHidden }
-        return file.isHidden || path.names.contains { $0.hasPrefix(".") }
     }
 
     // MARK: iCloud
@@ -340,7 +326,7 @@ extension Document {
     fileprivate var isDamagedFile: Bool { sha256 == nil && reasons.contains(.damaged) }
 
     /// Its content is new. What only the user can settle stays.
-    fileprivate mutating func readAgain(_ entry: FileEntry) {
+    mutating func readAgain(_ entry: FileEntry) {
         state = .pending
         reasons = reasons.filter(\.isForTheUserAlone)
         // Otherwise it would look as if the user had confirmed the file.
@@ -349,10 +335,18 @@ extension Document {
             size = entry.size
         }
     }
+
+    /// The user has moved the file into the library without the app, for example on the iPhone.
+    mutating func fileByHand(at location: Location, _ now: Date) {
+        place(at: location)
+        state = .filed
+        reasons = []
+        filedAt = now
+    }
 }
 
 extension RelativePath {
-    fileprivate var fileExtension: String? {
+    var fileExtension: String? {
         names.last.map { ($0 as NSString).pathExtension.lowercased() }
     }
 }

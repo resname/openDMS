@@ -96,6 +96,47 @@ struct FileFinder: Sendable {
         return expected
     }
 
+    /// Where the file of a document is now, also if it was moved by hand: by file ID, then at the indexed
+    /// place, then by size and checksum among downloaded files.
+    ///
+    /// - Parameter isConfirmed: The user decides at this moment that the file at the indexed place is the
+    ///   document, whatever its ID.
+    /// - Throws: `FilingError.fileNotFound` only if it is certain that it is nowhere with a location, and
+    ///   `.fileNotConfirmed`, see there.
+    func currentFile(
+        of document: Document, isConfirmed: Bool, _ folders: [Folder]
+    ) async throws -> (file: FileEntry, location: Location) {
+        func result(_ file: FileEntry) throws -> (FileEntry, Location) {
+            guard let location = roots.location(of: file.url, folders: folders) else { throw FilingError.fileNotFound }
+            return (file, location)
+        }
+        if let file = try file(of: document, folders) {
+            if isConfirmed { return try result(file) }
+            try document.requireConfirmed(file)
+            // In the inbox, a file with another ID is rather a new scan.
+            if file.fileID == document.fileID || !document.location.isInInbox { return try result(file) }
+        }
+        guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
+        var isSearchComplete = true
+        for file in try allFiles(folders)
+        where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size {
+            do {
+                guard try await files.sha256(of: file.url) == sha256 else { continue }
+            } catch {
+                // One that can be read later may be the document. Any other error is there to stay.
+                if error as? FileStoreError == .notLocal, try !belongsToAnother(file, than: document.id, folders) {
+                    isSearchComplete = false
+                }
+                continue
+            }
+            if try !belongsToAnother(file, than: document.id, folders) {
+                try document.requireConfirmed(file)
+                return try result(file)
+            }
+        }
+        throw isSearchComplete ? FilingError.fileNotFound : FileStoreError.notLocal
+    }
+
     /// `nil` only if library and inbox were searched completely, twice, and no file has this
     /// ID. Twice, because whatever moves from a folder that was not read yet into one that was
     /// is not seen the first time.
@@ -128,6 +169,13 @@ struct FileFinder: Sendable {
             result = (paths, problem ?? (Set(result.paths.keys).isSubset(of: paths.keys) ? nil : Self.changed))
         }
         return result
+    }
+
+    /// True if nobody would look for the file where it is, for example in the trash.
+    func isHidden(_ file: FileEntry) -> Bool {
+        guard let library = RelativePath(absolute: roots.library), let path = RelativePath(absolute: file.url)?.rest(after: library)
+        else { return file.isHidden }
+        return file.isHidden || path.names.contains { $0.hasPrefix(".") }
     }
 
     /// All files that have a location, without links. Throws if the search is not complete.
