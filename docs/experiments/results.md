@@ -250,8 +250,12 @@ words, which is closest to a bad scan.
   do not show what the changes are worth. Only unit tests do. The times were up to 1.6 times as
   long, because other work ran in the VM.
 - Known limits of the date check: it accepts `Elternabend, Dienstag, 14.04.2026` or a date after
-  `Angebotsdatum` if the letter's own date is missing, only in a sentence or only after a weekday,
-  and the date of a table at the top if no other date is clearly marked.
+  `Angebotsdatum` if the letter's own date is missing, only after a weekday, or older and only in a
+  sentence, and the date of a table at the top if no other date is clearly marked. An invitation
+  with town and date goes to review if it is scanned after the event.
+- The date check was changed once more after these runs: a newer date with a weaker mark makes a
+  clearly marked one doubtful, as in a reminder that names the `Rechnungsdatum` of the invoice.
+  This change is only covered by unit tests so far.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
   filing as long as the user has not confirmed the same misspelled name twice.
