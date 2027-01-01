@@ -367,6 +367,11 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 **Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files. If a folder is only in iCloud, it asks for the names in it, not for their content.
 
+- **Recognized** means: the file ID at the place in the index, then the file ID with the same content, then the same content at that place, then a new file at that place if the old one is nowhere, then the same content anywhere, then the file ID alone. An edited file that was moved and has a new ID as well cannot be recognized.
+- **Missing** means: two complete searches found nothing that could be the document. The trash counts as missing. If a folder cannot be read, or if the user has not settled where a folder is, its documents keep their state.
+- **In doubt, nothing changes.** This is the case if two files could be the document, or if two documents have a claim to one file. The next comparison looks again.
+- A document whose file is back in the inbox is left to the inbox.
+
 **One Mac.** Only one Mac may process an inbox. Two would compete for the same files. Setup says so.
 
 ## 9. App behavior

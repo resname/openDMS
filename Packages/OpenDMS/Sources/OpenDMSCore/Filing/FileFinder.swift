@@ -143,17 +143,18 @@ struct FileFinder: Sendable {
     }
 
     /// A folder disappeared during the search. It may be somewhere else now.
-    private static let changed = FileStoreError.other(EAGAIN)
+    static let changed = FileStoreError.other(EAGAIN)
     /// If something changes all the time, the next attempt has to find out.
-    private static let maximumSearches = 4
+    static let maximumSearches = 4
 
     /// Everything below library and inbox, also files that no location describes.
     ///
+    /// - Parameter willRead: Called before each folder, and ends the search if it throws.
     /// - Returns: `isHidden` is also true inside a hidden folder. `problem` if a folder could not be
     ///   read. One that no download and no second search can solve comes first. Hidden folders do not
     ///   count, because the system has some without access, for example the trash of a disk.
     /// - Throws: If library or inbox itself cannot be read.
-    private func search() throws -> (found: [(item: FileEntry, isHidden: Bool)], problem: FileStoreError?) {
+    func search(willRead: () throws -> Void = {}) throws -> (found: [(item: FileEntry, isHidden: Bool)], problem: FileStoreError?) {
         var found: [(item: FileEntry, isHidden: Bool)] = []
         var problems: [FileStoreError] = []
         var open: [(url: URL, isHidden: Bool)] = []
@@ -166,6 +167,7 @@ struct FileFinder: Sendable {
         }
         for root in [roots.library, roots.inbox] { try read(root, isHidden: false) }
         while let folder = open.popLast() {
+            try willRead()
             do {
                 try read(folder.url, isHidden: folder.isHidden)
             } catch let error as FileStoreError {
