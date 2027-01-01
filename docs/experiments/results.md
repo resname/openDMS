@@ -184,7 +184,8 @@ every answer was right.
   issue and refuse all 121 other dates. They were written while looking at these letters, so
   they will do worse elsewhere.
 - en-2 made the models leave out the sender or shorten it. en-3 took that back.
-- With the quality `clean`, the start was the same: 15, 8 and 3 filed wrong.
+- With the quality `clean`, the start was the same: 15, 8 and 3 filed wrong. `worn` was not
+  measured at the start.
 - The quality `poor` cannot be read. With 2B all 47 letters went to review. It was not run
   again with the later steps.
 - The same letters were used to change and to measure. These counts are therefore too good.
@@ -218,6 +219,32 @@ before had 0. Showing earlier decisions to the model gave 3 (4B) and 2 (2B) more
 
 "Of these all right" needs one click. A letter of a known sender about another subject is the
 dangerous case: the model then tends to the usual folder, and no check can see that.
+
+**The final version in all qualities.** 47 single letters with the checks alone, 48 letters in
+series with the complete rule. In `worn` the text recognition reads about 92 percent of the
+words, which is closest to a bad scan.
+
+| Quality | Model | Single letters: to review (in vain) | Filed right | Filed WRONG | Series: asked | Filed alone | Of these WRONG | Seconds | Memory |
+|---|---|---|---|---|---|---|---|---|---|
+| `clean` | 2B | 17 (2) | 19 | **11** | 35 | 13 | **0** | 2.3 | 1.6 GB |
+| `clean` | 4B | 21 (3) | 25 | **1** | 29 | 19 | **1** | 3.8 | 3.0 GB |
+| `clean` | 9B | 17 (3) | 28 | **2** | 35 | 13 | **0** | 5.2 | 5.6 GB |
+| `photo` | 2B | 17 (2) | 22 | **8** | 37 | 11 | **0** | 2.8 | 1.9 GB |
+| `photo` | 4B | 20 (3) | 27 | **0** | 30 | 18 | **1** | 4.5 | 3.0 GB |
+| `photo` | 9B | 17 (3) | 29 | **1** | 35 | 13 | **0** | 5.8 | 5.7 GB |
+| `worn` | 2B | 18 (1) | 21 | **8** | 38 | 10 | **1** | 2.7 | 1.8 GB |
+| `worn` | 4B | 22 (3) | 22 | **3** | 30 | 18 | **1** | 5.5 | 3.2 GB |
+| `worn` | 9B | 19 (3) | 24 | **4** | 35 | 13 | **0** | 6.0 | 5.7 GB |
+
+- On worn pages a misread name of the sender stays unnoticed, because the checks compare the
+  answer with the same misread text. It ends up in the file name. It does not lead to automatic
+  filing as long as the user has not confirmed the same misspelled name twice.
+- The wrong ones that were filed alone are always the same kind: a known sender writes about
+  another subject, here the town about a fine and a car dealer about a lawn mower.
+- 2B files clearly more wrong than 4B. The app has to say so where the model is chosen.
+- 9B had fewer wrong folders than 4B at the start. With the final version the two are about
+  equal. 9B recognizes more senders, files fewer letters alone, takes up to 1.4 times as long
+  and needs about twice the memory.
 
 ### Report part
 
