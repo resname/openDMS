@@ -180,9 +180,12 @@ struct Evaluation {
                 var examples: [FilingExample] = []
                 if givesExamples {
                     // Read once more by the analyzer, so that its time stays comparable.
-                    examples = user.examples(for: try await recognizer.recognize(item.file).map(\.text).joined(separator: "\n"))
+                    examples = user.examples(for: try await Self.repeating { try await recognizer.recognize(item.file) }
+                        .map(\.text).joined(separator: "\n"))
                 }
-                outcome = .success(try await analyzer.analyze(item.file, folders: folders, examples: examples, context: context))
+                outcome = .success(try await Self.repeating {
+                    try await analyzer.analyze(item.file, folders: folders, examples: examples, context: context)
+                })
             } catch {
                 outcome = .failure(error)
             }
@@ -194,5 +197,16 @@ struct Evaluation {
             try details?.append(Report.detailsLine(of: result, in: name))
         }
         return Report.Row(name: name, results: results, memory: memory)
+    }
+
+    /// Tries up to three times. Vision fails now and then while another process keeps the GPU
+    /// busy, which says nothing about the document. Never repeats because of an answer.
+    static func repeating<Value>(
+        pause: Duration = .seconds(5), _ work: () async throws -> Value
+    ) async throws -> Value {
+        for _ in 1..<3 {
+            do { return try await work() } catch { try await Task.sleep(for: pause) }
+        }
+        return try await work()
     }
 }
