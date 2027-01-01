@@ -17,6 +17,17 @@ public struct FolderCheck: Equatable, Sendable {
     public let unchecked: [FolderID]
 }
 
+/// Names of the starter set that `FolderService.createStarterSet` could not add.
+public struct StarterSetGaps: Equatable, Sendable {
+    /// Something else has this name, for example a file, or a folder that is in the list as another one.
+    public let taken: [String]
+    /// After a restart of the Mac, `Recovery` could not check yet whether a folder of the list has this
+    /// name. Create the set again after that.
+    public let waiting: [String]
+
+    public static let complete = StarterSetGaps(taken: [], waiting: [])
+}
+
 /// The folders into which documents are filed, as the user sees them in the settings.
 ///
 /// The disk counts. Only `createStarterSet` and `add` create folders, and only `renameFolder` changes one.
@@ -46,23 +57,24 @@ public struct FolderService: Sendable {
     /// does not come back, and one that is missing on the disk is not created again, because
     /// `refresh` reports it.
     ///
-    /// - Returns: Names that could not be added, because there is something else with this name.
-    public func createStarterSet(_ language: StarterSet.Language) async throws -> [String] {
+    public func createStarterSet(_ language: StarterSet.Language) async throws -> StarterSetGaps {
         try await filer.exclusively {
             try requireNoOpenRename()
             guard try files.entry(at: roots.library)?.isDirectory == true else { throw FileStoreError.notFound }
             guard try createFolder(at: roots.inbox) else { throw FilingError.nameTaken }
             let known = try store.folders()
-            var refused: [String] = []
+            var taken: [String] = [], waiting: [String] = []
             for (name, details, subfolderPerYear) in StarterSet.folders(language) {
                 if known.contains(where: { $0.looksLike(name) || $0.lostPath?.lowercased() == name.lowercased() }) { continue }
                 do {
                     _ = try add(name, details, subfolderPerYear)
-                } catch FilingError.nameTaken, FilingError.unfinished {
-                    refused.append(name)
+                } catch FilingError.nameTaken {
+                    taken.append(name)
+                } catch FilingError.unfinished {
+                    waiting.append(name)
                 }
             }
-            return refused
+            return StarterSetGaps(taken: taken, waiting: waiting)
         }
     }
 
@@ -154,10 +166,11 @@ public struct FolderService: Sendable {
     ///
     /// - Parameter url: A folder in the library that is not in the list, not hidden, and neither the
     ///   inbox nor in it. No folder in the list may have a name that looks the same to the model.
-    /// - Returns: `lost` are folders that left the list, because the index had them in this place, but
-    ///   they are nowhere in the library. `refresh` reports them as well.
+    /// - Returns: `lost` are folders that left the list, because the index had them in this place. They are
+    ///   nowhere in the library, or the user has to say where they are. `refresh` reports them as well.
     /// - Throws: `FilingError.folderNotConfirmed` with another folder that has to be settled first,
-    ///   because the index has it in this place.
+    ///   because the index has it in this place. Not if this one is not confirmed either: each could be
+    ///   in the place of the other.
     public func relocate(_ id: FolderID, to url: URL) async throws -> (folder: Folder, lost: [FolderID]) {
         try await filer.exclusively {
             try roots.check(in: files)
@@ -172,10 +185,16 @@ public struct FolderService: Sendable {
             else { throw FilingError.folderMissing(id) }
             if try finder.isHidden(chosen) { throw FileStoreError.other(EINVAL) }
             try requireChecked(path, folders.filter { $0.id != id })
+            var unconfirmed: FolderID?
             for other in folders where other.id != id && other.isActive {
                 // The index still has the other one here, but this is not its directory.
                 if RelativePath(other.path)?.lowercased == path.lowercased, let otherID = other.fileID, otherID != item.fileID {
-                    throw FilingError.folderNotConfirmed(other.id)
+                    // What is in the place of this one can have the ID of the other one.
+                    guard isUnconfirmed(folder, folders.filter { $0.id != other.id }) else {
+                        throw FilingError.folderNotConfirmed(other.id)
+                    }
+                    unconfirmed = other.id
+                    continue
                 }
                 if other.looksLike(path.text) { throw FilingError.nameTaken }
                 // Renamed in Finder, and `refresh` did not notice yet. But if there still is a folder in
@@ -190,7 +209,7 @@ public struct FolderService: Sendable {
             folder.isActive = true
             folder.lostPath = nil
             let lost = Set(folders.filter { $0.lostPath != nil }.map(\.id))
-            try place(folder, folders)
+            try place(folder, folders, insteadOf: unconfirmed)
             return (folder, try store.folders().filter { $0.lostPath != nil && !lost.contains($0.id) }.map(\.id))
         }
     }
@@ -234,7 +253,18 @@ public struct FolderService: Sendable {
             folder.path = path.text
             placed.append(folder)
         }
-        while let doubtful = placed.first(where: { isDoubtful($0, placed, folders) }) {
+        /// Nobody knows if the folder in its place is the right one, so the same is true for what was inside.
+        func isInUnconfirmed(_ folder: Folder) -> Bool {
+            guard let listed = folders.first(where: { $0.id == folder.id }), listed.path != folder.path,
+                  let old = RelativePath(listed.path)
+            else { return false }
+            return folders.contains { outer in
+                outer.isActive && RelativePath(outer.path).flatMap { old.rest(after: $0) }?.names.isEmpty == false
+                    && !placed.contains { $0.id == outer.id } && (unchecked.contains(outer.id) || problem != nil)
+                    && isUnconfirmed(outer, folders)
+            }
+        }
+        while let doubtful = placed.first(where: { isDoubtful($0, placed, folders) || isInUnconfirmed($0) }) {
             placed.removeAll { $0.id == doubtful.id }
             unchecked.insert(doubtful.id)
         }
@@ -295,6 +325,16 @@ public struct FolderService: Sendable {
         }
     }
 
+    /// True if there is a folder in its place, but not the one with its ID. Also if nobody can look.
+    private func isUnconfirmed(_ folder: Folder, _ folders: [Folder]) -> Bool {
+        guard let id = folder.fileID, let path = RelativePath(folder.path) else { return false }
+        do {
+            return try finder.directory(of: folder, at: path, folders).map { $0.fileID != id } ?? false
+        } catch {
+            return true
+        }
+    }
+
     /// The folder with the ID of the directory at its path. `nil` if that is not its own.
     private func folderWithNewID(_ folder: Folder, _ folders: [Folder]) throws -> Folder? {
         guard let path = RelativePath(folder.path), let item = try finder.directory(of: folder, at: path, folders),
@@ -315,7 +355,10 @@ public struct FolderService: Sendable {
     }
 
     /// Saves a folder whose place is certain.
-    private func place(_ folder: Folder, _ folders: [Folder]) throws {
+    ///
+    /// - Parameter unconfirmed: The index has it in this place. It leaves the list until the user says
+    ///   where it is.
+    private func place(_ folder: Folder, _ folders: [Folder], insteadOf unconfirmed: FolderID? = nil) throws {
         let old = folders.first { $0.id == folder.id }.flatMap { RelativePath($0.path) }, new = RelativePath(folder.path)
         // Without the others in their places, they could leave the list or move along with this one.
         let others = folders.filter { $0.id != folder.id && RelativePath($0.path)?.lowercased != new?.lowercased }
@@ -330,14 +373,28 @@ public struct FolderService: Sendable {
         }
         let elsewhere = try finder.paths(ofFoldersWithIDs: Set(unknown.compactMap(\.fileID))).paths
         let kept = unknown.filter { other in other.fileID.flatMap { elsewhere[$0] } == nil }
-        try save([folder] + inPlace + kept, folders, checked: renamesToCheck().filter { $0.folderID == folder.id }.map(\.id))
+        try save(
+            [folder] + inPlace + kept, folders, insteadOf: unconfirmed,
+            checked: renamesToCheck().filter { $0.folderID == folder.id }.map(\.id))
     }
 
     /// - Parameters:
     ///   - placed: Every folder whose place is certain, also if it did not change.
+    ///   - unconfirmed: See `place`.
     ///   - checked: See `Store.saveAll`.
-    private func save(_ placed: [Folder], _ folders: [Folder], checked: [JournalID] = []) throws {
-        let (movedAlong, displaced) = try finder.otherFolders(than: corrected(placed, folders), folders)
+    private func save(
+        _ placed: [Folder], _ folders: [Folder], insteadOf unconfirmed: FolderID? = nil, checked: [JournalID] = []
+    ) throws {
+        let known = folders.map { folder in
+            var folder = folder
+            // It can have been reused, so nobody looks for it. The folder keeps it all the same.
+            if folder.id == unconfirmed { folder.fileID = nil }
+            return folder
+        }
+        var (movedAlong, displaced) = try finder.otherFolders(than: corrected(placed, folders), known)
+        for index in displaced.indices where displaced[index].id == unconfirmed {
+            displaced[index].fileID = folders.first { $0.id == unconfirmed }?.fileID
+        }
         try store.saveAll(placed + movedAlong + displaced, before: folders, checked: checked)
     }
 
