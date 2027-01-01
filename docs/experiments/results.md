@@ -250,8 +250,8 @@ words, which is closest to a bad scan.
   do not show what the changes are worth. Only unit tests do. The times were up to 1.6 times as
   long, because other work ran in the VM.
 - Known limits of the date check: it accepts `Elternabend, Dienstag, 14.04.2026` or a date after
-  `Angebotsdatum` if the letter's own date is missing or only in a sentence, and the date of a
-  table at the top if it is the only date with a mark.
+  `Angebotsdatum` if the letter's own date is missing, only in a sentence or only after a weekday,
+  and the date of a table at the top if no other date is clearly marked.
 - On worn pages a misread name of the sender stays unnoticed, because the checks compare the
   answer with the same misread text. It ends up in the file name. It does not lead to automatic
   filing as long as the user has not confirmed the same misspelled name twice.
