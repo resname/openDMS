@@ -44,7 +44,8 @@ public enum FileStoreError: Error, Equatable {
     /// The source is missing, or the folder of the target. The system does not say which,
     /// so ask `FileStore.entry(at:)` for both.
     case notFound
-    /// The content, or a folder on the way, is only in iCloud.
+    /// The content, or a folder on the way, is only in iCloud, or another app keeps the file for
+    /// now. Always means: try again later.
     case notLocal
     /// The volume cannot refuse to replace a file. There is no other way of moving.
     case exclusiveRenameUnsupported
@@ -60,11 +61,15 @@ public protocol FileStore: Sendable {
     /// All items of one level, hidden ones included, in no particular order. Never
     /// downloads, and does not follow `directory` if it is a symbolic link.
     func list(_ directory: URL) throws -> [FileEntry]
+    /// The names of what `list` returns. Unlike `list`, it does not fail because of a single item
+    /// that cannot be read, so the caller can ask for each one with `entry(at:)`.
+    func names(in directory: URL) throws -> [String]
     /// `nil` if nothing is there. Never downloads. Does not follow a link at the end of `url`.
     func entry(at url: URL) throws -> FileEntry?
     /// Asks iCloud for the content and returns at once.
     func requestDownload(_ url: URL) throws
-    /// Reads the content through a file coordinator. Throws `.notLocal` for a placeholder.
+    /// Reads the content through a file coordinator. Throws `.notLocal` for a placeholder, and if
+    /// another app keeps the file for 30 seconds or the task is cancelled before the read begins.
     func sha256(of url: URL) async throws -> String
     /// Moves or renames a file or folder and never replaces anything. After an error,
     /// nothing was moved. The target gets its name in composed Unicode.
@@ -90,4 +95,20 @@ public protocol FileStore: Sendable {
     /// - Parameter items: All on one volume.
     func flush(_ items: [URL]) async throws
     func sameVolume(_ a: URL, _ b: URL) throws -> Bool
+}
+
+extension FileStore {
+    /// The folder that has to be downloaded first if a call for `url` throws `.notLocal`: the
+    /// outermost placeholder on the way, or `url` itself. `nil` if there is none.
+    func placeholder(onTheWayTo url: URL) throws -> URL? {
+        var url = url
+        while true {
+            do {
+                return try entry(at: url)?.isLocal == false ? url : nil
+            } catch FileStoreError.notLocal where url.pathComponents.count > 1 {
+                // Something further out is a placeholder too.
+                url.deleteLastPathComponent()
+            }
+        }
+    }
 }
