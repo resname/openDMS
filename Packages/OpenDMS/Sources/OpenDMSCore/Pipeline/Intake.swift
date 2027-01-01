@@ -210,7 +210,7 @@ struct IntakePass {
             document.readAgain(entry)
             document.state = .review
             document.reasons = kept + [.damaged]
-            document.sha256 = nil
+            (document.sha256, document.modified) = (nil, nil)
         case (.unsupported, .pending), (.unsupported, .waitingForICloud), (.unsupported, .missing):
             document.state = .unsupported
         default: break

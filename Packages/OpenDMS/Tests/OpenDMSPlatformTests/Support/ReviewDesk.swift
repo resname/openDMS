@@ -77,6 +77,12 @@ struct ReviewDesk: Sendable {
         try await undo.undo(try #require(try undo.undoableEntry(for: id)).id)
     }
 
+    var librarian: Librarian {
+        Librarian(
+            files: parts.files, store: parts.store, roots: parts.roots, filer: parts.filer, recognizer: PlainTextRecognizer(),
+            clock: library.tick)
+    }
+
     /// Runs something that must be refused without any effect on files, folders, journal and decisions.
     func expectNoMove(
         _ error: some Error & Equatable, sourceLocation: SourceLocation = #_sourceLocation, _ work: () async throws -> Void

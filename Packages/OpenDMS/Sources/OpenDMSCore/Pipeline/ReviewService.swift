@@ -181,13 +181,16 @@ public struct ReviewService: Sendable {
         let decision = try decision(for: document, folder, metadata, needsMove: target != document.location)
         guard decision.needsMove else {
             var accepted = document
-            (accepted.fileID, accepted.size, accepted.sha256) = (file.fileID, file.size, sha256)
+            accepted.take(file, sha256: sha256, modified: file.modified)
             accepted.place(at: document.location)
             accepted.state = .filed
             accepted.reasons = []
             accepted.filedAt = document.filedAt ?? now()
             // First, so that a decision never counts for something that was not saved.
-            accepted = try save(accepted, metadata)
+            accepted.metadata = metadata
+            // It was edited, and nobody else would notice that anymore.
+            let isEdited = document.sha256 != nil && document.sha256 != sha256
+            if isEdited { try store.saveWithoutText(accepted) } else { try store.save(accepted) }
             try store.save(decision)
             return accepted
         }

@@ -158,20 +158,22 @@ public actor Filer {
         defer { runningMove = nil }
         fault(.afterPlanned)
         let (entry, moved) = try await carryOut(planned, from: source, folders)
-        return try await completeMove(entry, as: moved, sha256: sha256)
+        // The date from before, because that is the one of the checksum.
+        return try await completeMove(entry, as: moved, sha256: sha256, modified: file.modified)
     }
 
     /// Closes the entry of a move that happened, and updates the document.
     ///
     /// - Parameter sha256: Of the file as it is now. `nil` if its content is not on the Mac and
     ///   is not the one that was moved. The next move computes it.
-    func completeMove(_ entry: JournalEntry, as file: FileEntry, sha256: String?) async throws -> Document {
+    /// - Parameter modified: The date of the file when its checksum was computed. `nil` if nobody has read it.
+    func completeMove(
+        _ entry: JournalEntry, as file: FileEntry, sha256: String?, modified: Date?
+    ) async throws -> Document {
         try await flush(entry)
         guard let id = entry.documentID, var document = try store.document(id) else { throw FilingError.sourceMissing }
         document.place(at: entry.target)
-        document.fileID = file.fileID
-        document.size = file.size
-        document.sha256 = sha256
+        document.take(file, sha256: sha256, modified: modified)
         // Not before the move: if that fails, name and metadata still go together. Also after a crash.
         if entry.trigger == .user, entry.kind == .filing || entry.kind == .correction,
            let decision = try store.latestDecision(for: id), decision.needsMove, decision.folderID == document.folderID {
@@ -433,6 +435,17 @@ extension Document {
         self.location = location
         folderID = if case .folder(let folder, _) = location { folder } else { nil }
         if location.isInInbox { filedAt = nil }
+    }
+
+    /// Everything that the index knows about the file itself.
+    ///
+    /// - Parameter modified: The date that the file had when this checksum was computed. `nil` if nobody has
+    ///   read it: then the known date stays as long as the checksum does, and a comparison looks again.
+    mutating func take(_ file: FileEntry, sha256: String?, modified: Date?) {
+        self.modified = modified ?? (sha256 == self.sha256 ? self.modified : nil)
+        self.sha256 = sha256
+        fileID = file.fileID
+        size = file.size
     }
 
     /// Sets what it was before a move that no longer counts. The tags stay, because they are in no name.

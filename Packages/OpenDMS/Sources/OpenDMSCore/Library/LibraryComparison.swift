@@ -479,7 +479,8 @@ struct LibraryComparison {
             found.fileID = item.fileID
             found.state = .review
             found.reasons = [.returnedByUndo]
-            _ = try await save(found, insteadOf: document, File(entry: item, path: nil, isHidden: false, isInInbox: true, isScan: true))
+            _ = try await save(found, insteadOf: document, File(
+                entry: item, path: nil, isHidden: false, isInInbox: true, isScan: true, isThrownAway: false))
         }
     }
 }

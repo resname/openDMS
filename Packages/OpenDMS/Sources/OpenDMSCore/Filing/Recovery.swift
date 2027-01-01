@@ -174,7 +174,8 @@ public struct Recovery: Sendable {
             if entry.documentID == nil {
                 _ = try await filer.completeRename(entry, as: item)
             } else {
-                _ = try await filer.completeMove(entry, as: item, sha256: try await finder.currentChecksum(of: item, entry))
+                let (sha256, modified) = try await finder.currentChecksum(of: item, entry)
+                _ = try await filer.completeMove(entry, as: item, sha256: sha256, modified: modified)
             }
             return .completed(entry.id)
         case .source:

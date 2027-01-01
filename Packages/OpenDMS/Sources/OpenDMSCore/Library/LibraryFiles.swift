@@ -9,11 +9,11 @@ struct LibraryFiles {
         let isHidden, isInInbox: Bool
         /// The scanner of the inbox finds it.
         let isScan: Bool
+        /// Nobody looks there for anything, see `FileFinder.isHidden`.
+        let isThrownAway: Bool
 
         /// Nobody would look for a filed document in the trash or in the inbox.
         var canBeFiled: Bool { !isHidden && !isInInbox && path != nil }
-        /// In the trash, or in a subfolder of the inbox, where nobody looks for anything.
-        var isThrownAway: Bool { isHidden || (isInInbox && !isScan) }
     }
 
     private struct FolderPlace {
@@ -75,7 +75,9 @@ struct LibraryFiles {
                 continue
             }
             let isScan = isInInbox && !isHidden && roots.location(of: item.url, folders: [])?.isInInbox == true
-            let file = File(entry: item, path: path?.text, isHidden: isHidden, isInInbox: isInInbox, isScan: isScan)
+            let file = File(
+                entry: item, path: path?.text, isHidden: isHidden, isInInbox: isInInbox, isScan: isScan,
+                isThrownAway: isHidden || finder.isHidden(item))
             byID[item.fileID, default: []].append(file)
             if let path { byPath[path.text] = file }
             if file.canBeFiled, item.kind != nil { bySize[item.size, default: []].append(file) }

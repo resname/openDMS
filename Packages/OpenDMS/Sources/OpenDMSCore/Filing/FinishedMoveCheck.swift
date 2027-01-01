@@ -190,14 +190,12 @@ struct FinishedMoveCheck: Sendable {
         // The file of another document could only come here because this one had left.
         var hasStranger = false
         if let other { hasStranger = try store.document(fileID: other.fileID).map { $0.id == id } ?? true }
-        let sha256 = try await finder.currentChecksum(of: file, moves[number])
+        let (sha256, modified) = try await finder.currentChecksum(of: file, moves[number])
         // That took time, and something else may have been saved.
         guard var document = try store.document(id) else { return .unclear }
         document.place(at: roots.location(of: file.url, folders: folders) ?? oldPlaces[number])
         document.takeBackMetadata(of: moves[number])
-        document.sha256 = sha256
-        document.fileID = file.fileID
-        document.size = file.size
+        document.take(file, sha256: sha256, modified: modified)
         document.state = .review
         document.reasons = hasStranger ? [.foundAtOldPlace, .bothCopiesFound] : [.foundAtOldPlace]
         try store.finishCheck(

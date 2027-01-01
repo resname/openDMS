@@ -59,10 +59,12 @@ struct FileFinder: Sendable {
     func composedName(_ url: URL) -> String { url.lastPathComponent.precomposedStringWithCanonicalMapping }
 
     /// The document may have been edited since the entry was written. If its content is only in
-    /// iCloud or cannot be read, it counts as unchanged with the same size. Otherwise this is
-    /// `nil`, and the next move computes it.
-    func currentChecksum(of item: FileEntry, _ entry: JournalEntry) async throws -> String? {
-        let known = item.size == entry.size ? entry.sha256 : nil
+    /// iCloud or cannot be read, it counts as unchanged with the same size. Otherwise the checksum
+    /// is `nil`, and the next move computes it.
+    ///
+    /// - Returns: `modified` only if the content was read.
+    func currentChecksum(of item: FileEntry, _ entry: JournalEntry) async throws -> (sha256: String?, modified: Date?) {
+        let known = (item.size == entry.size ? entry.sha256 : nil, nil as Date?)
         if !item.isLocal { return known }
         let sha256: String
         do {
@@ -72,7 +74,7 @@ struct FileFinder: Sendable {
         }
         // Size and checksum have to belong together. The next run tries again.
         guard try files.entry(at: item.url) == item else { throw FilingError.contentChanged }
-        return sha256
+        return (sha256, item.modified)
     }
 
     // MARK: Searching
@@ -177,11 +179,14 @@ struct FileFinder: Sendable {
     }
 
     /// True if nobody would look for the file where it is: in the trash, or in a folder inside the inbox,
-    /// where the app does not look and which is not the library either.
+    /// where the app does not look and which is not the library either. Review, inbox and comparison all
+    /// have to use this, so that a document is not missing for one and filed for the other.
     func isHidden(_ file: FileEntry) -> Bool {
-        guard let library = RelativePath(absolute: roots.library), let path = RelativePath(absolute: file.url)?.rest(after: library)
-        else { return file.isHidden }
-        return file.isHidden || path.names.contains { $0.hasPrefix(".") } || roots.isInInbox(path.parent.parent)
+        guard let path = RelativePath(absolute: file.url), !file.isHidden else { return file.isHidden }
+        if let library = RelativePath(absolute: roots.library), let path = path.rest(after: library) {
+            return path.names.contains { $0.hasPrefix(".") } || roots.isInInbox(path.parent.parent)
+        }
+        return RelativePath(absolute: roots.inbox).flatMap { path.rest(after: $0) }.map { $0.names.count > 1 } ?? false
     }
 
     /// All files that have a location, without links. Throws if the search is not complete.
