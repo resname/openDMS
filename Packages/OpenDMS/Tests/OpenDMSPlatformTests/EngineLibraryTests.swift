@@ -182,3 +182,37 @@ private let hour: TimeInterval = 60 * 60
     #expect(await scene.engine.uncheckedDocuments.isEmpty)
     try library.expectConsistentIndex(library.store, [id])
 }
+
+/// Somebody saves a letter that the app has just filed alone. Whenever that happens, the search finds the new
+/// content in the end, or the user is asked.
+@Test(arguments: 0...24, [false, true])
+func readsALetterAgainThatWasEditedRightAfterItsMove(access: Int, intoNewFile: Bool) async throws {
+    let library = try TestLibrary(), left = Mutex<Int?>(nil), edited = Mutex<URL?>(nil)
+    try await library.confirmLetters(2)
+    let files = HookedFiles(library.files, after: { call in
+        let isNow = left.withLock { left in
+            if call.name == .move { left = access } else if let now = left { left = now - 1 }
+            return left == 0
+        }
+        guard isNow else { return }
+        let paths = library.paths().filter { !$0.hasPrefix("_Inbox") && !$0.contains("confirmed") && $0.hasSuffix(".pdf") }
+        guard let path = paths.first else { return }
+        let url = library.url.appending(path: path)
+        try Data(letter(77).utf8).write(to: url, options: intoNewFile ? .atomic : [])
+        edited.withLock { $0 = url }
+    })
+    let scene = library.scene(files: files)
+    try library.addFile("_Inbox/Scan 1.pdf", letter(11))
+    try await scene.start()
+    try await scene.advance(by: 5)
+    for _ in 1...3 { try await scene.advance(by: hour) }
+    guard edited.withLock({ $0 }) != nil else { return }
+    let document = try scene.document("Scan 1.pdf")
+    if access == 0, intoNewFile {
+        // Nobody knows whether this is the file that was moved, so the user has to say it.
+        #expect(document.state == .review && document.reasons == [.fileReplaced])
+    } else {
+        #expect(document.state == .filed)
+        #expect(try library.store.text(of: document.id).map(\.text) == [letter(77)])
+    }
+}

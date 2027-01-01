@@ -23,12 +23,16 @@ private let more = ProcessInfo.processInfo.environment["OPENDMS_SEEDS"].flatMap(
 /// As an app saves into the same file, or into a new one in its place. Coordinated, so that it does not write
 /// into a file that is just moved, or bring back one that is gone already.
 ///
-/// - Returns: The old content. `nil` if nothing was written.
-private func edit(_ file: URL, _ text: String, intoNewFile: Bool = false) -> String? {
-    var old: String?, problem: NSError?
+/// - Returns: The old content, and where the file was. Whoever waits for a move gets the new place, and then
+///   edits a letter that is filed already. `nil` if nothing was written.
+private func edit(_ file: URL, _ text: String, intoNewFile: Bool = false) -> (old: String, folder: String)? {
+    var old: (String, String)?, problem: NSError?
     NSFileCoordinator().coordinate(writingItemAt: file, options: intoNewFile ? .forReplacing : [], error: &problem) { file in
         guard let content = try? String(contentsOf: file, encoding: .utf8) else { return }
-        do { try Data(text.utf8).write(to: file, options: intoNewFile ? .atomic : []); old = content } catch {}
+        do {
+            try Data(text.utf8).write(to: file, options: intoNewFile ? .atomic : [])
+            old = (content, file.deletingLastPathComponent().lastPathComponent)
+        } catch {}
     }
     return old
 }
@@ -61,7 +65,7 @@ func losesNothingInRandomSteps(seed: Int) async throws {
             .filter { $0.hasSuffix(".pdf") }.sorted().randomElement(using: &numbers)
     }
     func number(_ range: ClosedRange<Int>) -> Int { Int.random(in: range, using: &numbers) }
-    var replaced: Set<String> = []
+    var replaced: Set<String> = [], editedAfterTheMove: Set<String> = []
     for _ in 1...400 {
         switch number(0...22) {
         case 0...4:
@@ -87,7 +91,12 @@ func losesNothingInRandomSteps(seed: Int) async throws {
         case let step where [7, 16, 17].contains(step):
             guard let file = aFile() else { continue }
             let text = newText()
-            if let old = edit(library.inbox.appending(path: file), text, intoNewFile: step == 7) { replaced.insert(old) } else { contents.remove(text) }
+            guard let (old, folder) = edit(library.inbox.appending(path: file), text, intoNewFile: step == 7) else {
+                contents.remove(text)
+                continue
+            }
+            replaced.insert(old)
+            if folder != "_Inbox" { editedAfterTheMove.insert(text) }
         default: time.advance(by: Double(number(1...20)))
         }
         if Bool.random(using: &numbers) { try await Task.sleep(for: .milliseconds(number(0...6))) }
@@ -113,6 +122,8 @@ func losesNothingInRandomSteps(seed: Int) async throws {
         let moves = try library.store.journal(for: document.id).filter { $0.state == .done }
         guard document.state == .filed, moves.max(by: { $0.sequence < $1.sequence })?.trigger == .automatic else { continue }
         alone += 1
+        // Right when it was filed alone, and edited since. The comparison below has to notice that.
+        if let text, editedAfterTheMove.contains(text) { continue }
         #expect(try library.store.text(of: document.id).map(\.text) == [text])
     }
     #expect(alone > 0)
@@ -120,5 +131,14 @@ func losesNothingInRandomSteps(seed: Int) async throws {
     let known = Set(documents.map(\.location))
     #expect(files.allSatisfy { !$0.hasPrefix("_Inbox/") || known.contains(.inbox(name: String($0.dropFirst(7)))) })
     #expect(try library.store.plannedEntries().isEmpty)
+
+    // The comparison finds out what the user has edited in the library. If another app has saved a new file in
+    // the place of the old one, it can be unable to say whose file that is. Then it has to say so.
+    for _ in 1...2 { try await scene.advance(by: 60 * 60) }
+    let unchecked = await engine.uncheckedDocuments
+    for document in try library.store.documents(in: [.filed]) where !unchecked.contains(document.id) {
+        let file = try #require(library.roots.url(for: document.location, folders: folders))
+        #expect(try library.store.text(of: document.id).map(\.text) == [String(contentsOf: file, encoding: .utf8)])
+    }
     await engine.stop()
 }
