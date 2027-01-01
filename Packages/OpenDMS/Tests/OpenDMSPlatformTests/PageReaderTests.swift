@@ -285,6 +285,26 @@ func readsTablesWithNarrowGaps(type: Double, gap: Double) async throws {
     #expect(hits * 100 >= words.count * 97, "\(hits) of \(words.count)")
 }
 
+/// Otherwise, nobody can tell which of the two dates is the day of the invoice.
+@Test(arguments: [42, 46], [0, 1.2])
+func keepsLabelsWithTheirValues(type: Double, degrees: Double) async throws {
+    let image = try page(degrees: degrees) { sheet in
+        sheet.write("Stadtwerke Beispielstadt GmbH", size: 64, x: 200, y: 180)
+        for (row, text) in ["Frau Erika Mustermann", "Musterweg 1", "12345 Beispielstadt"].enumerated() {
+            sheet.write(text, size: type, x: 200, y: 480 + Double(row) * type * 1.7)
+        }
+        for (row, text) in [("Kundennummer", "55512"), ("Rechnungsdatum", "03.02.2026"), ("Fällig am", "17.02.2026")].enumerated() {
+            sheet.write(text.0, size: type, x: 1400, y: 480 + Double(row) * type * 1.7)
+            sheet.write(text.1, size: type, x: 1900, y: 480 + Double(row) * type * 1.7)
+        }
+        for row in 0..<8 { sheet.write("Zeile \(row + 1) eines gewöhnlichen Briefes an Sie", size: type, x: 200, y: 1000 + Double(row) * 70) }
+    }
+    let lines = try await PageReader().read(image).text.split(separator: "\n").map(String.init)
+    for line in ["Musterweg 1", "Kundennummer 55512", "Rechnungsdatum 03.02.2026", "Fällig am 17.02.2026"] {
+        #expect(lines.contains(line), "\(lines)")
+    }
+}
+
 /// The general terms beside a letter must not run into its sentences.
 @Test func keepsSmallPrintBesideALetterTogether() async throws {
     let image = try page { sheet in

@@ -88,4 +88,49 @@ struct ReadLine {
         }
         return rows.flatMap { $0.sorted { $0.start.x < $1.start.x } }
     }
+
+    // MARK: Labels and values
+
+    /// Joins labels with the values beside them, as in `Kundennummer 55512` above `Datum 12.03.2026`.
+    /// Vision returns such a block as two columns: first all labels, then all values.
+    ///
+    /// Only pairs of short pieces count, and only if there are two with the same left edges, so
+    /// that an address stays apart from the block beside it, and a column of text from the next.
+    static func joiningLabels(in lines: [ReadLine], slope: Double) -> [ReadLine] {
+        // As if the page were not tilted. A block is too low for a difference from left to right.
+        func y(_ line: ReadLine) -> Double { line.start.y - line.start.x * slope }
+
+        let pairs = lines.indices.compactMap { value -> (label: Int, value: Int)? in
+            let line = lines[value]
+            guard line.isValue else { return nil }
+            // What stands next to it on the left.
+            let label = lines.indices.filter { index in
+                lines[index].start.x < line.start.x && abs(y(lines[index]) - y(line)) < min(lines[index].height, line.height) / 2
+            }.max { lines[$0].end.x < lines[$1].end.x }
+            guard let label, lines[label].isLabel, line.start.x - lines[label].end.x < line.height * 12 else { return nil }
+            return (label, value)
+        }
+        let isBlock = pairs.map { pair in
+            pairs.contains { other in
+                let distance = abs(y(lines[other.label]) - y(lines[pair.label])), height = lines[pair.label].height
+                return other.label != pair.label && distance < height * 5
+                    && abs(lines[other.label].start.x - lines[pair.label].start.x) < height / 2
+                    && abs(lines[other.value].start.x - lines[pair.value].start.x) < height / 2
+            }
+        }
+        let values = Dictionary(zip(pairs, isBlock).filter(\.1).map { ($0.0.label, $0.0.value) }) { first, _ in first }
+        let joined = Set(values.values)
+        return lines.indices.filter { !joined.contains($0) }.map { index in
+            guard let value = values[index] else { return lines[index] }
+            return ReadLine(
+                text: lines[index].text + " " + lines[value].text, start: lines[index].start, end: lines[value].end,
+                height: lines[index].height, distance: min(lines[index].distance, lines[value].distance))
+        }
+    }
+
+    private var isShort: Bool { length < height * 12 }
+    /// Such as `Fällig am`. Not `12345 Beispielstadt`.
+    private var isLabel: Bool { isShort && text.first?.isLetter == true && !text.contains(where: \.isNumber) }
+    /// Such as `55512`, `RE-4711` or `12. März 2026`. Not `Rechnungsnummer 4711`.
+    private var isValue: Bool { isShort && text.prefix { !$0.isWhitespace }.contains(where: \.isNumber) }
 }

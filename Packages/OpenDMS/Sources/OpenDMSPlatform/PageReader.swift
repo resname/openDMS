@@ -39,6 +39,7 @@ struct PageReader {
         let missing = Self.missing(in: written, readAs: first, longSide: max(page.width, page.height))
 
         var read = first
+        let slope = WrittenLines.slope(of: written)
         for range in Self.ranges(of: missing, on: page) {
             var new: [ReadLine] = []
             for part in Self.parts(of: range, with: missing, on: page) {
@@ -47,13 +48,13 @@ struct PageReader {
             }
             read = ReadLine.merge(
                 read, with: ReadLine.withoutRepetitions(new), unread: missing.flatMap(\.points),
-                ink: written.flatMap(\.points), slope: WrittenLines.slope(of: written))
+                ink: written.flatMap(\.points), slope: slope)
         }
         // Shorter pieces do not count, because they can be anything.
         let certain = written.filter { $0.isFlat && !$0.isShort && !$0.isStrokes }
         let lost = certain.count { !Self.isRead($0, in: read) }
         let isComplete = read.isEmpty ? written.allSatisfy(\.isShort) : lost < 3 || lost * 100 < certain.count * 15
-        return (read.map(\.text).joined(separator: "\n"), isComplete)
+        return (ReadLine.joiningLabels(in: read, slope: slope).map(\.text).joined(separator: "\n"), isComplete)
     }
 
     /// The lines to read again: what was not read, and whole blocks of small type. Vision reads
