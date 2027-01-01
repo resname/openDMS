@@ -229,6 +229,13 @@ public final class SQLiteStore: Store {
                         WHERE id = ? AND state = 'done' AND id IN (SELECT entry_id FROM finished_move)
                         """, arguments: [id.rawValue.uuidString])
                 guard db.changesCount == 1 else { throw Failure.notToCheck }
+                // What the user said after this move was about the document as it was then.
+                try db.execute(
+                    sql: """
+                        UPDATE decision SET is_active = 0 WHERE EXISTS (
+                            SELECT 1 FROM journal WHERE journal.id = ? AND journal.document_id = decision.document_id
+                                AND journal.sequence <= decision.after_sequence)
+                        """, arguments: [id.rawValue.uuidString])
             }
             for id in entries {
                 try db.execute(sql: "DELETE FROM finished_move WHERE entry_id = ?", arguments: [id.rawValue.uuidString])

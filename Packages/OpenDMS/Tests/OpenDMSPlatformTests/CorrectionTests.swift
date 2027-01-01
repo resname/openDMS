@@ -348,3 +348,44 @@ private let addendumName = "2026-05-05 Nordlicht – Nachtrag.pdf"
     #expect(try await desk.correct(id, letterMetadata(title: "x")).folderID == library.a.id)
     #expect(library.paths() == ["Z/2026-03-14 Musterhaus Versicherung AG – x.pdf"])
 }
+
+/// The download settles it, and there is nothing that the user could decide.
+@Test func waitsForAFolderAroundTheOneOfTheDocument() async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan()
+    try library.addFolder("Around")
+    try library.addFolder("Around/Inner")
+    let inner = Folder(id: FolderID(), path: "Around/Inner", fileID: nil, details: "", subfolderPerYear: false, isActive: true)
+    try desk.store.save(inner)
+    _ = try await desk.folders.refresh()
+    try await desk.confirm(id, in: inner)
+    try library.files.makePlaceholder(library.url.appending(path: "Around"))
+    let before = try desk.document(id)
+    for metadata in [letterMetadata(tags: ["neu"]), letterMetadata(title: "x")] {
+        try await desk.expectNoMove(FilingError.store(.notLocal)) { try await desk.correct(id, in: inner, metadata) }
+        #expect(try desk.document(id) == before)
+    }
+    #expect(library.files.state.withLock { $0.downloads.contains { $0.lastPathComponent == "Around" } })
+    library.files.state.withLock { $0.placeholders = [] }
+    #expect(try await desk.correct(id, in: inner, letterMetadata(title: "x")).folderID == inner.id)
+}
+
+/// The type was about the document after the lost move, so it ends together with it.
+@Test func aDecisionEndsWithTheLostMoveBeforeIt() async throws {
+    let desk = try ReviewDesk(), library = desk.library, id = try await desk.scan(), other = try await desk.scan("2.pdf", 2)
+    try await desk.confirm(id)
+    try await desk.correct(id, addendum)
+    var typed = addendum
+    typed.documentType = "Bescheid"
+    try await desk.correct(id, typed)
+    // Nothing of this was lost.
+    try await desk.confirm(other, letterMetadata(title: "Andere"))
+    try library.moveByHand("A/\(addendumName)", to: "A/\(letterName)")
+    let store = try library.restartedStore()
+    _ = try await library.services(store: store).recovery.run()
+    try await desk.correct(id, letterMetadata(title: "Vierter"))
+    #expect(Set(try desk.store.confirmedFilings().map(\.title)) == ["Vierter", "Andere"])
+    let undone = try await desk.undoNewest(id)
+    #expect(undone.state == .filed && undone.metadata == letterMetadata())
+    // As after every correction that failed: the user thinks that the first one is wrong.
+    #expect(try desk.store.confirmedFilings().map(\.title) == ["Andere"])
+}

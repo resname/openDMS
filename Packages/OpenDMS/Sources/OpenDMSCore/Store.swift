@@ -44,7 +44,8 @@ public protocol Store: Sendable {
     ///
     /// - Parameters:
     ///   - notMoved: Those of the entries that did not reach the disk. This is the only way to
-    ///     change a closed entry. Throws if one is not noted for a check anymore.
+    ///     change a closed entry. Throws if one is not noted for a check anymore. Decisions about the
+    ///     same document that were made after such a move never count again.
     ///   - folders: With their real paths. All change at once, so they can swap them. One
     ///     that was inside another one comes before it.
     func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]) throws
@@ -160,7 +161,8 @@ public struct Decision: Codable, Equatable, Sendable {
     ///
     /// So after an undone correction the decision before it counts again, but not after one that
     /// failed: the user still thinks that the old folder is wrong. What the user has said after the undone
-    /// one and without a move, for example about the type, no longer counts either.
+    /// one and without a move, for example about the type, no longer counts either. The same if the
+    /// move was lost, see `finishCheck`.
     public var isActive: Bool
 
     public init(

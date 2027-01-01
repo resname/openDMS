@@ -234,8 +234,12 @@ public struct ReviewService: Sendable {
         // Otherwise a folder that was renamed in Finder would seem to be another one. This can change the
         // place of the document in the index.
         let unchecked = try self.folders.refreshNow().unchecked
-        // Its place says nothing now, and the document would leave its folder.
-        if let id = known.folderID, unchecked.contains(id) { throw FilingError.folderNotConfirmed(id) }
+        if let id = known.folderID, unchecked.contains(id) {
+            // Throws if a folder around it has to be downloaded first. Then there is nothing to decide.
+            if let place = roots.url(for: known.location, folders: try store.folders()) { _ = try finder.entry(at: place) }
+            // Its place says nothing now, and the document would leave its folder.
+            throw FilingError.folderNotConfirmed(id)
+        }
         let known = try store.document(known.id) ?? known, folders = try store.folders(), file: FileEntry, location: Location
         do {
             (file, location) = try await finder.currentFile(of: known, isConfirmed: true, folders)
