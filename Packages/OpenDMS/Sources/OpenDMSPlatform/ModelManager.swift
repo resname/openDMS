@@ -1,0 +1,152 @@
+import Foundation
+import OpenDMSCore
+import Synchronization
+
+/// The model that the user chose, in memory only while there is work.
+///
+/// Answers, changes of the model and unloading happen one after the other. So a model is
+/// never unloaded during an answer, and two models are never in memory together.
+///
+/// What the caller has to do:
+/// - Call `classify` only when no text is being recognized. The model is loaded in there,
+///   and together both need several gigabytes. The manager cannot see the recognition.
+/// - Call `unload` for every element of `MachineMonitor.lowMemory`.
+/// - Let the user start a download with `ModelDownloader`. The manager never does. Without
+///   the files, a model reports `.notDownloaded`.
+///
+/// Every problem and error of the chosen model is passed on unchanged.
+public actor ModelManager: DocumentClassifier {
+    /// How long a model stays in memory after the last document.
+    private static let idleTime = Duration.seconds(5 * 60)
+
+    private let factory: @Sendable (ModelChoice) throws -> any DocumentClassifier
+    private let clock: any Clock<Duration>
+
+    /// Nil until the first successful `select`.
+    public private(set) var selected: ModelChoice?
+    private var classifier: (any DocumentClassifier)?
+    private nonisolated let currentDescriptor = Mutex(
+        ModelDescriptor(id: "none", displayName: "", contextTokens: 4096))
+
+    /// Runs from the end of an answer to the start of the next one.
+    private var idleTimer: Task<Void, Never>?
+
+    private var isBusy = false
+    private var waiting: [(id: UUID, turn: CheckedContinuation<Void, any Error>)] = []
+    /// For tests.
+    var numberWaiting: Int { waiting.count }
+
+    /// - Parameter factory: Makes the classifier for a choice without loading its model. The
+    ///   app supplies it, because this package does not know MLX.
+    public init(
+        factory: @escaping @Sendable (ModelChoice) throws -> any DocumentClassifier,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
+        self.factory = factory
+        self.clock = clock
+    }
+
+    /// Of the model that answers now. It changes with the end of `select`.
+    public nonisolated var descriptor: ModelDescriptor { currentDescriptor.withLock { $0 } }
+
+    /// Changes the model. The new one is loaded with the next document.
+    ///
+    /// Waits for a running answer, which can take minutes with a slow server. To change at
+    /// once, cancel the task with the answer first.
+    ///
+    /// - Throws: The error of the factory, or `CancellationError`. The old model then stays.
+    public func select(_ choice: ModelChoice) async throws {
+        let new = try factory(choice)
+        try await takeTurn()
+        defer { endTurn() }
+        guard choice != selected else { return }
+        await freeMemory()
+        classifier = new
+        selected = choice
+        currentDescriptor.withLock { $0 = new.descriptor }
+    }
+
+    /// Never loads the model.
+    public func availability() async throws -> ClassifierAvailability {
+        guard let classifier else { return .unavailable(.notChosen) }
+        return try await classifier.availability()
+    }
+
+    public func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer {
+        try await takeTurn()
+        defer { endTurn() }
+        guard let classifier else { throw ClassifierError.unavailable(.notChosen) }
+        idleTimer?.cancel()
+        // Also after an error, because the model may have been loaded before it.
+        defer { startIdleTimer() }
+        return try await classifier.classify(request)
+    }
+
+    /// Frees the memory at once, or right after the running answer. The next document loads
+    /// the model again.
+    public func unload() async {
+        // In a task of its own, so it also happens if the caller is cancelled.
+        await Task {
+            guard (try? await takeTurn()) != nil else { return }
+            defer { endTurn() }
+            await freeMemory()
+        }.value
+    }
+
+    // MARK: Memory
+
+    private func startIdleTimer() {
+        idleTimer = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.idleTime) } catch { return }
+            await self?.unloadIfIdle()
+        }
+    }
+
+    private func unloadIfIdle() async {
+        // Whoever is busy either starts the timer again or frees the memory.
+        guard !Task.isCancelled, !isBusy else { return }
+        isBusy = true
+        defer { endTurn() }
+        idleTimer = nil  // This task. It must not be cancelled any more.
+        await freeMemory()
+    }
+
+    /// Only for whoever has the turn.
+    private func freeMemory() async {
+        idleTimer?.cancel()
+        idleTimer = nil
+        await classifier?.unload()
+    }
+
+    // MARK: One after the other
+
+    /// Waits until nobody else works with the model. `endTurn` has to follow.
+    ///
+    /// - Throws: `CancellationError`. The caller then has no turn.
+    private func takeTurn() async throws {
+        try Task.checkCancellation()
+        guard isBusy else {
+            isBusy = true
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiting.append((id, $0)) }
+        } onCancel: {
+            Task { await leaveLine(id) }
+        }
+    }
+
+    private func leaveLine(_ id: UUID) {
+        guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.remove(at: index).turn.resume(throwing: CancellationError())
+    }
+
+    private func endTurn() {
+        if waiting.isEmpty {
+            isBusy = false
+        } else {
+            waiting.removeFirst().turn.resume()
+        }
+    }
+}

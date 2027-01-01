@@ -38,6 +38,12 @@ private final class Fixture {
         }
     }
 
+    func placePartialWeights(_ data: Data) async throws {
+        let directory = await downloader().directory(for: model)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: directory.appending(path: "model.safetensors.partial"))
+    }
+
     deinit { try? FileManager.default.removeItem(at: root) }
 }
 
@@ -169,6 +175,60 @@ private final class Fixture {
     fixture.server.set(.normal, for: "model.safetensors")
     _ = try await downloader.download(model) { _ in }
     #expect(fixture.server.requests.last?.value(forHTTPHeaderField: "Range") == "bytes=40000-")
+}
+
+@Test(.timeLimit(.minutes(1))) func refusesASecondDownloadOfTheSameModel() async throws {
+    let fixture = Fixture(), other = Fixture()
+    fixture.server.set(.stall(after: 40_000), for: "model.safetensors")
+    let (arrived, continuation) = AsyncStream<Void>.makeStream()
+    let model = fixture.model
+    let downloader = fixture.downloader()
+    let first = Task {
+        try await downloader.download(model) { if $0 > 0.3 { continuation.yield() } }
+    }
+    for await _ in arrived { break }
+
+    await #expect(throws: DownloadError.alreadyRunning) { try await downloader.download(model) { _ in } }
+    // Another downloader stands for another process with the same folder.
+    await #expect(throws: DownloadError.alreadyRunning) { try await fixture.downloader().download(model) { _ in } }
+    _ = try await downloader.download(other.model) { _ in }
+    #expect(fixture.server.requests.count == 2)
+
+    first.cancel()
+    await #expect(throws: CancellationError.self) { try await first.value }
+    fixture.server.set(.normal, for: "model.safetensors")
+    let directory = try await fixture.downloader().download(model) { _ in }
+    #expect(try Data(contentsOf: directory.appending(path: "model.safetensors")) == weights)
+}
+
+@Test func finishesAFileThatOnlyLacksItsName() async throws {
+    let fixture = Fixture()
+    try await fixture.placePartialWeights(weights)
+    let directory = try await fixture.downloader().download(fixture.model) { _ in }
+    #expect(fixture.server.requests.compactMap { $0.url?.lastPathComponent } == ["config.json"])
+    #expect(try Data(contentsOf: directory.appending(path: "model.safetensors")) == weights)
+}
+
+/// A power failure can leave a partial file with the right length and without its content.
+@Test func throwsAwayADamagedPartialFile() async throws {
+    let fixture = Fixture()
+    try await fixture.placePartialWeights(Data(count: 40_000))
+    await #expect(throws: DownloadError.checksumMismatch("model.safetensors")) {
+        try await fixture.downloader().download(fixture.model) { _ in }
+    }
+    #expect(await !fixture.downloader().isComplete(fixture.model))
+    _ = try await fixture.downloader().download(fixture.model) { _ in }
+    #expect(fixture.server.requests.last?.value(forHTTPHeaderField: "Range") == nil)
+    #expect(await fixture.downloader().isComplete(fixture.model))
+}
+
+@Test func usesTheSimpleNumberIfTheVolumeCannotSayWhatItCouldFree() throws {
+    #expect(ModelDownloader.freeSpace(withPurgeable: 7, withoutPurgeable: 5) == 7)
+    #expect(ModelDownloader.freeSpace(withPurgeable: nil, withoutPurgeable: 5) == 5)
+    // Some volumes report 0 instead of nothing.
+    #expect(ModelDownloader.freeSpace(withPurgeable: 0, withoutPurgeable: 5) == 5)
+    #expect(ModelDownloader.freeSpace(withPurgeable: nil, withoutPurgeable: nil) == 0)
+    #expect(try ModelDownloader.freeSpace(at: .temporaryDirectory) > 0)
 }
 
 @Test func theCatalogNamesPinnedFiles() {

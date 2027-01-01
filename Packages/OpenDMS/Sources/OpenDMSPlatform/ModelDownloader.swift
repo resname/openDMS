@@ -8,16 +8,21 @@ public enum DownloadError: Error, Equatable {
     /// `needed` includes a reserve of 20 %.
     case notEnoughDiskSpace(needed: Int64)
     case http(Int)
+    /// This model is being downloaded already, by this app or by another process.
+    case alreadyRunning
 }
 
 /// Loads models from Hugging Face into `root/<repository>/<revision>`.
 ///
-/// A file is written to `<name>.partial` and gets its real name only after its SHA-256
-/// matched. An interrupted download leaves the partial file, and the next call asks the
-/// server for the rest. Because the revision is pinned, the rest always fits.
+/// A file is written to `<name>.partial` and gets its real name only after it is safely on
+/// the disk and its SHA-256 matched. An interrupted download leaves the partial file, and the
+/// next call asks the server for the rest. Because the revision is pinned, the rest always fits.
 ///
 /// Hugging Face redirects large files to a content delivery network. The checksum
 /// protects the content wherever it comes from.
+///
+/// A download is gigabytes, so only the user starts one. Nothing in openDMS calls `download`
+/// on its own.
 public actor ModelDownloader {
     private let root: URL
     private let session: URLSession
@@ -42,22 +47,26 @@ public actor ModelDownloader {
         model.isComplete(in: directory(for: model))
     }
 
-    /// Loads what is missing. Do not call it twice at the same time for one model: both
-    /// calls would write to the same partial file, and the checksum would then fail.
+    /// Loads what is missing. If the task is cancelled, the bytes so far stay for the next call.
     ///
     /// - Parameter progress: Called with the share of all bytes, from 0 to 1, on any thread.
     /// - Returns: The folder with the complete model.
+    /// - Throws: `DownloadError`, `CancellationError`, or the error of the connection or the
+    ///   disk. After every error, the next call continues with what is there and intact.
     public func download(
         _ model: LocalModel, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
         let directory = directory(for: model)
-        let missing = model.files.filter { !$0.isComplete(in: directory) }
-        guard !missing.isEmpty else {
+        guard !isComplete(model) else {
             progress(1)
             return directory
         }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let lock = try Self.lock(directory)
+        defer { close(lock) }
+        // Only now, because another download may have ended just before.
+        let missing = model.files.filter { !$0.isComplete(in: directory) }
         let missingBytes = missing.reduce(0) { sum, file in
             sum + file.size - min(partialFile(of: file, in: directory).fileSize ?? 0, file.size)
         }
@@ -99,6 +108,7 @@ public actor ModelDownloader {
         let size = partial.fileSize ?? 0
         // Ended early without an error. The bytes so far are kept.
         if size < file.size { throw URLError(.networkConnectionLost) }
+        try Self.flush(partial)
         guard size == file.size, try Self.sha256(of: partial) == file.sha256 else {
             try FileManager.default.removeItem(at: partial)
             throw DownloadError.checksumMismatch(file.path)
@@ -116,6 +126,32 @@ public actor ModelDownloader {
     private func address(of file: ModelFile, in model: LocalModel) -> URL {
         URL(string: "https://huggingface.co/")!
             .appending(path: "\(model.repository)/resolve/\(model.revision)/\(file.path)")
+    }
+
+    /// Two downloads would write to the same partial files. The lock of the system also covers
+    /// other processes, and it ends with a process that crashes.
+    ///
+    /// - Returns: A descriptor that holds the lock until it is closed.
+    private static func lock(_ directory: URL) throws -> Int32 {
+        let descriptor = open(directory.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            let code = errno
+            close(descriptor)
+            throw code == EWOULDBLOCK ? DownloadError.alreadyRunning : POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        return descriptor
+    }
+
+    /// Without this, a power failure could leave a file with its final name and size, but
+    /// without its content, and nothing would check it again.
+    private static func flush(_ file: URL) throws {
+        let handle = try FileHandle(forUpdating: file)
+        defer { try? handle.close() }
+        try handle.synchronize()
+        // The line above only hands everything to the disk. This empties the memory of the
+        // disk. Not every volume can do it, and then the line above has to be enough.
+        _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
     }
 
     private static func sha256(of file: URL) throws -> String {
@@ -137,9 +173,20 @@ public actor ModelDownloader {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// What an app can use for something that the user asked for.
     public static func freeSpace(at directory: URL) throws -> Int64 {
-        let values = try directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values.volumeAvailableCapacityForImportantUsage ?? 0
+        let values = try directory.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        return freeSpace(
+            withPurgeable: values.volumeAvailableCapacityForImportantUsage,
+            withoutPurgeable: values.volumeAvailableCapacity)
+    }
+
+    /// - Parameter withPurgeable: Includes what the system would delete to make room. Missing
+    ///   or 0 if the volume does not support this.
+    static func freeSpace(withPurgeable: Int64?, withoutPurgeable: Int?) -> Int64 {
+        if let withPurgeable, withPurgeable > 0 { return withPurgeable }
+        return Int64(withoutPurgeable ?? 0)
     }
 }
 
