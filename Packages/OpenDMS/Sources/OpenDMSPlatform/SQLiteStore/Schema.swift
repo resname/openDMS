@@ -17,6 +17,7 @@ enum Schema {
         // Depends only on v1, so it can come before or after any other.
         migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
         migrator.registerMigration("engine") { try $0.execute(sql: engine) }
+        migrator.registerMigration("replacement") { try $0.execute(sql: replacement) }
         return migrator
     }
 
@@ -168,6 +169,18 @@ enum Schema {
             file_id INTEGER NOT NULL,
             cause TEXT NOT NULL,
             since REAL NOT NULL
+        );
+        """
+
+    /// What the user has to know about a new database that took the place of another one. Depends on nothing.
+    private static let replacement = """
+        CREATE TABLE replacement (
+            number INTEGER PRIMARY KEY,
+            replaced_at REAL NOT NULL,
+            cause TEXT NOT NULL,
+            has_all_folders INTEGER NOT NULL,
+            is_rebuilt INTEGER NOT NULL,
+            is_confirmed INTEGER NOT NULL
         );
         """
 }

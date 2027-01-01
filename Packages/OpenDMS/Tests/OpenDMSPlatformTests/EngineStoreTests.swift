@@ -84,7 +84,7 @@ import Testing
     let volume = try SmallVolume()
     defer { volume.eject() }
     let store = try SQLiteStore(url: volume.url.appending(path: "a.sqlite"))
-    defer { store.close() }
+    defer { try? store.close() }
     try volume.fill(leaving: 20_000)
     let folder = Folder(
         id: FolderID(), path: "A", fileID: nil, details: String(repeating: "x", count: 200_000), subfolderPerYear: false,

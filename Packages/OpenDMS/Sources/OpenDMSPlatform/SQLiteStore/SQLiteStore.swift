@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import GRDB
 import OpenDMSCore
@@ -55,9 +54,11 @@ public final class SQLiteStore: Store {
 
     /// Before the file is moved or removed: SQLite would go on with it, or remove the log of the new one.
     /// Everything else fails after that.
-    public func close() {
-        try? searches.close()
-        try? database.close()
+    public func close() throws {
+        // The other one also if this fails.
+        let result = Result { try searches.close() }
+        try database.close()
+        try result.get()
     }
 
     // MARK: Access
@@ -98,7 +99,7 @@ public final class SQLiteStore: Store {
         try Row.fetchAll(db, sql: "SELECT * FROM folder ORDER BY number").map(folder)
     }
 
-    private static func folder(_ row: Row) throws -> Folder {
+    static func folder(_ row: Row) throws -> Folder {
         Folder(
             id: FolderID(rawValue: try row.value("id")), path: try row.value("path"), fileID: try row.fileID(),
             details: try row.value("details"), subfolderPerYear: try row.value("subfolder_per_year"),
@@ -139,7 +140,7 @@ public final class SQLiteStore: Store {
         try read { try Self.documents($0, condition, arguments) }
     }
 
-    private static func documents(
+    static func documents(
         _ db: Database, _ condition: String, _ arguments: StatementArguments = []
     ) throws -> [Document] {
         try Row.fetchAll(db, sql: "SELECT * FROM document \(condition)", arguments: arguments).map { row in
@@ -327,182 +328,6 @@ public final class SQLiteStore: Store {
     ) throws {
         let assignments = values.keys.filter { $0 != "id" }.map { "\($0) = excluded.\($0)" }.joined(separator: ", ")
         try insert(into: table, values, db, orElse: "ON CONFLICT (id) DO UPDATE SET \(assignments)")
-    }
-}
-
-// MARK: Repair
-
-extension SQLiteStore {
-    /// Opens or creates the database, and looks first if it can be read completely.
-    ///
-    /// A damaged one is not changed. Then stop everything, tell the user, and call `setAsideAndCreate`.
-    ///
-    /// - Throws: `StoreError`, and `.damaged` also if only a part cannot be read.
-    public static func open(at url: URL) throws -> SQLiteStore { try open(at: url, now: Date()) }
-
-    static func open(at url: URL, now: Date) throws -> SQLiteStore {
-        do {
-            try finishReplacement(at: url, now: now) { _ in }
-            if exists(url) {
-                let message = try look(at: url) { try String.fetchOne($0, sql: "PRAGMA quick_check(1)") }
-                guard message == "ok" else { throw StoreError.damaged }
-            }
-        } catch {
-            throw publicError(error)
-        }
-        return try SQLiteStore(url: url)
-    }
-
-    /// Keeps the database as `openDMS-damaged-<date>.sqlite` next to it, and creates a new one with the
-    /// folders that can still be read. `Librarian.rebuildIndex` adds the documents.
-    ///
-    /// Nothing else is taken over. Most damage is in documents and texts, and whether a decision counts
-    /// depends on the document and its whole journal: with a part of them, the app could learn from a
-    /// decision that the user has undone, or file alone without a reason.
-    ///
-    /// - Parameter url: Nobody may use this database anymore, see `close`. If this is interrupted, `open`
-    ///   finds the damaged or the new one.
-    public static func setAsideAndCreate(at url: URL, now: Date = Date()) throws -> SQLiteStore {
-        try setAsideAndCreate(at: url, now: now) { _ in }
-    }
-
-    /// What can be between two ends of the app. Tests let it end after each one.
-    enum RepairStep {
-        /// This file and its name are on the disk, also after a power failure.
-        case synced(URL)
-        case moved(URL)
-        case willRemove(URL)
-    }
-
-    static func setAsideAndCreate(at url: URL, now: Date, step: (RepairStep) throws -> Void) throws -> SQLiteStore {
-        do {
-            try finishReplacement(at: url, now: now, step)
-            if exists(url) {
-                let new = replacement(for: url)
-                for file in files(of: new) where exists(file) { try FileManager.default.removeItem(at: file) }
-                try create(new, with: readableFolders(at: url))
-                try replace(url, now: now, step)
-            }
-        } catch {
-            throw publicError(error)
-        }
-        return try SQLiteStore(url: url)
-    }
-
-    /// The database with its log of the newest changes, and an index of the log that SQLite can build again.
-    private static func files(of url: URL) -> [URL] { endings.map { other(url, $0) } }
-    private static let endings = ["", "-wal", "-shm"]
-
-    private static func other(_ url: URL, _ ending: String) -> URL {
-        url.deletingLastPathComponent().appending(path: url.lastPathComponent + ending)
-    }
-
-    private static func replacement(for url: URL) -> URL { sibling(of: url, "-new") }
-
-    private static func sibling(of url: URL, _ ending: String) -> URL {
-        let name = url.deletingPathExtension().lastPathComponent + ending
-        return url.deletingLastPathComponent().appending(path: name).appendingPathExtension(url.pathExtension)
-    }
-
-    private static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
-
-    /// Changes neither the database nor its log.
-    private static func look<Value>(at url: URL, _ work: (Database) throws -> Value) throws -> Value {
-        var configuration = Configuration()
-        // Closing it would move the log into the database. Without a log, SQLite refuses to open it
-        // read-only, and there is nothing to move.
-        configuration.readonly = exists(other(url, "-wal"))
-        configuration.busyMode = .timeout(10)
-        return try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration).read(work)
-    }
-
-    /// As many as possible. `FolderService.refresh` compares them with the disk before they are used.
-    private static func readableFolders(at url: URL) -> [Folder] {
-        var folders: [Folder] = []
-        try? look(at: url) { db in
-            let rows = try Row.fetchCursor(db, sql: "SELECT * FROM folder ORDER BY number")
-            while let row = try rows.next() {
-                guard let folder = try? folder(row), !folder.path.isEmpty || !folder.isActive else { continue }
-                folders.append(folder)
-            }
-        }
-        return folders
-    }
-
-    private static func create(_ url: URL, with folders: [Folder]) throws {
-        let store = try SQLiteStore(url: url)
-        defer { store.close() }
-        for folder in folders { try store.save(folder) }
-        // All of it has to be in the one file that gets its place later.
-        try store.database.writeWithoutTransaction { _ = try $0.checkpoint(.truncate) }
-        store.close()
-        for file in files(of: url).dropFirst() where exists(file) { try FileManager.default.removeItem(at: file) }
-    }
-
-    /// First copies of the log, then the old database, then the new one. At no time is there a new
-    /// database next to the log of the old one, or an old one without its log.
-    private static func replace(_ url: URL, now: Date, _ step: (RepairStep) throws -> Void) throws {
-        let damaged = damagedName(for: url, now: now)
-        for (log, copy) in zip(files(of: url), files(of: damaged)).dropFirst() where exists(log) {
-            try FileManager.default.copyItem(at: log, to: copy)
-            guard isSame(log, copy) else { throw StoreError.unavailable(EIO) }
-            try sync(copy, step)
-        }
-        try move(url, to: damaged, step)
-        try finishReplacement(at: url, now: now, step)
-    }
-
-    /// If the old database is out of the way, and the new one does not have its place yet.
-    private static func finishReplacement(at url: URL, now: Date, _ step: (RepairStep) throws -> Void) throws {
-        let new = replacement(for: url)
-        guard !exists(url), exists(new) else { return }
-        for (log, ending) in zip(files(of: url), endings).dropFirst() where exists(log) {
-            let folder = url.deletingLastPathComponent()
-            let copy = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-                .first { $0.lastPathComponent.contains("-damaged-") && $0.lastPathComponent.hasSuffix(ending) && isSame(log, $0) }
-            if let copy {
-                // Once more, because the app can have ended before.
-                try sync(copy, step)
-                try step(.willRemove(log))
-                try FileManager.default.removeItem(at: log)
-            } else {
-                try move(log, to: other(damagedName(for: url, now: now), ending), step)
-            }
-        }
-        try move(new, to: url, step)
-    }
-
-    /// Nothing has this name yet, not even a log.
-    private static func damagedName(for url: URL, now: Date) -> URL {
-        let date = now.formatted(.iso8601.year().month().day())
-        var number = 1, name: URL
-        repeat {
-            name = sibling(of: url, "-damaged-\(date)" + (number == 1 ? "" : " (\(number))"))
-            number += 1
-        } while files(of: name).contains(where: exists)
-        return name
-    }
-
-    private static func isSame(_ a: URL, _ b: URL) -> Bool {
-        FileManager.default.contentsEqual(atPath: a.path(percentEncoded: false), andPath: b.path(percentEncoded: false))
-    }
-
-    private static func move(_ old: URL, to new: URL, _ step: (RepairStep) throws -> Void) throws {
-        try FileManager.default.moveItem(at: old, to: new)
-        try step(.moved(new))
-        try sync(new, step)
-    }
-
-    /// The content first, then the name.
-    private static func sync(_ file: URL, _ step: (RepairStep) throws -> Void) throws {
-        for item in [file, file.deletingLastPathComponent()] {
-            let descriptor = Darwin.open(item.path(percentEncoded: false), O_RDONLY | O_CLOEXEC)
-            guard descriptor >= 0 else { throw StoreError.unavailable(errno) }
-            defer { Darwin.close(descriptor) }
-            // `fsync` only hands everything to the disk. This empties its memory, if the volume can do it.
-            guard fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0 else { throw StoreError.unavailable(errno) }
-        }
-        try step(.synced(file))
     }
 }
 

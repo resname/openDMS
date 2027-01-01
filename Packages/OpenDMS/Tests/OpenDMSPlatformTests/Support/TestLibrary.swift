@@ -33,7 +33,7 @@ final class TestLibrary: Sendable {
 
     deinit {
         // SQLite complains about files that disappear while they are open.
-        for store in opened.withLock({ $0 }) { store.close() }
+        for store in opened.withLock({ $0 }) { try? store.close() }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -367,4 +367,7 @@ struct PoweredStore: Store {
     func forgetMoves(_ entries: [JournalID]) throws { try power.use(); try base.forgetMoves(entries) }
     func waitingFiles() throws -> [WaitingFile] { try power.use(); return try base.waitingFiles() }
     func save(_ waitingFiles: [WaitingFile]) throws { try power.use(); try base.save(waitingFiles) }
+    func replacement() throws -> DatabaseReplacement? { try power.use(); return try base.replacement() }
+    func finishRebuild() throws { try power.use(); try base.finishRebuild() }
+    func confirmReplacement() throws { try power.use(); try base.confirmReplacement() }
 }

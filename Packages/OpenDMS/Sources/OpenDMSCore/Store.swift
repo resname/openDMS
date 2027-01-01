@@ -4,12 +4,43 @@ import Foundation
 public enum StoreError: Error, Equatable {
     /// The database cannot be read anymore, or something in it cannot. Keep it and build a new one.
     case damaged
+    /// A newer version of the app has used the database, and only that one can read it. Nothing was
+    /// changed. Nothing is damaged either: the user has to start the newer version.
+    case newerVersion
     /// The disk is full. Nothing was changed.
     case noSpace
     /// It cannot be reached now, for example because another program uses it or it may not be read.
     case unavailable(Int32)
     /// It works, but does not take this value.
     case refused(Int32)
+}
+
+/// That the app has a new database, and what it does not know anymore.
+public struct DatabaseReplacement: Equatable, Sendable {
+    public enum Cause: String, Sendable {
+        /// Only the search index was damaged. Nothing is lost, and the app has built it again.
+        case damagedSearchIndex
+        /// The database was damaged. It is next to the new one, which got only the folders.
+        case damaged
+        /// Nothing was in the file. Either it was lost, or the very first start of the app was
+        /// interrupted: then nobody has chosen a library yet, and there is nothing to tell.
+        case empty
+    }
+
+    public let date: Date
+    public let cause: Cause
+    /// False if some folders could not be saved. Then the user has to look through the list and add
+    /// them before the index is built.
+    public let hasAllFolders: Bool
+    /// Whether `Librarian.rebuildIndex` has gone through all folders since.
+    public let isRebuilt: Bool
+
+    public init(date: Date, cause: Cause, hasAllFolders: Bool, isRebuilt: Bool) {
+        self.date = date
+        self.cause = cause
+        self.hasAllFolders = hasAllFolders
+        self.isRebuilt = isRebuilt
+    }
 }
 
 /// The index and the journal. Every method is one transaction, and what it wrote is on the
@@ -105,6 +136,15 @@ public protocol Store: Sendable {
     func waitingFiles() throws -> [WaitingFile]
     /// Replaces all of them.
     func save(_ waitingFiles: [WaitingFile]) throws
+
+    /// What the user has to know, and whether there is still something to do. To be asked after each
+    /// start. `nil` if the database was never replaced, or if everything about it is settled: the index
+    /// was built again, and the user knows.
+    func replacement() throws -> DatabaseReplacement?
+    /// Notes that the index was built again. `Librarian.rebuildIndex` does that.
+    func finishRebuild() throws
+    /// Notes that the user has read what is lost.
+    func confirmReplacement() throws
 }
 
 public struct SearchHit: Equatable, Sendable {

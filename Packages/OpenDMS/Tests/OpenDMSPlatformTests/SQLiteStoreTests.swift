@@ -153,7 +153,7 @@ private func entry(
     let file = document(.inbox(name: "a.pdf"))
     try library.store.save(file)
     let unknown = try SQLiteStore(url: url, bootSession: nil)
-    defer { unknown.close() }
+    defer { try? unknown.close() }
     for store in [library.store, unknown] {
         let planned = try store.append(entry(file, to: .folder(library.a.id, path: "x.pdf")))
         try store.finish(planned.id, state: .done, document: nil, folder: nil)
@@ -183,7 +183,7 @@ private func entry(
     }
     try old.close()
     let store = try SQLiteStore(url: url, bootSession: nil)
-    defer { store.close() }
+    defer { try? store.close() }
     #expect(try store.folders().map(\.path) == ["A"])
     #expect(try store.journal(before: nil, limit: 9).map(\.state) == [.done])
     #expect(try store.entriesToCheck().isEmpty)
