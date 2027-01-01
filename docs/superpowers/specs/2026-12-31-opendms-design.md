@@ -188,11 +188,17 @@ The starter names follow the interface language and are stored as translations. 
 Rules:
 
 - The user can add, rename, describe and remove folders in settings. Removing one only takes it out of the list. The folder and its files stay.
-- Renaming in settings renames the real folder, so the app and Finder always show the same name. **[Call]** This is a single rename with `RENAME_EXCL`, has its own journal entry and can be undone. It is refused if the name is taken. Documents store their folder's ID and a path relative to it, so their entries stay valid.
+- Renaming in settings renames the real folder, so the app and Finder always show the same name. **[Call]** This is a single rename with `RENAME_EXCL`, has its own journal entry and can be undone. It is refused if the name is taken or looks the same to the model as another one. Documents store their folder's ID and a path relative to it, so their entries stay valid.
 - The AI chooses only from this list or says that nothing fits. It never creates a folder.
 - In review it may suggest a new folder name. The folder is created only when the user accepts.
 - A folder can have the option "one subfolder per year". The year comes from the document's `referenceYear`. The app creates that subfolder when needed. If the year is missing, the document goes to review.
-- If a folder was renamed outside the app, the app recognizes it by its file ID and takes over the new name. If it cannot find the folder, filing into it stops and settings ask the user to point to it again.
+- If a folder was renamed or moved outside the app, the app recognizes it by its file ID and takes over the new place. If folders have swapped their names, all of them are corrected in one step. If it cannot find the folder, filing into it stops and settings ask the user to point to it again. **[Call]** A folder in the trash, in a hidden folder or in the inbox counts as not found. If another folder has its place by now, it leaves the list and has no path, and settings keep asking. The app never puts a folder back into the list on its own.
+- If a folder with a new file ID has the name of one in the list, and the known one is nowhere, it is the same folder: iCloud can change the ID, and the user can create a folder again. If the known one is somewhere else, nothing goes into the new one. **[Call]**
+- One folder that the app cannot find or check never stops filing into the others. **[Call]** If a folder cannot be read or is only in iCloud, the app takes over the places that it did find. The others stay in the list as they were and count as "not checked", which is not the same as missing. A folder that was found also waits if it has the place of one that is not checked.
+- Some folders need an answer from the user: there is a folder in the old place, but it has another file ID, and the known one is somewhere else under another name or cannot be ruled out. The user has renamed the folder and made a new one, or the library was restored from a backup and has new IDs. Nothing is filed into such a folder. Settings name it and offer "This is the right folder" for the one in the old place, or the user points to another one. **[Call]**
+- Creating the starter set again completes one that was interrupted. It does not bring back a folder that the user has removed, and does not create one again that is missing on the disk, because settings already ask for it. A starter name that a file has is reported and does not stop the others. **[Call]**
+- A folder that the user adds again after removing it is the same folder, with its documents. **[Call]**
+- The name `NONE` is refused, because it is how the model says that no folder fits. If two folders look the same to the model, for example because one has a space at the end, the document goes to review. **[Call]**
 
 ## 6. From inbox to folder
 
@@ -206,7 +212,7 @@ One document is processed at a time.
 
 ### 6.1 Detecting files
 
-File events only trigger a scan. The scan of the inbox is the source of truth, because events can be missed while the Mac sleeps or the app is closed. A scan runs at launch, after wake, after a file event and every 10 minutes.
+File events only trigger a scan. The scan of the inbox is the source of truth, because events can be missed while the Mac sleeps or the app is closed. A scan runs at launch, after wake, after a file event and every 10 minutes. After each scan, one document has its turn, so that an inbox that changes all the time does not keep the others waiting.
 
 A file is ready when all of these hold:
 
@@ -216,6 +222,15 @@ A file is ready when all of these hold:
 4. It opens as a valid PDF or image. A file that meets conditions 1 to 3 but still does not open after 2 minutes goes to review as damaged.
 
 Files are read through `NSFileCoordinator`, so the app does not read while iCloud writes.
+
+**Which document a file is. [Call]** The file ID counts first, then the place.
+
+- A file that was renamed in the inbox keeps its entry. So does one that an app has saved into a new file with the same name.
+- A document in review is read again if its content has changed. What only the user can settle, for example that it was returned by undo, stays, and it is never filed automatically.
+- A document that the user has left in the inbox stays as it is when an app saves it with the same content. If its content has changed, it is read again and goes to review, like one that was returned.
+- A filed document that the user moves back into the inbox by hand goes to review, like after an undo.
+- If a file has two names (a hard link), only one of them is processed. The app names the other one.
+- A file that waited for its turn and is gone is marked as missing, without a message. If the user has moved it into the library, it counts as filed there.
 
 ### 6.2 Reading text
 
@@ -298,6 +313,7 @@ Everything else goes to review with a complete suggestion, so one click is enoug
 
 - A folder that matters cannot be read: the entry is closed without a move, and the app says so. An open entry would block other moves for good.
 - A folder that has to be checked is only in iCloud, or the file of a confirmed move that has to be repeated: the app requests the download. The entry stays `planned` until recovery runs again.
+- The user has to confirm the folder of the target first (section 5): the entry is closed without a move, also if only iCloud is missing. An open entry would block that answer.
 - Any other file that is only in iCloud is recognized by its file ID, without a download. If iCloud gave it a new ID, its content cannot be compared. At the target it then counts as a different file, and the app requests the download for the review. In the inbox it counts as neither.
 - Library or inbox is not accessible: all entries stay `planned`.
 
@@ -357,12 +373,16 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 
 | Table | Content |
 |---|---|
-| `folder` | ID, path relative to the library, file ID, description, "one subfolder per year", active |
+| `folder` | ID, path relative to the library, file ID, description, "one subfolder per year", active, last path of a folder that the app has lost |
 | `document` | ID, folder ID, path relative to that folder, original name, file ID, size, SHA-256, state, review reasons, type, sender, date, reference year, title, tags, chosen folder, timestamps |
 | `document_text` | Recognized text per page and a full-text index (SQLite FTS5) over text, title, sender, type and tags |
 | `suggestion` | What the AI answered, model and prompt version, duration |
 | `decision` | What the user confirmed or changed |
 | `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
+| `attempt` | How often the work on a waiting document has begun. Written before the work, so that it also counts if the work ended the app |
+| `opening` | How often PDFKit or ImageIO got this version of a file without coming to an end. Written before that, because such a file is no document yet, and deleted when it is open |
+| `noted_move` | Interrupted moves of which the user has to hear if they did not happen. A row disappears when that is settled or read |
+| `waiting_file` | Files in the inbox that are not ready, why, and since when |
 | `finished_move` | The moves that have to be checked after the next restart of the Mac, with the boot session in which they were finished. A row disappears with its check |
 
 Settings such as the chosen folders, model and switches are in the app's preferences.
@@ -371,7 +391,7 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 **Building a new index. [Call]** This is a repair function, not an import. It goes through the configured folders and adds every supported file. Date, sender and title come from the file name if it has the app's format. Text is read again from files that are already on the Mac, for the search only. The AI is not used and nothing is moved, renamed or downloaded. Files that exist only in iCloud are added by name. This is the one case in which files placed by hand become searchable.
 
-**Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files.
+**Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files. If a folder is only in iCloud, it asks for the names in it, not for their content.
 
 **One Mac.** Only one Mac may process an inbox. Two would compete for the same files. Setup says so.
 
@@ -389,6 +409,7 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 - Work runs at low priority, one document at a time.
 - The model is loaded when needed and unloaded after 5 minutes without work, or at once when macOS reports low memory.
+- Text recognition and the model never work at the same time. The model stays in memory while the text of the next document is read, because loading it again for every letter of a pile would take longer than everything else. On a Mac with less than 16 GB, and for 10 minutes after macOS has reported low memory, it is unloaded before each recognition, because both need gigabytes.
 - On battery the app works normally. In Low Power Mode or when the Mac is hot, it waits. "Process now" overrides this.
 
 **Permissions and signing. [Call]** The app uses the App Sandbox with access to the folders the user picks, outgoing network access and nothing else. Access is stored as security-scoped bookmarks. Builds in the VM are signed for local use only. On the owner's Mac, builds need one stable signing identity, or macOS may ask for permissions again after each update. Experiment E5 settles which identity works without a paid membership.
@@ -401,18 +422,32 @@ Principle: when in doubt, leave the file where it is and say so.
 |---|---|
 | File is still uploading or only a placeholder | Wait, request the download, show "waiting for iCloud" after 10 minutes |
 | No internet connection | Same. Files already on the Mac are processed |
+| Another app keeps a file, or changes it again and again | Wait and look again, process the others. Each scan waits for one such file at most, and the same file is asked again after 1, 5 and 30 minutes, then hourly. Show it after 10 minutes, also if every save makes a new file with the same name |
+| A document is gone from the inbox, but not every folder can be searched for it | Keep looking, and show it after 10 minutes |
 | File disappears during processing | Drop the job, no error message |
 | File changes during processing | Compare checksum before the move, start over |
 | Damaged or password-protected PDF | Review, with the reason |
 | A part of a page could not be read | Review, with the reason and the suggestion |
 | Model missing, download failed or not enough memory | Files wait. The menu bar shows the problem and the fix |
+| The chosen model runs on a server elsewhere (`remoteModel`) | Files wait. No text is sent, and no other model is used. The menu bar says why. The app asks the server again like one that is not reachable |
+| The server cannot show where the model runs (`modelLocationUnknown`) | Same |
 | Apple's model refuses an answer | Review |
+| Vision fails, or an error that the app does not know | Try again after 1 and 5 minutes, then review with the reason. The others do not wait |
+| Reading a document takes more than 2 minutes per page or 30 minutes, or an answer more than 10 minutes | Cancel the work, which counts as an attempt: try again after 1 and 5 minutes, then review. The time in which the Mac sleeps does not count |
+| The system or the model ignores that the work was cancelled | Say so, and that quitting the app and opening it again helps. Other documents go on if only one text recognition is stuck. They wait, without counting an attempt, if the model or a second recognition is stuck. This ends only with the stuck call itself |
+| The user changes or removes a model that is still answering | Wait for a minute at most, then say so and change nothing |
+| A document ends the app or the model three times | Review. It is not read again unless it changes |
+| A file ends the app three times when it is opened for the first time | Review as damaged. It is not opened again unless it changes, also not for the preview |
+| The Mac has too little memory | Unload the model and wait 5 minutes |
 | HTTP model not reachable | Files wait. Retry after 1, 5 and 30 minutes, then hourly |
 | Target folder missing | Stop filing into it, ask in settings |
 | Library or inbox not accessible | Pause completely and ask for access again |
 | Disk full or move fails | File stays in the inbox, entry is marked as failed |
+| No space for the database, or it cannot be used now | Pause completely and try again after 1, 5 and 30 minutes, then hourly |
 | Database damaged | Keep the damaged database, pause filing, offer to build a new index (section 8) |
 | Not enough iCloud storage | iCloud does not deliver files. The app cannot see this. The user guide mentions it |
+
+What the user has to know or decide is one list of notices. It follows from the database and the last look at the folders, so nothing is missed if the app was closed. A notice stays until it is settled. **[Call]**
 
 Logs contain document IDs and states, never document text, senders or file names.
 

@@ -13,6 +13,9 @@ public final class SQLiteStore: Store {
     }
 
     let database: DatabasePool
+    /// Of its own and only for searches, one after the other. However many there are, all others can
+    /// read and write meanwhile.
+    let searches: DatabaseQueue
     private let clock: @Sendable () -> Date
     private let bootSession: String?
 
@@ -34,27 +37,64 @@ public final class SQLiteStore: Store {
             // Without this, INSERT OR REPLACE deletes a row and the trigger of the journal stays silent.
             try db.execute(sql: "PRAGMA recursive_triggers = ON")
         }
-        database = try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration)
         self.clock = clock
         self.bootSession = bootSession
-        // GRDB chooses NORMAL for WAL when it opens the pool. Then a power failure could undo
-        // the entry of a move that happened. Only the one writing connection matters.
-        try database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
-        try Schema.migrator.migrate(database)
+        do {
+            database = try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration)
+            // GRDB chooses NORMAL for WAL when it opens the pool. Then a power failure could undo
+            // the entry of a move that happened. Only the one writing connection matters.
+            try database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
+            try Schema.migrator.migrate(database)
+            configuration.readonly = true
+            searches = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
+        } catch {
+            throw Self.publicError(error)
+        }
+    }
+
+    /// For tests that remove the file afterwards.
+    func close() {
+        try? searches.close()
+        try? database.close()
+    }
+
+    // MARK: Access
+
+    func read<Value>(_ work: (Database) throws -> Value) throws -> Value {
+        do { return try database.read(work) } catch { throw Self.publicError(error) }
+    }
+
+    /// One transaction.
+    func write<Value>(_ work: (Database) throws -> Value) throws -> Value {
+        do { return try database.write(work) } catch { throw Self.publicError(error) }
+    }
+
+    /// The errors of SQLite can contain parts of a document, and nobody outside knows them.
+    static func publicError(_ error: any Error) -> any Error {
+        if case Failure.unreadable = error { return StoreError.damaged }
+        guard let error = error as? DatabaseError else { return error }
+        return switch error.resultCode {
+        case .SQLITE_CORRUPT, .SQLITE_NOTADB: StoreError.damaged
+        case .SQLITE_FULL: StoreError.noSpace
+        case .SQLITE_BUSY, .SQLITE_LOCKED, .SQLITE_IOERR, .SQLITE_CANTOPEN, .SQLITE_READONLY, .SQLITE_PERM, .SQLITE_NOMEM,
+             .SQLITE_PROTOCOL, .SQLITE_AUTH, .SQLITE_INTERRUPT:
+            StoreError.unavailable(error.resultCode.rawValue)
+        default: StoreError.refused(error.resultCode.rawValue)
+        }
     }
 
     // MARK: Folders
 
-    public func folders() throws -> [Folder] { try database.read(Self.folders) }
+    public func folders() throws -> [Folder] { try read(Self.folders) }
 
-    public func save(_ folder: Folder) throws { try database.write { try Self.save(folder, $0) } }
+    public func save(_ folder: Folder) throws { try write { try Self.save(folder, $0) } }
 
     private static func folders(_ db: Database) throws -> [Folder] {
         try Row.fetchAll(db, sql: "SELECT * FROM folder ORDER BY number").map { row in
             Folder(
                 id: FolderID(rawValue: try row.value("id")), path: try row.value("path"), fileID: try row.fileID(),
                 details: try row.value("details"), subfolderPerYear: try row.value("subfolder_per_year"),
-                isActive: try row.value("is_active"))
+                isActive: try row.value("is_active"), lostPath: try row.optional("lost_path"))
         }
     }
 
@@ -63,6 +103,7 @@ public final class SQLiteStore: Store {
             "id": folder.id.rawValue.uuidString, "path": folder.path.precomposedStringWithCanonicalMapping,
             "file_id": folder.fileID.map(Int64.init(bitPattern:)), "details": folder.details,
             "subfolder_per_year": folder.subfolderPerYear, "is_active": folder.isActive,
+            "lost_path": folder.lostPath?.precomposedStringWithCanonicalMapping,
         ], db)
     }
 
@@ -72,7 +113,7 @@ public final class SQLiteStore: Store {
         try documents("WHERE id = ?", [id.rawValue.uuidString]).first
     }
 
-    public func save(_ document: Document) throws { try database.write { try Self.save(document, $0) } }
+    public func save(_ document: Document) throws { try write { try Self.save(document, $0) } }
 
     public func document(fileID: UInt64) throws -> Document? {
         try documents(
@@ -88,7 +129,7 @@ public final class SQLiteStore: Store {
     }
 
     private func documents(_ condition: String, _ arguments: StatementArguments) throws -> [Document] {
-        try database.read { try Self.documents($0, condition, arguments) }
+        try read { try Self.documents($0, condition, arguments) }
     }
 
     private static func documents(
@@ -119,13 +160,22 @@ public final class SQLiteStore: Store {
             "filed_at": document.filedAt?.timeIntervalSinceReferenceDate,
         ]
         values.merge(columns(for: document.location, "location")) { $1 }
+        // Indexing a long text again takes time, and most changes are about the place.
+        let indexed = values.filter { ["id", "type", "sender", "title", "tags"].contains($0.key) }
+        let isUnchanged = try Row.fetchOne(
+            db, sql: "SELECT 1 FROM document WHERE \(indexed.keys.map { "\($0) IS :\($0)" }.joined(separator: " AND "))",
+            arguments: StatementArguments(indexed)) != nil
         try upsert(into: "document", values, db)
+        if document.state != .pending {
+            try db.execute(sql: "DELETE FROM attempt WHERE document_id = ?", arguments: [document.id.rawValue.uuidString])
+        }
+        if !isUnchanged { try index(document.id, db) }
     }
 
     // MARK: Journal
 
     public func append(_ entry: JournalEntry) throws -> JournalEntry {
-        try database.write { db in
+        try write { db in
             var values: [String: (any DatabaseValueConvertible)?] = [
                 "id": entry.id.rawValue.uuidString, "kind": entry.kind.rawValue, "cause": entry.trigger.rawValue,
                 "document_id": entry.documentID?.rawValue.uuidString, "folder_id": entry.folderID?.rawValue.uuidString,
@@ -144,11 +194,11 @@ public final class SQLiteStore: Store {
     }
 
     public func retarget(_ id: JournalID, to target: Location) throws {
-        try database.write { try Self.change(id, Self.columns(for: target, "target"), $0) }
+        try write { try Self.change(id, Self.columns(for: target, "target"), $0) }
     }
 
     public func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws {
-        try database.write { db in
+        try write { db in
             try Self.change(
                 id, ["state": state.rawValue, "finished_at": clock().timeIntervalSinceReferenceDate], db)
             if state == .done {
@@ -170,7 +220,7 @@ public final class SQLiteStore: Store {
     public func finishCheck(
         of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]
     ) throws {
-        try database.write { db in
+        try write { db in
             for id in notMoved {
                 try db.execute(
                     sql: """
@@ -216,8 +266,8 @@ public final class SQLiteStore: Store {
         try entries("WHERE sequence < ? ORDER BY sequence DESC LIMIT ?", [sequence ?? .max, limit])
     }
 
-    private func entries(_ condition: String, _ arguments: StatementArguments = []) throws -> [JournalEntry] {
-        try database.read { db in
+    func entries(_ condition: String, _ arguments: StatementArguments = []) throws -> [JournalEntry] {
+        try read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM journal \(condition)", arguments: arguments).map { row in
                 JournalEntry(
                     id: JournalID(rawValue: try row.value("id")), sequence: try row.value("sequence"),
@@ -256,7 +306,7 @@ public final class SQLiteStore: Store {
         ]
     }
 
-    private static func insert(
+    static func insert(
         into table: String, _ values: [String: (any DatabaseValueConvertible)?], _ db: Database, orElse conflict: String = ""
     ) throws {
         let names = values.keys.joined(separator: ", "), places = values.keys.map { ":" + $0 }.joined(separator: ", ")
@@ -273,12 +323,12 @@ public final class SQLiteStore: Store {
     }
 }
 
-private enum JSON {
+enum JSON {
     static func text(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
 }
 
 /// Reading a damaged row throws. The accessors of GRDB would end the app instead.
-private extension Row {
+extension Row {
     func optional<Value: DatabaseValueConvertible>(_ column: String) throws -> Value? {
         guard let value: DatabaseValue = self[column], !value.isNull else { return nil }
         guard let result = Value.fromDatabaseValue(value) else { throw SQLiteStore.Failure.unreadable(column: column) }
@@ -306,7 +356,10 @@ private extension Row {
     }
 
     func json<Value: Decodable>(_ column: String) throws -> Value {
-        try JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        // The error of the decoder can contain parts of the text.
+        guard let value = try? JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        else { throw SQLiteStore.Failure.unreadable(column: column) }
+        return value
     }
 
     func fileID() throws -> UInt64? { (try optional("file_id") as Int64?).map(UInt64.init(bitPattern:)) }

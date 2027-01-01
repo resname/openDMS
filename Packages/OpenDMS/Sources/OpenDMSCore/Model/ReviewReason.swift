@@ -1,4 +1,10 @@
 /// Why a document waits for the user.
+///
+/// `returnedByUndo` also stands for a document that the user has put back into the inbox by hand, and for
+/// one that the user has left there and that was edited since.
+///
+/// The app must not show the pages of a document that is `damaged`: it can be one that has ended the app each
+/// time when PDFKit or ImageIO opened it.
 public enum ReviewReason: Codable, Hashable, Sendable {
     case needsConfirmation, noFolderFits, tooLittleText, dateMissing, dateInFuture, dateNotInText
     case senderMissing, senderNotInText, yearMissing, yearNotInText
@@ -21,4 +27,26 @@ public enum ReviewReason: Codable, Hashable, Sendable {
     case textTooLong
     /// A part of a page could not be read.
     case textIncomplete
+    /// The system could not read the text, also not after several attempts.
+    case recognitionFailed
+    /// The app or the model ended several times while it worked on this document.
+    case processingInterrupted
+    /// Something failed several times that the app does not know. The text names the error for a
+    /// report, and never the content or the name of the document.
+    case unexpectedError(String)
+    /// It would have been filed alone, but the folder is missing, or the user has to confirm it first.
+    case folderUnavailable(FolderID)
+    /// It would have been filed alone, but an earlier move was interrupted and is not settled yet.
+    case otherMoveUnfinished
+}
+
+extension ReviewReason {
+    /// True if nothing that is read in the document can settle it. However often the document is
+    /// processed again, it is never filed without the user.
+    var isForTheUserAlone: Bool {
+        switch self {
+        case .returnedByUndo, .foundAtOldPlace, .fileReplaced, .bothCopiesFound: true
+        default: false
+        }
+    }
 }

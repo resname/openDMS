@@ -230,29 +230,6 @@ private final class MovingPresenter: NSObject, NSFilePresenter, @unchecked Senda
     #expect(try folder.names() == ["b.pdf"])
 }
 
-/// Keeps everybody else from writing a file, for at most 20 seconds.
-private final class WritingApp: Sendable {
-    private let released = DispatchSemaphore(value: 0)
-    private let gaveUp = Mutex(false)
-    var wasReleasedInTime: Bool { gaveUp.withLock { !$0 } }
-
-    func hold(_ url: URL) async {
-        await withCheckedContinuation { isHeld in
-            Thread.detachNewThread { self.hold(url, isHeld) }
-        }
-    }
-
-    func release() { released.signal() }
-
-    private func hold(_ url: URL, _ isHeld: CheckedContinuation<Void, Never>) {
-        NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: nil) { _ in
-            isHeld.resume()
-            let result = released.wait(timeout: .now() + 20)
-            gaveUp.withLock { $0 = result == .timedOut }
-        }
-    }
-}
-
 /// Many moves that wait for another app must not stop unrelated Swift tasks.
 @Test func waitsOutsideTheCooperativeThreadPool() async throws {
     let folder = try TestFolder()
@@ -312,6 +289,70 @@ private final class FailingPresenter: NSObject, NSFilePresenter, Sendable {
     NSFileCoordinator.addFilePresenter(presenter)
     defer { NSFileCoordinator.removeFilePresenter(presenter) }
     await #expect(throws: FileStoreError.noSpace) { try await store.sha256(of: file) }
+}
+
+// MARK: Waiting for another app
+
+/// `.notLocal` is what everybody takes for "try again later".
+@Test func givesUpWaitingForAnotherApp() async throws {
+    let folder = try TestFolder(), file = try folder.add("a.pdf"), app = WritingApp()
+    await app.hold(file)
+    let access = CoordinatedAccess(waitLimit: 0.3), start = ContinuousClock.now
+    await #expect(throws: FileStoreError.notLocal) { try await access.reduceContent(of: file, into: 0) { $0 += $1.count } }
+    #expect(ContinuousClock.now - start >= .milliseconds(300))
+    app.release()
+    // Released only now, so the read did not simply wait until the other app was done.
+    #expect(app.wasReleasedInTime)
+    #expect(try await access.reduceContent(of: file, into: 0) { $0 += $1.count } == 7)
+}
+
+/// More than the system has threads for.
+@Test func manyWaitingReadsAllGiveUp() async throws {
+    let folder = try TestFolder(), file = try folder.add("a.pdf"), app = WritingApp()
+    await app.hold(file)
+    let access = CoordinatedAccess(waitLimit: 0.5)
+    let givenUp = await withTaskGroup(of: Bool.self) { group in
+        for _ in 0..<70 {
+            group.addTask {
+                do {
+                    _ = try await access.reduceContent(of: file, into: 0) { $0 += $1.count }
+                    return false
+                } catch { return error as? FileStoreError == .notLocal }
+            }
+        }
+        return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+    }
+    app.release()
+    #expect(givenUp == 70 && app.wasReleasedInTime)
+}
+
+@Test(arguments: [false, true])
+func stopsWaitingWhenTheTaskIsCancelled(isCancelledBefore: Bool) async throws {
+    let folder = try TestFolder(), file = try folder.add("a.pdf"), app = WritingApp()
+    await app.hold(file)
+    let read = Task {
+        if isCancelledBefore { while !Task.isCancelled { await Task.yield() } }
+        return try await store.sha256(of: file)
+    }
+    if !isCancelledBefore { try await Task.sleep(for: .milliseconds(300)) }
+    read.cancel()
+    await #expect(throws: FileStoreError.notLocal) { try await read.value }
+    // Text recognition and the probe tell their callers what really happened.
+    let content = Task { try await CoordinatedAccess().reduceContent(of: file, into: 0) { $0 += $1.count } }
+    content.cancel()
+    await #expect(throws: CancellationError.self) { try await content.value }
+    app.release()
+    #expect(app.wasReleasedInTime)
+}
+
+/// The limit is for the wait only. Reading a large file from a slow disk takes its time.
+@Test func neverInterruptsAReadThatHasBegun() async throws {
+    let folder = try TestFolder(), file = try folder.add("a.pdf")
+    let count = try await CoordinatedAccess(waitLimit: 0.1).reduceContent(of: file, into: 0) {
+        Thread.sleep(forTimeInterval: 0.5)
+        $0 += $1.count
+    }
+    #expect(count == 7)
 }
 
 // MARK: Listing
@@ -395,6 +436,20 @@ func knowsTheKind(name: String, kind: FileKind?) throws {
     defer { chmod(closed.path(), 0o700) }
     #expect(throws: FileStoreError.accessLost) { try store.list(closed) }
     #expect(throws: FileStoreError.accessLost) { try store.entry(at: closed.appending(path: "a.pdf")) }
+}
+
+@Test func namesItemsThatCannotBeRead() throws {
+    let folder = try TestFolder(), closed = try folder.addFolder("closed")
+    try folder.add("closed/a.pdf")
+    try folder.add("closed/.hidden")
+    #expect(Set(try store.names(in: closed)) == ["a.pdf", ".hidden"])
+    // Names can be read, but nothing about the items.
+    #expect(chmod(closed.path(), 0o400) == 0)
+    defer { chmod(closed.path(), 0o700) }
+    #expect(Set(try store.names(in: closed)) == ["a.pdf", ".hidden"])
+    #expect(throws: FileStoreError.accessLost) { try store.list(closed) }
+    #expect(throws: FileStoreError.notFound) { try store.names(in: folder["missing"]) }
+    #expect(throws: FileStoreError.other(ENOTDIR)) { try store.names(in: folder.add("a.pdf")) }
 }
 
 /// The type is known although the file cannot be opened.
@@ -509,4 +564,35 @@ func computesTheChecksum(size: Int) async throws {
     #expect(throws: FileStoreError.notFound) { try store.requestDownload(folder["missing.pdf"]) }
     // Not in iCloud Drive.
     #expect(throws: FileStoreError.self) { try store.requestDownload(folder.add("a.pdf")) }
+}
+
+/// Only its names are needed, and nobody knows how much iCloud loads if it is asked for a folder. So
+/// the system gets no request, which it would refuse here as it does for the file above.
+@Test func neverRequestsAWholeFolder() throws {
+    let folder = try TestFolder()
+    try store.requestDownload(folder.url)
+}
+
+/// Loading is allowed for the thread that reads the names, and for no other one.
+@Test(.timeLimit(.minutes(1))) func loadsTheNamesInAFolderOnItsOwnThread() async throws {
+    let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+    let (calls, call) = AsyncStream.makeStream(of: (path: String, policy: Int32).self)
+    let (released, release) = AsyncStream.makeStream(of: Void.self), isReleased = DispatchSemaphore(value: 0)
+    let loader = FolderLoader { path in
+        call.yield((path, getiopolicy_np(type, IOPOL_SCOPE_THREAD)))
+        isReleased.wait()
+        release.yield()
+    }
+    let before = getiopolicy_np(type, IOPOL_SCOPE_THREAD)
+    // The same folder waits only once, however often a search asks for it.
+    for _ in 1...3 { loader.load("/a") }
+    var seen = calls.makeAsyncIterator(), done = released.makeAsyncIterator()
+    let first = try #require(await seen.next())
+    #expect(first.path == "/a" && first.policy == IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+    isReleased.signal()
+    await done.next()
+    loader.load("/b")
+    #expect(await seen.next()?.path == "/b")
+    isReleased.signal()
+    #expect(getiopolicy_np(type, IOPOL_SCOPE_THREAD) == before)
 }

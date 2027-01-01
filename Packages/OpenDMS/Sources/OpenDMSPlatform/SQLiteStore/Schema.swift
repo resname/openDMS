@@ -1,4 +1,6 @@
+import Foundation
 import GRDB
+import OpenDMSCore
 
 /// The tables of the index. A released migration never changes, a new version adds one.
 enum Schema {
@@ -6,6 +8,16 @@ enum Schema {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { try $0.execute(sql: v1) }
         migrator.registerMigration("v2") { try $0.execute(sql: v2) }
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: v3)
+            for id in try String.fetchAll(db, sql: "SELECT id FROM document").compactMap(UUID.init(uuidString:)) {
+                try SQLiteStore.index(DocumentID(rawValue: id), db)
+            }
+        }
+        // Depends only on v1, so it can come before or after any other.
+        migrator.registerMigration("folder-lost-path") { try $0.execute(sql: "ALTER TABLE folder ADD COLUMN lost_path TEXT") }
+        migrator.registerMigration("engine") { try $0.execute(sql: engine) }
+        migrator.registerMigration("opening") { try $0.execute(sql: opening) }
         return migrator
     }
 
@@ -122,6 +134,51 @@ enum Schema {
         CREATE TABLE finished_move (
             entry_id TEXT PRIMARY KEY REFERENCES journal (id),
             boot_session TEXT               -- in which it was finished, nothing if unknown
+        );
+        """
+
+    /// Nothing used the search index and the table of decisions before. The index gets filled, with
+    /// indexes for prefixes, because every search looks for them. `other` has other ways to write what
+    /// is in the document, see `SearchText.otherForms`.
+    private static let v3 = """
+        -- The newest journal entry when it was saved. Nothing saved a decision before this version.
+        ALTER TABLE decision ADD COLUMN after_sequence INTEGER NOT NULL DEFAULT 0;
+
+        DROP TABLE document_search;
+        CREATE VIRTUAL TABLE document_search USING fts5 (
+            text, title, sender, type, tags, other, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3'
+        );
+        -- In how many documents a word occurs.
+        CREATE VIRTUAL TABLE document_word USING fts5vocab (document_search, row);
+        """
+
+    /// What has to survive the end of the app while documents are processed. Depends only on v1.
+    private static let engine = """
+        -- How often the work on a document in the state `pending` has begun.
+        CREATE TABLE attempt (
+            document_id TEXT PRIMARY KEY REFERENCES document (id),
+            count INTEGER NOT NULL
+        );
+        -- Moves that the user has to hear about if they did not happen.
+        CREATE TABLE noted_move (
+            entry_id TEXT PRIMARY KEY REFERENCES journal (id)
+        );
+        CREATE TABLE waiting_file (
+            number INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            file_id INTEGER NOT NULL,
+            cause TEXT NOT NULL,
+            since REAL NOT NULL
+        );
+        """
+
+    private static let opening = """
+        -- How often a parser got this version of a file without coming to an end.
+        CREATE TABLE opening (
+            file_id INTEGER PRIMARY KEY,
+            size INTEGER NOT NULL,
+            modified REAL NOT NULL,
+            count INTEGER NOT NULL
         );
         """
 }

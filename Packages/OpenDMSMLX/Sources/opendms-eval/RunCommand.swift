@@ -48,7 +48,7 @@ func measure(
             let name = set.name.isEmpty ? model : "\(model) \(set.name)"
             rows.append(try await evaluation.measure(set.items, as: name, with: classifier, details: details))
         }
-        await classifier.unload()
+        try await classifier.unload()
     }
     print(Report(rows: rows, knowsAllFields: knowsAllFields).text)
 }

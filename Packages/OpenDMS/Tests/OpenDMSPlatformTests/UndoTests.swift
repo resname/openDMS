@@ -154,6 +154,25 @@ private func replaceByCopy(_ library: TestLibrary, _ path: String, at target: St
     #expect(library.checksums() == before)
 }
 
+/// "Not found" would be wrong: any of the files that another app keeps can be the document.
+@Test func triesAgainLaterIfAFileCannotBeCompared() async throws {
+    let filed = try await Filed(), library = filed.library
+    try replaceByCopy(library, "A/Name.pdf", at: "B/copy.pdf")
+    let size = try Data(contentsOf: library.url.appending(path: "B/copy.pdf")).count
+    try library.addFile("B/stranger.pdf", String(repeating: "x", count: size))
+    let before = library.checksums(), paths = library.paths()
+    let entry = try #require(try filed.undo.undoableEntry(for: filed.id)), document = try library.store.document(filed.id)
+    library.files.state.withLock { $0.held = ["copy.pdf"] }
+    await #expect(throws: FilingError.store(.notLocal)) { try await filed.undo.undo(entry.id) }
+    #expect(try library.store.document(filed.id) == document)
+    #expect(try library.store.journal(for: filed.id) == [entry])
+    #expect(library.paths() == paths && library.checksums() == before)
+    // A stranger does not matter as soon as the document is found.
+    library.files.state.withLock { $0.held = ["stranger.pdf"] }
+    #expect(try await filed.undo.undo(entry.id).location == .inbox(name: "Scan 1.pdf"))
+    #expect(library.paths() == ["_Inbox/Scan 1.pdf", "B/stranger.pdf"] && library.checksums() == before)
+}
+
 @Test(arguments: [false, true], [false, true])
 func undoesAfterAnEdit(atomically: Bool, isCorrected: Bool) async throws {
     let filed = try await Filed(isCorrected: isCorrected), library = filed.library
@@ -215,6 +234,10 @@ func undoesAfterAnEdit(atomically: Bool, isCorrected: Bool) async throws {
     try FileManager.default.removeItem(at: library.url.appending(path: "A/Name.pdf"))
     let before = library.checksums()
     await #expect(throws: FilingError.fileNotFound) { try await services.undo.undo(entry.id) }
+    // Nor is there anything to wait for if another app keeps it.
+    library.files.state.withLock { $0.held = ["other.pdf"] }
+    await #expect(throws: FilingError.fileNotFound) { try await services.undo.undo(entry.id) }
+    library.files.state.withLock { $0.held = [] }
     // Not even if iCloud gave that file a new ID.
     try replaceByCopy(library, "B/other.pdf", at: "B/temporary.pdf")
     try library.moveByHand("B/temporary.pdf", to: "B/other.pdf")

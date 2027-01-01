@@ -44,6 +44,8 @@ extension URL {
 /// Only files that are read when the model is loaded are listed. The repositories also
 /// contain settings for images and videos, which openDMS does not use.
 public enum ModelCatalog {
+    public static let all = [qwen2B, qwen4B, qwen9B]
+
     public static let qwen2B = LocalModel(
         descriptor: ModelDescriptor(id: "qwen3.5-2b", displayName: "Qwen3.5 2B", contextTokens: contextTokens),
         repository: "mlx-community/Qwen3.5-2B-MLX-4bit",

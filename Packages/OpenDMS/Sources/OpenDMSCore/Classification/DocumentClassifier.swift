@@ -129,6 +129,8 @@ public enum ClassifierProblem: Codable, Equatable, Sendable {
     case remoteModel
     /// The server cannot show where the model runs, so it must not get any text.
     case modelLocationUnknown
+    /// The user has not chosen a model yet.
+    case notChosen
 }
 
 public enum ClassifierError: Error, Equatable {
@@ -144,5 +146,6 @@ public protocol DocumentClassifier: Sendable {
     /// Throws only if the task is cancelled.
     func availability() async throws -> ClassifierAvailability
     func classify(_ request: ClassificationRequest) async throws -> ClassificationAnswer
-    func unload() async
+    /// Throws if the memory could not be freed now.
+    func unload() async throws
 }
