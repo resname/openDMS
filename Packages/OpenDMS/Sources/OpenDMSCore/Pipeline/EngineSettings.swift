@@ -3,7 +3,10 @@ public struct EngineSettings: Codable, Equatable, Sendable {
     public enum FilingAlone: String, Codable, Sendable {
         /// The app starts on its own if the model is good enough and the user has confirmed enough.
         case automatic
-        case on, off
+        case on
+        /// Stays until the user changes it, however good the model is. The app must never set it back
+        /// to `automatic` on its own.
+        case off
     }
 
     /// How many documents the user has to confirm before the app starts on its own.

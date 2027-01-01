@@ -111,17 +111,23 @@ final class EngineScene: Sendable {
 
     init(_ library: TestLibrary, _ parts: EngineParts, _ time: TestTime) {
         (self.library, self.time, filer) = (library, time, parts.filer)
-        engine = Engine(parts)
+        // Its patience is real time. On a busy Mac, a file would have to wait for the next scan.
+        engine = Engine(parts, scanner: InboxScanner(
+            files: parts.files, probe: parts.probe, clock: parts.now, uptime: parts.uptime, patience: .seconds(60)),
+            priority: .medium)
     }
 
     /// Returns when the engine has nothing to do until the time moves or something happens.
     func rest(sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        for _ in 0..<6000 {
+        // Long, because all tests share this Mac. What it waits for takes milliseconds.
+        let end = ContinuousClock.now + .seconds(120)
+        while ContinuousClock.now < end {
             // Every alarm sleeps, so none of them is about to ring.
             if await engine.isResting, await engine.numberOfAlarms == time.clock.sleepers { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        Issue.record("The engine does not come to rest", sourceLocation: sourceLocation)
+        let state = await (engine.currentStatus, engine.isResting, engine.numberOfAlarms, time.clock.sleepers)
+        Issue.record("The engine does not come to rest: \(state)", sourceLocation: sourceLocation)
         throw Restless()
     }
 

@@ -12,11 +12,15 @@ struct Alarms {
     }
 
     private let clock: any Clock<Duration>
+    private let priority: TaskPriority
     private var tasks: [Name: (number: Int, task: Task<Void, Never>)] = [:]
     private var last = 0
     var count: Int { tasks.count }
 
-    init(clock: any Clock<Duration>) { self.clock = clock }
+    init(clock: any Clock<Duration>, priority: TaskPriority) {
+        self.clock = clock
+        self.priority = priority
+    }
 
     func isSet(_ name: Name) -> Bool { tasks[name] != nil }
 
@@ -26,7 +30,7 @@ struct Alarms {
     mutating func set(_ name: Name, after pause: Duration, ring: @escaping @Sendable (Name, _ number: Int) async -> Void) {
         cancel(name)
         last += 1
-        tasks[name] = (last, clock.task(after: pause) { [last] in await ring(name, last) })
+        tasks[name] = (last, clock.task(after: pause, priority) { [last] in await ring(name, last) })
     }
 
     mutating func cancel(_ name: Name) { tasks.removeValue(forKey: name)?.task.cancel() }
@@ -44,10 +48,12 @@ struct Alarms {
 }
 
 extension Clock where Duration == Swift.Duration {
-    fileprivate func task(after pause: Duration, _ work: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+    fileprivate func task(
+        after pause: Duration, _ priority: TaskPriority, _ work: @escaping @Sendable () async -> Void
+    ) -> Task<Void, Never> {
         // Before the task starts, which can take a while on a busy Mac.
         let end = now.advanced(by: pause)
-        return Task(priority: .utility) {
+        return Task(priority: priority) {
             do { try await sleep(until: end, tolerance: nil) } catch { return }
             await work()
         }

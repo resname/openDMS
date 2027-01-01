@@ -7,6 +7,7 @@ import Foundation
 /// another inbox or library, stop this engine and make a new one with new parts.
 public actor Engine {
     private let parts: EngineParts
+    private let priority: TaskPriority
     private let processor: DocumentProcessor
     private let scanner: InboxScanner
     private let waitingList: WaitingList
@@ -35,14 +36,21 @@ public actor Engine {
     private(set) var currentStatus = EngineStatus.idle
 
     public init(_ parts: EngineParts) {
+        self.init(parts, scanner: InboxScanner(files: parts.files, probe: parts.probe, clock: parts.now, uptime: parts.uptime))
+    }
+
+    /// - Parameter priority: Of all work. Only tests use another one than `utility`: they share the
+    ///   threads with hundreds of other tests, which would all go first.
+    init(_ parts: EngineParts, scanner: InboxScanner, priority: TaskPriority = .utility) {
         self.parts = parts
+        self.priority = priority
         classifier = parts.classifier
         upkeep = Upkeep(parts)
         processor = DocumentProcessor(parts, folders: upkeep.folders)
-        scanner = InboxScanner(files: parts.files, probe: parts.probe, clock: parts.now, uptime: parts.uptime)
+        self.scanner = scanner
         waitingList = WaitingList(store: parts.store)
         intake = Intake(parts)
-        alarms = Alarms(clock: parts.clock)
+        alarms = Alarms(clock: parts.clock, priority: priority)
     }
 
     // MARK: For the app
@@ -61,17 +69,17 @@ public actor Engine {
         // Nothing may happen unnoticed between the first scan and the first event.
         let triggers = parts.watcher.triggers(), lowMemory = parts.lowMemory()
         listeners = [
-            Task(priority: .utility) { [weak self] in
+            Task(priority: priority) { [weak self] in
                 // The engine scans at its start anyway.
                 for await trigger in triggers where trigger != .launch { await self?.triggered(trigger) }
             },
-            Task(priority: .utility) { [weak self] in
+            Task(priority: priority) { [weak self] in
                 for await _ in lowMemory { await self?.memoryIsLow() }
             },
         ]
         beginAnew()
         parts.log(.started)
-        loop = Task(priority: .utility) { await run() }
+        loop = Task(priority: priority) { await run() }
     }
 
     /// Returns when nothing runs anymore. The document that was being processed stays `pending`.
@@ -242,6 +250,7 @@ public actor Engine {
             show(.idle)
             setAlarm(.pause, .seconds(60))
         case is FileStoreError:
+            isWaitingForMainFolders = false
             show(.accessLost)
             setAlarm(.pause, .seconds(60))
         case StoreError.damaged:
@@ -312,10 +321,14 @@ public actor Engine {
             mustRecover = true
             return nil
         }
-        let waiting = try parts.store.documents(in: [.pending]).first { document in
+        let ready = try parts.store.documents(in: [.pending]).filter { document in
             findings.ready[document.id] != nil && !alarms.isSet(.document(document.id))
                 && !planned.contains { $0.documentID == document.id }
         }
+        // A file that another app keeps costs 30 seconds each time. Several of them would never let
+        // the others have their turn.
+        func count(_ document: Document) -> Int { failures[.document(document.id)] ?? 0 }
+        let waiting = ready.min { count($0) < count($1) }
         guard let waiting else {
             userAskedNow = false
             failures[.pause] = nil
@@ -342,7 +355,7 @@ public actor Engine {
 
     private func process(_ id: DocumentID) async throws {
         show(.working(id))
-        let task = Task(priority: .utility) { [processor, classifier] in
+        let task = Task(priority: priority) { [processor, classifier] in
             try await processor.process(id, with: classifier) { [weak self] in try await self?.waitForMemory(id) }
         }
         work = task

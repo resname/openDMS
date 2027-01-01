@@ -221,6 +221,14 @@ A file is ready when all of these hold:
 
 Files are read through `NSFileCoordinator`, so the app does not read while iCloud writes.
 
+**Which document a file is. [Call]** The file ID counts first, then the place.
+
+- A file that was renamed in the inbox keeps its entry. So does one that an app has saved into a new file with the same name.
+- A document in review is read again if its content has changed. What only the user can settle, for example that it was returned by undo, stays, and it is never filed automatically.
+- A filed document that the user moves back into the inbox by hand goes to review, like after an undo.
+- If a file has two names (a hard link), only one of them is processed. The app names the other one.
+- A file that waited for its turn and is gone is marked as missing, without a message. If the user has moved it into the library, it counts as filed there.
+
 ### 6.2 Reading text
 
 - PDF pages that already contain usable text: that text is used.
@@ -357,6 +365,9 @@ A SQLite database in `~/Library/Application Support/openDMS/`, not in iCloud Dri
 | `suggestion` | What the AI answered, model and prompt version, duration |
 | `decision` | What the user confirmed or changed |
 | `journal` | Every filing, correction, undo and folder rename with state, both locations, checksum and time. Entries are never deleted, and a closed one changes only if the check after a restart finds that its move was lost |
+| `attempt` | How often the work on a waiting document has begun. Written before the work, so that it also counts if the work ended the app |
+| `noted_move` | Interrupted moves of which the user has to hear if they did not happen. A row disappears when that is settled or read |
+| `waiting_file` | Files in the inbox that are not ready, why, and since when |
 | `finished_move` | The moves that have to be checked after the next restart of the Mac, with the boot session in which they were finished. A row disappears with its check |
 
 Settings such as the chosen folders, model and switches are in the app's preferences.
@@ -395,17 +406,26 @@ Principle: when in doubt, leave the file where it is and say so.
 |---|---|
 | File is still uploading or only a placeholder | Wait, request the download, show "waiting for iCloud" after 10 minutes |
 | No internet connection | Same. Files already on the Mac are processed |
+| Another app keeps a file, or changes it again and again | Wait and look again, process the others. Show it after 10 minutes |
 | File disappears during processing | Drop the job, no error message |
 | File changes during processing | Compare checksum before the move, start over |
 | Damaged or password-protected PDF | Review, with the reason |
 | Model missing, download failed or not enough memory | Files wait. The menu bar shows the problem and the fix |
+| The chosen model runs on a server elsewhere (`remoteModel`) | Files wait. No text is sent, and no other model is used. The menu bar says why. The app asks the server again like one that is not reachable |
+| The server cannot show where the model runs (`modelLocationUnknown`) | Same |
 | Apple's model refuses an answer | Review |
+| Vision fails, or an error that the app does not know | Try again after 1 and 5 minutes, then review with the reason. The others do not wait |
+| A document ends the app or the model three times | Review. It is not read again unless it changes |
+| The Mac has too little memory | Unload the model and wait 5 minutes |
 | HTTP model not reachable | Files wait. Retry after 1, 5 and 30 minutes, then hourly |
 | Target folder missing | Stop filing into it, ask in settings |
 | Library or inbox not accessible | Pause completely and ask for access again |
 | Disk full or move fails | File stays in the inbox, entry is marked as failed |
+| No space for the database, or it cannot be used now | Pause completely and try again after 1, 5 and 30 minutes, then hourly |
 | Database damaged | Keep the damaged database, pause filing, offer to build a new index (section 8) |
 | Not enough iCloud storage | iCloud does not deliver files. The app cannot see this. The user guide mentions it |
+
+What the user has to know or decide is one list of notices. It follows from the database and the last look at the folders, so nothing is missed if the app was closed. A notice stays until it is settled. **[Call]**
 
 Logs contain document IDs and states, never document text, senders or file names.
 

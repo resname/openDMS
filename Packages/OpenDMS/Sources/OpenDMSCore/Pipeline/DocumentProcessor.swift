@@ -9,7 +9,9 @@ public struct DocumentProcessor: Sendable {
         case filed, review
         /// The file, the document or its folder changed meanwhile, or is gone. Look again.
         case changed
-        case onlyInICloud, heldByOtherApp
+        case onlyInICloud
+        /// Also if the system says nothing about the file.
+        case heldByOtherApp
         /// The document waits for the model. No text was sent.
         case modelProblem(ClassifierProblem)
         /// Try it again later. After the last attempt, the document goes to review instead.
@@ -224,13 +226,19 @@ public struct DocumentProcessor: Sendable {
             reason = .folderUnavailable(error.id)
         default:
             guard let problem = Self.problem(of: error) else { break }
-            let file: FileEntry?
             do {
                 try parts.roots.check(in: files)
-                file = try files.entry(at: url)
             } catch {
                 try takeBack()
                 throw error
+            }
+            let file: FileEntry?
+            do {
+                file = try files.entry(at: url)
+            } catch {
+                // Library and inbox are there, so this is only about the file.
+                try takeBack()
+                return .heldByOtherApp
             }
             guard problem == .notLocal || file == nil else { break }
             try takeBack()

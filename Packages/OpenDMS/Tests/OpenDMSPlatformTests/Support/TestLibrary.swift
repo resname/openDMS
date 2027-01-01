@@ -320,6 +320,7 @@ struct PoweredStore: Store {
     let power: Power
     /// Fails `finish` with this state, as if the disk were full.
     var refusedState: JournalEntry.State?
+    var refusal: any Error & Sendable = Power.Cut()
     func folders() throws -> [Folder] { try power.use(); return try base.folders() }
     func save(_ folder: Folder) throws { try power.use(); try base.save(folder) }
     func document(_ id: DocumentID) throws -> Document? { try power.use(); return try base.document(id) }
@@ -331,13 +332,13 @@ struct PoweredStore: Store {
     func retarget(_ id: JournalID, to target: Location) throws { try power.use(); try base.retarget(id, to: target) }
     func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws {
         try power.use("finish \(state)")
-        if state == refusedState { throw Power.Cut() }
+        if state == refusedState { throw refusal }
         try base.finish(id, state: state, document: document, folder: folder)
     }
     func entriesToCheck() throws -> [JournalEntry] { try power.use(); return try base.entriesToCheck() }
     func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]) throws {
         try power.use()
-        if notMoved.isEmpty == false, refusedState == .notMoved { throw Power.Cut() }
+        if notMoved.isEmpty == false, refusedState == .notMoved { throw refusal }
         try base.finishCheck(of: entries, notMoved: notMoved, document: document, folders: folders)
     }
     func plannedEntries() throws -> [JournalEntry] { try power.use(); return try base.plannedEntries() }
