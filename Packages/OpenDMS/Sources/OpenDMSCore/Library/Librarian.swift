@@ -25,15 +25,18 @@ public struct Librarian: Sendable {
     private let store: any Store
     private let roots: Roots
     private let filer: Filer
+    private let recognizer: any TextRecognizer
     private let clock: @Sendable () -> Date
 
     public init(
-        files: any FileStore, store: any Store, roots: Roots, filer: Filer, clock: @escaping @Sendable () -> Date
+        files: any FileStore, store: any Store, roots: Roots, filer: Filer, recognizer: any TextRecognizer,
+        clock: @escaping @Sendable () -> Date
     ) {
         self.files = files
         self.store = store
         self.roots = roots
         self.filer = filer
+        self.recognizer = recognizer
         self.clock = clock
     }
 
@@ -53,6 +56,30 @@ public struct Librarian: Sendable {
         do {
             var comparison = LibraryComparison(files: files, store: store, roots: roots, filer: filer, clock: clock)
             return try await comparison.run()
+        } catch let error as FileStoreError {
+            throw FilingError.store(error)
+        }
+    }
+
+    /// Adds every supported file in the folders of the list that has no document yet. This is a repair
+    /// after `SQLiteStore.setAsideAndCreate`, and can be repeated: then it adds what is still missing.
+    ///
+    /// Run it after `FolderService.refresh`, and after `compare` if there are documents already. If the
+    /// folders could not be saved either, the user adds them first.
+    ///
+    /// Date, sender and title come from names in the form of this app. Any other name is the title. Text
+    /// is read from files that are on the Mac, only for the search. No model is asked, and no file is
+    /// moved, renamed or loaded. Nothing in the inbox is added.
+    ///
+    /// - Parameter progress: From 0 to 1.
+    /// - Returns: Also what the new index cannot know. Without earlier decisions, the app files nothing
+    ///   alone until the user has confirmed documents again.
+    /// - Throws: `FilingError.store` if library or inbox is not there, `CancellationError`, or an error of
+    ///   the store. What was added before stays.
+    public func rebuildIndex(progress: @Sendable (Double) -> Void) async throws -> RebuildReport {
+        do {
+            var rebuild = IndexRebuild(files: files, store: store, roots: roots, filer: filer, recognizer: recognizer)
+            return try await rebuild.run(progress: progress)
         } catch let error as FileStoreError {
             throw FilingError.store(error)
         }

@@ -26,7 +26,8 @@ private final class Play {
         services = library.services()
         folders = FolderService(files: library.files, store: library.store, roots: library.roots, filer: services.filer)
         librarian = Librarian(
-            files: library.files, store: library.store, roots: library.roots, filer: services.filer, clock: library.tick)
+            files: library.files, store: library.store, roots: library.roots, filer: services.filer, recognizer: NoReader(),
+            clock: library.tick)
         for path in ["A/N", "Free", "Free/Sub", ".Trash"] { try library.addFolder(path) }
         try manager.createDirectory(at: outside, withIntermediateDirectories: false)
         for path in ["A", "B", "A/N"] {

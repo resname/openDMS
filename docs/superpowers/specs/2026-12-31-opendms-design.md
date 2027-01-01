@@ -365,6 +365,11 @@ Settings such as the chosen folders, model and switches are in the app's prefere
 
 **Building a new index. [Call]** This is a repair function, not an import. It goes through the configured folders and adds every supported file. Date, sender and title come from the file name if it has the app's format. Text is read again from files that are already on the Mac, for the search only. The AI is not used and nothing is moved, renamed or downloaded. Files that exist only in iCloud are added by name. This is the one case in which files placed by hand become searchable.
 
+- **The damaged database is kept** next to the new one, as `openDMS-damaged-<date>.sqlite`. The app looks for damage whenever it opens the database.
+- **Saved from it** are the folders with their descriptions, as far as they can be read. Decisions are not: whether one counts depends on its document and the whole journal. With a part of them, the app could learn from a decision that the user has undone.
+- **The app says what is gone.** Earlier moves cannot be undone. Nothing is filed alone until the user has confirmed documents again.
+- It can be repeated, and then adds only what is still missing: files that were in iCloud only, or in a folder whose place the user had to settle first.
+
 **Changes made elsewhere.** The app compares its index with the library at launch and once per hour. A document renamed or moved on the iPhone keeps its entry if it can be recognized. Otherwise it is marked as missing. This comparison never downloads files. If a folder is only in iCloud, it asks for the names in it, not for their content.
 
 - **Recognized** means: the file ID at the place in the index, then the file ID with the same content, then the same content at that place, then a new file at that place if the old one is nowhere, then the same content anywhere, then the file ID alone. An edited file that was moved and has a new ID as well cannot be recognized.

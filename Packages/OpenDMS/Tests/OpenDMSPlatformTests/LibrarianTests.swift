@@ -4,6 +4,14 @@ import Synchronization
 import Testing
 @testable import OpenDMSPlatform
 
+/// The comparison never reads text.
+struct NoReader: TextRecognizer {
+    func recognize(_ file: URL) async throws -> [PageText] {
+        Issue.record("was asked")
+        return []
+    }
+}
+
 /// A library whose folders have their file IDs in the index, with documents that are filed.
 private struct Scene {
     let library: TestLibrary
@@ -17,7 +25,7 @@ private struct Scene {
         let files = files ?? self.library.files, store = store ?? self.library.store, roots = self.library.roots
         services = self.library.services(files: files, store: store)
         folders = FolderService(files: files, store: store, roots: roots, filer: services.filer)
-        librarian = Librarian(files: files, store: store, roots: roots, filer: services.filer, clock: self.library.tick)
+        librarian = Librarian(files: files, store: store, roots: roots, filer: services.filer, recognizer: NoReader(), clock: self.library.tick)
         guard library == nil else { return }
         for folder in [self.library.a, self.library.b] { try learnID(of: folder) }
     }
@@ -582,7 +590,7 @@ func changesNothingWithoutTheLibrary(isDuringTheSearch: Bool, vanishing: String)
         }
         done.wait()
     })
-    let librarian = Librarian(files: files, store: scene.store, roots: library.roots, filer: filer, clock: library.tick)
+    let librarian = Librarian(files: files, store: scene.store, roots: library.roots, filer: filer, recognizer: NoReader(), clock: library.tick)
     let result = try await librarian.compare()
     #expect(result.moved == [ids[1]] && result.missing == [])
     #expect(try scene.path(of: ids[0]) == "B/z.pdf" && scene.document(ids[0]).state == .filed)
