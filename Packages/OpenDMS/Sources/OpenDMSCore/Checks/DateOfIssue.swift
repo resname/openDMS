@@ -117,7 +117,7 @@ public enum DateOfIssue {
     // All in the form of `foldedForComparison`, and for what stands before the date.
 
     private static let issueLabel = """
-        (?:(?:^|[^\\p{L}])(?:(?:rechnungs|ausstellungs|beleg|bescheid|brief|erstell(?:ungs)?|auszugs|druck)-?|(?<!\\p{L}-))datum\
+        (?:(?:^|[^\\p{L}])(?:(?:rechnungs|ausstellungs|beleg|bescheid|brief|erstell(?:ungs)?|auszugs|druck)-?|(?:re|rg|rng|rech|rechn)-|(?<!\\p{L}-))datum\
         |rechnungs(?:-|datum)?\\h?(?:=|/|und|gleich)\\h?(?:liefer|leistungs)-?datum\
         |(?:^|[^\\p{L}])(?:erstellt|ausgestellt|ausgefertigt|gedruckt)\\ham\
         |(?:^|[^\\p{L}\\h]\\h{0,3})(?:(?:invoice|issue|letter|statement|receipt)\\h)?date(?:\\hof\\hissue)?\
@@ -126,8 +126,10 @@ public enum DateOfIssue {
         """
 
     /// Can also be the date of another document: of the offer in an order, or of the first reminder.
+    /// So can any other word with `-Datum`, except those that are known to be something else.
     private static let weakLabel = """
         (?:^|[^\\p{L}])(?:(?:angebots|abrechnungs|berichts|befund|mahn|tages|dokument(?:en)?|ausgabe|schreib)-?datum\\h{0,2}[:.]?\
+        |(?!(?:liefer|leistungs|bestell|geburts|falligkeits|versand|auftrags|kauf|zustell|buchungs)-)\\p{L}+-datum\\h{0,2}[:.]?\
         |(?:erstellt|ausgestellt|datum\\hder\\hrechnung)\\h?:)\\h{0,3}$
         """
 

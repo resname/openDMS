@@ -32,7 +32,7 @@ func knowsHowADateOfIssueIsMarked(line: String) {
     "Angebotsdatum 12.03.2026", "Abrechnungsdatum: 12.03.2026", "Berichtsdatum: 12.03.2026", "Befunddatum: 12.03.2026",
     "Mahndatum\n12.03.2026", "Tagesdatum: 12.03.2026", "Dokumentdatum: 12.03.2026", "Dokumentendatum 12.03.2026",
     "Ausgabedatum: 12.03.2026", "Schreibdatum\n12.03.2026", "Erstellt: 12.03.2026", "Ausgestellt: 12.03.2026",
-    "Datum der Rechnung: 12.03.2026", "Mahn-Datum: 12.03.2026",
+    "Datum der Rechnung: 12.03.2026", "Mahn-Datum: 12.03.2026", "Vorgangs-Datum: 12.03.2026",
 ])
 func takesAWeakMarkOnlyIfNothingContradicts(line: String) {
     let end = "Ihr Vertrag vom 01.02.2020\nBitte zahlen Sie bis zum 30.03.2026.\nHerr Muster, geb. 03.04.1980"
@@ -54,6 +54,19 @@ func doubtsAnEventWithAWeekday(line: String) {
     let invitation = "Muster\nMusterstadt, 12.03.2026\n\(line)\n19 Uhr"
     #expect(!isDoubtful("2026-03-12", today: "2026-03-20", invitation) && isDoubtful("2026-04-14", today: "2026-03-20", invitation))
     #expect(isDoubtful("2026-03-12", invitation) && isDoubtful("2026-04-14", invitation))
+}
+
+@Test(arguments: [
+    ("Rg-Datum", "Rechnung Nr. 4711 vom 10.02.2026", "2026-02-10"), ("RE-Datum", "27.02.2026", "2026-02-27"),
+    ("Rechn-Datum", "Auftrag vom 27.02.2026", "2026-02-27"), ("Rechn-Datum", "Zahlungsziel: 26.03.2026", "2026-03-26"),
+])
+func knowsAbbreviatedLabelsOfAnInvoice(label: String, line: String, other: String) {
+    expectOnly("2026-03-12", others: [other], in: "Muster GmbH\n\(label): 12.03.2026\n\(line)\nVielen Dank")
+}
+
+@Test func takesAnOrdinaryInvoiceWithAnAbbreviatedLabel() {
+    let text = "Muster GmbH\nRg-Datum: 12.03.2026\nZahlungsziel: 26.03.2026"
+    #expect(!isDoubtful("2026-03-12", today: "2026-03-14", text) && isDoubtful("2026-03-26", today: "2026-03-14", text))
 }
 
 /// Otherwise a reminder gets the date of the invoice that it names.
