@@ -111,9 +111,9 @@ func losesNothingInRandomSteps(seed: Int) async throws {
         let file = try #require(library.roots.url(for: document.location, folders: folders))
         let text = try? String(contentsOf: file, encoding: .utf8)
         #expect(text != nil || document.state == .review, "\(document.state) without a file")
-        guard document.state == .filed, try library.store.journal(for: document.id).contains(where: {
-            $0.trigger == .automatic && $0.state == .done
-        }) else { continue }
+        // The user can have undone it and filed the document again, with another content.
+        let moves = try library.store.journal(for: document.id).filter { $0.state == .done }
+        guard document.state == .filed, moves.max(by: { $0.sequence < $1.sequence })?.trigger == .automatic else { continue }
         alone += 1
         #expect(try library.store.text(of: document.id).map(\.text) == [text])
     }
