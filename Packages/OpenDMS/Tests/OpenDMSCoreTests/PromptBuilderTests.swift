@@ -52,8 +52,8 @@ private let fixedPrompt = """
 
 @Test func keepsEveryFolderAndExampleOnOneLine() {
     let prompt = PromptBuilder.instructions(
-        folders: [FolderChoice(name: "Auto", details: "Werkstatt\n- TÜV")],
-        examples: [FilingExample(sender: "A\nB", documentType: "C\r\nD", title: "E\n\nF", folder: "Auto")])
+        folders: [FolderChoice(name: " Auto\n", details: "Werkstatt\n- TÜV")],
+        examples: [FilingExample(sender: "A\nB", documentType: "C\r\nD", title: "E\n\nF", folder: "Auto\n")])
     #expect(prompt.contains("\n- Auto: Werkstatt - TÜV\n"))
     #expect(prompt.hasSuffix("\nA B | C D | E F -> Auto"))
 }

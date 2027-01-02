@@ -27,6 +27,7 @@ private func entry(
     folder.details = "Details"
     folder.subfolderPerYear = true
     folder.isActive = false
+    folder.lostPath = "Alt/Behörden"
     try store.save(folder)
     #expect(try store.folders() == [folder, library.b])
     #expect(try store.folders()[0].path.unicodeScalars.elementsEqual("Beh\u{F6}rden/Steuer".unicodeScalars))
@@ -78,6 +79,21 @@ private func entry(
     #expect(try store.journal(for: first.id) == [entries[2], entries[0]])
     #expect(try store.journal(before: nil, limit: 2) == [entries[2], entries[1]])
     #expect(try store.journal(before: entries[1].sequence, limit: 5) == [entries[0]])
+}
+
+@Test func keepsWhatADocumentWasBeforeAMove() throws {
+    let library = try TestLibrary(), filed = document(.folder(library.a.id, path: "x.pdf"))
+    try library.store.save(filed)
+    for metadata in [letterMetadata(), letterMetadata(sender: nil, date: nil, year: nil, tags: []), nil] {
+        let plan = entry(filed, to: .folder(library.b.id, path: "x.pdf"), kind: .correction)
+        let move = try library.store.append(JournalEntry(
+            id: JournalID(), sequence: 0, kind: .correction, trigger: .user, documentID: filed.id, folderID: nil,
+            source: plan.source, target: plan.target, fileID: 1, size: 5, sha256: "ab", undoes: nil,
+            previousMetadata: metadata, state: .planned, createdAt: Date(), finishedAt: nil))
+        let stored = try #require(try library.store.journal(for: filed.id).first)
+        #expect(stored.id == move.id && stored.previousMetadata == metadata)
+        try library.store.finish(move.id, state: .notMoved, document: nil, folder: nil)
+    }
 }
 
 @Test func changesOnlyPlannedEntries() throws {
@@ -152,7 +168,7 @@ private func entry(
     let file = document(.inbox(name: "a.pdf"))
     try library.store.save(file)
     let unknown = try SQLiteStore(url: url, bootSession: nil)
-    defer { try? unknown.database.close() }
+    defer { try? unknown.close() }
     for store in [library.store, unknown] {
         let planned = try store.append(entry(file, to: .folder(library.a.id, path: "x.pdf")))
         try store.finish(planned.id, state: .done, document: nil, folder: nil)
@@ -182,7 +198,7 @@ private func entry(
     }
     try old.close()
     let store = try SQLiteStore(url: url, bootSession: nil)
-    defer { try? store.database.close() }
+    defer { try? store.close() }
     #expect(try store.folders().map(\.path) == ["A"])
     #expect(try store.journal(before: nil, limit: 9).map(\.state) == [.done])
     #expect(try store.entriesToCheck().isEmpty)
@@ -255,8 +271,9 @@ private func entry(
 }
 
 @Test func writesThroughToTheDisk() throws {
-    let library = try TestLibrary()
-    let settings = try library.store.database.writeWithoutTransaction { db in
+    let library = try TestLibrary(), store = try SQLiteStore(url: library.databaseURL)
+    defer { try? store.close() }
+    let settings = try store.database.writeWithoutTransaction { db in
         try ["journal_mode", "synchronous", "fullfsync"].map { try String.fetchOne(db, sql: "PRAGMA \($0)") }
     }
     #expect(settings == ["wal", "2", "1"])

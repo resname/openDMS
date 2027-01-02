@@ -69,6 +69,23 @@ func leavesCorrectionsAndUndosInPlace(kind: JournalEntry.Kind) async throws {
 }
 
 /// Such a document is never filed automatically, so it must not become `pending`.
+/// Then the file only seems to have changed, and the move can still be repeated.
+@Test func keepsTheEntryIfTheInboxDisappearsMeanwhile() async throws {
+    let library = try TestLibrary(inboxInside: false), id = try await library.addDocument()
+    let entry = try library.plan(id, to: .folder(library.a.id, path: "a.pdf"))
+    let away = library.root.appending(path: "away"), inbox = library.inbox
+    let files = HookedFiles(library.files, after: { call in
+        if call.name == .sha256 { try FileManager.default.moveItem(at: inbox, to: away) }
+    })
+    #expect(try await library.services(files: files).recovery.run() == [])
+    #expect(try library.state(of: entry) == .planned)
+    #expect(try library.store.document(id)?.state == .review)
+
+    try FileManager.default.moveItem(at: away, to: inbox)
+    #expect(try await library.services().recovery.run() == [.repeated(entry.id)])
+    try library.expectConsistentIndex(library.store, [id])
+}
+
 @Test(arguments: [JournalEntry.Trigger.user, .automatic], [ReviewReason.returnedByUndo, .foundAtOldPlace, .fileReplaced])
 func keepsAReturnedDocumentInReview(trigger: JournalEntry.Trigger, reason: ReviewReason) async throws {
     let library = try TestLibrary()

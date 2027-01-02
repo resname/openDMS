@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// `DocumentSafetyTests` makes sure of that.
 public struct CoordinatedFileStore: FileStore {
     private let access = CoordinatedAccess()
+    private let folders = FolderLoader()
     private let renameExclusively: @Sendable (_ source: String, _ target: String) -> Int32
 
     public init() {
@@ -30,6 +31,10 @@ public struct CoordinatedFileStore: FileStore {
             // An item can disappear after its name was read.
             return try names.compactMap { try Self.entry(at: directory.appending(path: $0, directoryHint: .notDirectory)) }
         }
+    }
+
+    public func names(in directory: URL) throws -> [String] {
+        try CoordinatedAccess.withoutDownloads { try Self.names(in: CoordinatedAccess.path(of: directory)) }
     }
 
     public func entry(at url: URL) throws -> FileEntry? {
@@ -101,7 +106,8 @@ public struct CoordinatedFileStore: FileStore {
     // MARK: Reading
 
     public func requestDownload(_ url: URL) throws {
-        guard try entry(at: url) != nil else { throw FileStoreError.notFound }
+        guard let item = try entry(at: url) else { throw FileStoreError.notFound }
+        if item.isDirectory { return folders.load(try CoordinatedAccess.path(of: url)) }
         do {
             try FileManager.default.startDownloadingUbiquitousItem(at: url)
         } catch {
@@ -110,8 +116,13 @@ public struct CoordinatedFileStore: FileStore {
     }
 
     public func sha256(of url: URL) async throws -> String {
-        try await access.reduceContent(of: url, into: SHA256()) { $0.update(bufferPointer: $1) }
-            .finalize().map { String(format: "%02x", $0) }.joined()
+        do {
+            return try await access.reduceContent(of: url, into: SHA256()) { $0.update(bufferPointer: $1) }
+                .finalize().map { String(format: "%02x", $0) }.joined()
+        } catch is CancellationError {
+            // Nothing is known about the file, so nobody may close a journal entry because of it.
+            throw FileStoreError.notLocal
+        }
     }
 
     // MARK: Changing

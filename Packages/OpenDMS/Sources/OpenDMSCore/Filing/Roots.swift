@@ -22,11 +22,12 @@ public struct Roots: Sendable {
     }
 
     /// Names are composed. The longest configured folder around the item wins. `nil` for
-    /// everything outside library and inbox, and for the two folders themselves.
+    /// everything outside library and inbox, for the two folders themselves, and for subfolders of the
+    /// inbox with everything in them, wherever the inbox is.
     public func location(of url: URL, folders: [Folder]) -> Location? {
         guard let path = RelativePath(absolute: url) else { return nil }
-        if let inbox = RelativePath(absolute: inbox), let name = path.rest(after: inbox), name.names.count == 1 {
-            return .inbox(name: name.text)
+        if let inbox = RelativePath(absolute: inbox), let name = path.rest(after: inbox) {
+            return name.names.count == 1 ? .inbox(name: name.text) : nil
         }
         guard let library = RelativePath(absolute: library), let path = path.rest(after: library), !path.names.isEmpty
         else { return nil }
@@ -55,6 +56,13 @@ public struct Roots: Sendable {
         else { return false }
         // Most volumes do not distinguish upper and lower case.
         return inbox.names.map { $0.lowercased() }.starts(with: path.names.map { $0.lowercased() })
+    }
+
+    /// True if this is the inbox or something in it.
+    func isInInbox(_ path: RelativePath) -> Bool {
+        guard let library = RelativePath(absolute: library), let inbox = RelativePath(absolute: inbox)?.rest(after: library)
+        else { return false }
+        return path.lowercased.rest(after: inbox.lowercased) != nil
     }
 }
 
@@ -103,6 +111,18 @@ public struct FolderPathChange: Sendable {
         guard let rest = RelativePath(of: location, folders: folders)?.rest(after: old), !rest.names.isEmpty
         else { return nil }
         return .folder(folder.id, path: rest.text)
+    }
+}
+
+extension [Folder] {
+    /// In the order for `Store.finishCheck`: one that was inside another one comes before it.
+    ///
+    /// - Parameter folders: All folders with their old paths.
+    func innermostFirst(in folders: [Folder]) -> [Folder] {
+        func depth(_ folder: Folder) -> Int {
+            folders.first { $0.id == folder.id }.flatMap { RelativePath($0.path) }?.names.count ?? 0
+        }
+        return sorted { depth($0) > depth($1) }
     }
 }
 

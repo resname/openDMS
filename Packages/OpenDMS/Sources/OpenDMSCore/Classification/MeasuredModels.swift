@@ -1,4 +1,5 @@
 /// How a model filed the invented letters of the report part of E2, see `docs/experiments/results.md`.
+/// The numbers are those with the German starter folders. With the English ones, the same models passed.
 public struct MeasuredModel: Equatable, Sendable {
     /// `ModelDescriptor.id`.
     public let id: String

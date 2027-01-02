@@ -17,7 +17,7 @@ final class TestLibrary: Sendable {
     private let seconds = Mutex(0)
 
     var roots: Roots { Roots(library: url, inbox: inbox) }
-    private var databaseURL: URL { root.appending(path: "database/openDMS.sqlite") }
+    var databaseURL: URL { root.appending(path: "database/openDMS.sqlite") }
 
     init(inboxInside: Bool = true) throws {
         url = root.appending(path: "library", directoryHint: .isDirectory)
@@ -25,7 +25,9 @@ final class TestLibrary: Sendable {
         for folder in [url.appending(path: "A"), url.appending(path: "B"), inbox, root.appending(path: "database")] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
-        store = try SQLiteStore(url: root.appending(path: "database/openDMS.sqlite"))
+        let database = root.appending(path: "database/openDMS.sqlite")
+        try Self.emptyDatabase.get().write(to: database)
+        store = try Self.withoutFlushing(SQLiteStore(url: database))
         opened = Mutex([store])
         try store.save(a)
         try store.save(b)
@@ -33,20 +35,36 @@ final class TestLibrary: Sendable {
 
     deinit {
         // SQLite complains about files that disappear while they are open.
-        for store in opened.withLock({ $0 }) { try? store.database.close() }
+        for store in opened.withLock({ $0 }) { try? store.close() }
         try? FileManager.default.removeItem(at: root)
+    }
+
+    private static let emptyDatabase = Result {
+        let folder = URL.temporaryDirectory.appending(path: "TestLibrary-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "empty.sqlite")
+        try SQLiteStore(url: file).close()
+        return try Data(contentsOf: file)
+    }
+
+    /// Hundreds of tests start together, and each transaction waited for the disk. That blocked all threads
+    /// of the pool, and tests that measure real time had their turn after a minute. No test can cut the power.
+    private static func withoutFlushing(_ store: SQLiteStore) throws -> SQLiteStore {
+        try store.database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = OFF") }
+        return store
     }
 
     /// A second connection to the same database, like after a restart.
     func reopenedStore() throws -> SQLiteStore {
-        let store = try SQLiteStore(url: databaseURL)
+        let store = try Self.withoutFlushing(SQLiteStore(url: databaseURL))
         opened.withLock { $0.append(store) }
         return store
     }
 
     /// The Mac was started again, so the moves that are `done` have to be checked.
     func restartedStore() throws -> SQLiteStore {
-        let store = try SQLiteStore(url: databaseURL, bootSession: UUID().uuidString)
+        let store = try Self.withoutFlushing(SQLiteStore(url: databaseURL, bootSession: UUID().uuidString))
         opened.withLock { $0.append(store) }
         return store
     }
@@ -95,7 +113,7 @@ final class TestLibrary: Sendable {
         let id = DocumentID()
         try store.save(Document(
             id: id, state: state, location: location, originalName: file.lastPathComponent, fileID: entry.fileID,
-            size: entry.size, sha256: try await files.sha256(of: file),
+            size: entry.size, sha256: try await files.sha256(of: file), modified: entry.modified,
             reasons: state == .review ? [.needsConfirmation] : [], metadata: nil, folderID: nil,
             receivedAt: Date(timeIntervalSinceReferenceDate: 0), filedAt: nil))
         return id
@@ -142,13 +160,14 @@ final class TestLibrary: Sendable {
 
     /// What a crash leaves behind: a planned entry, while the file is wherever the test puts it.
     func plan(
-        _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing, trigger: JournalEntry.Trigger = .user
+        _ id: DocumentID, to target: Location, kind: JournalEntry.Kind = .filing, trigger: JournalEntry.Trigger = .user,
+        undoes: JournalID? = nil
     ) throws -> JournalEntry {
         let document = try #require(try store.document(id))
         return try store.append(JournalEntry(
             id: JournalID(), sequence: 0, kind: kind, trigger: trigger, documentID: id, folderID: nil,
             source: document.location, target: target, fileID: document.fileID, size: document.size,
-            sha256: document.sha256, undoes: nil, state: .planned, createdAt: Date(), finishedAt: nil))
+            sha256: document.sha256, undoes: undoes, state: .planned, createdAt: Date(), finishedAt: nil))
     }
 
     func state(of entry: JournalEntry) throws -> JournalEntry.State? {
@@ -191,6 +210,8 @@ final class TestFiles: FileStore {
         var downloads: [URL] = []
         /// Names of files and folders without access.
         var unreadable: Set<String> = []
+        /// Names of files whose content another app keeps for now.
+        var held: Set<String> = []
         /// What was put on the disk, and the error of every attempt.
         var flushes: [[URL]] = []
         var flushError: FileStoreError?
@@ -242,6 +263,11 @@ final class TestFiles: FileStore {
         if state.withLock({ $0.unreadable.contains(directory.lastPathComponent) }) { throw FileStoreError.accessLost }
         return try real.list(directory).map(adjusted)
     }
+    func names(in directory: URL) throws -> [String] {
+        try requireContent(of: directory)
+        if state.withLock({ $0.unreadable.contains(directory.lastPathComponent) }) { throw FileStoreError.accessLost }
+        return try real.names(in: directory)
+    }
     func entry(at url: URL) throws -> FileEntry? {
         beforeEntry(url)
         try requireContent(of: url.deletingLastPathComponent())
@@ -251,6 +277,7 @@ final class TestFiles: FileStore {
     func requestDownload(_ url: URL) throws { state.withLock { $0.downloads.append(url) } }
     func sha256(of url: URL) async throws -> String {
         if let entry = try entry(at: url), !entry.isLocal { throw FileStoreError.notLocal }
+        if state.withLock({ $0.held.contains(url.lastPathComponent) }) { throw FileStoreError.notLocal }
         return try await real.sha256(of: url)
     }
     func moveExclusively(from: URL, to: URL) async throws {
@@ -272,13 +299,27 @@ final class TestFiles: FileStore {
 final class Power: Sendable {
     struct Cut: Error {}
     private let state: Mutex<(callsLeft: Int, isOn: Bool, calls: [String])>
+    private let failure = Mutex<(any Error & Sendable)?>(nil)
     var isOn: Bool { state.withLock { $0.isOn } }
     /// The names of all calls that had an effect.
     var calls: [String] { state.withLock { $0.calls } }
 
     init(calls: Int = .max) { state = Mutex((calls, true, [])) }
     func cut() { state.withLock { $0.isOn = false } }
+    private let singleFailure = Mutex<(callsLeft: Int, error: any Error & Sendable)?>(nil)
+    /// Whether the call of `failOnce` was reached.
+    var hasFailedOnce: Bool { singleFailure.withLock { ($0?.callsLeft ?? 0) < 0 } }
+    /// Only this call throws, counted from 1. All others work.
+    func failOnce(at call: Int, with error: any Error & Sendable) { singleFailure.withLock { $0 = (call - 1, error) } }
+    /// Every call throws this until it is set to `nil`.
+    func fail(with error: (any Error & Sendable)?) { failure.withLock { $0 = error } }
     func use(_ call: String = #function) throws {
+        if let failure = failure.withLock({ $0 }) { throw failure }
+        try singleFailure.withLock { failure in
+            guard let (callsLeft, error) = failure, callsLeft >= 0 else { return }
+            failure?.callsLeft -= 1
+            if callsLeft == 0 { throw error }
+        }
         try state.withLock {
             if $0.callsLeft == 0 { $0.isOn = false }
             guard $0.isOn else { throw Cut() }
@@ -292,6 +333,7 @@ struct PoweredFiles: FileStore {
     let base: any FileStore
     let power: Power
     func list(_ directory: URL) throws -> [FileEntry] { try power.use(); return try base.list(directory) }
+    func names(in directory: URL) throws -> [String] { try power.use(); return try base.names(in: directory) }
     func entry(at url: URL) throws -> FileEntry? { try power.use(); return try base.entry(at: url) }
     func requestDownload(_ url: URL) throws { try power.use(); try base.requestDownload(url) }
     func sha256(of url: URL) async throws -> String { try power.use(); return try await base.sha256(of: url) }
@@ -306,10 +348,12 @@ struct PoweredStore: Store {
     let power: Power
     /// Fails `finish` with this state, as if the disk were full.
     var refusedState: JournalEntry.State?
+    var refusal: any Error & Sendable = Power.Cut()
     func folders() throws -> [Folder] { try power.use(); return try base.folders() }
     func save(_ folder: Folder) throws { try power.use(); try base.save(folder) }
     func document(_ id: DocumentID) throws -> Document? { try power.use(); return try base.document(id) }
     func save(_ document: Document) throws { try power.use(); try base.save(document) }
+    func saveWithoutText(_ document: Document) throws { try power.use(); try base.saveWithoutText(document) }
     func document(fileID: UInt64) throws -> Document? { try power.use(); return try base.document(fileID: fileID) }
     func documents(sha256: String) throws -> [Document] { try power.use(); return try base.documents(sha256: sha256) }
     func documents(in states: Set<DocumentState>) throws -> [Document] { try power.use(); return try base.documents(in: states) }
@@ -317,13 +361,13 @@ struct PoweredStore: Store {
     func retarget(_ id: JournalID, to target: Location) throws { try power.use(); try base.retarget(id, to: target) }
     func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws {
         try power.use("finish \(state)")
-        if state == refusedState { throw Power.Cut() }
+        if state == refusedState { throw refusal }
         try base.finish(id, state: state, document: document, folder: folder)
     }
     func entriesToCheck() throws -> [JournalEntry] { try power.use(); return try base.entriesToCheck() }
     func finishCheck(of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]) throws {
         try power.use()
-        if notMoved.isEmpty == false, refusedState == .notMoved { throw Power.Cut() }
+        if notMoved.isEmpty == false, refusedState == .notMoved { throw refusal }
         try base.finishCheck(of: entries, notMoved: notMoved, document: document, folders: folders)
     }
     func plannedEntries() throws -> [JournalEntry] { try power.use(); return try base.plannedEntries() }
@@ -332,4 +376,41 @@ struct PoweredStore: Store {
         try power.use()
         return try base.journal(before: sequence, limit: limit)
     }
+    func saveText(_ pages: [PageText], for id: DocumentID) throws { try power.use(); try base.saveText(pages, for: id) }
+    func text(of id: DocumentID) throws -> [PageText] { try power.use(); return try base.text(of: id) }
+    func documentsWithoutText(after last: DocumentID?, limit: Int) throws -> [Document] {
+        try power.use()
+        return try base.documentsWithoutText(after: last, limit: limit)
+    }
+    func search(_ query: String, limit: Int) async throws -> [SearchHit] {
+        try power.use()
+        return try await base.search(query, limit: limit)
+    }
+    func save(_ suggestion: StoredSuggestion) throws { try power.use(); try base.save(suggestion) }
+    func latestSuggestion(for id: DocumentID) throws -> StoredSuggestion? {
+        try power.use()
+        return try base.latestSuggestion(for: id)
+    }
+    func save(_ decision: Decision) throws { try power.use(); try base.save(decision) }
+    func decisions() throws -> [Decision] { try power.use(); return try base.decisions() }
+    func latestDecision(for id: DocumentID) throws -> Decision? { try power.use(); return try base.latestDecision(for: id) }
+    func confirmedFilings() throws -> [ConfirmedFiling] { try power.use(); return try base.confirmedFilings() }
+    func similarFiled(to text: String, limit: Int) throws -> [DocumentID] {
+        try power.use()
+        return try base.similarFiled(to: text, limit: limit)
+    }
+    func countAttempt(for id: DocumentID) throws -> Int { try power.use(); return try base.countAttempt(for: id) }
+    func attempts(for id: DocumentID) throws -> Int { try power.use(); return try base.attempts(for: id) }
+    func setAttempts(_ count: Int, for id: DocumentID) throws { try power.use(); try base.setAttempts(count, for: id) }
+    func countOpening(of file: FileEntry) throws -> Int { try power.use(); return try base.countOpening(of: file) }
+    func openings(of file: FileEntry) throws -> Int { try power.use(); return try base.openings(of: file) }
+    func forgetOpenings(of file: FileEntry) throws { try power.use(); try base.forgetOpenings(of: file) }
+    func noteMoves(_ entries: [JournalID]) throws { try power.use(); try base.noteMoves(entries) }
+    func notedMoves() throws -> [JournalEntry] { try power.use(); return try base.notedMoves() }
+    func forgetMoves(_ entries: [JournalID]) throws { try power.use(); try base.forgetMoves(entries) }
+    func waitingFiles() throws -> [WaitingFile] { try power.use(); return try base.waitingFiles() }
+    func save(_ waitingFiles: [WaitingFile]) throws { try power.use(); try base.save(waitingFiles) }
+    func replacement() throws -> DatabaseReplacement? { try power.use(); return try base.replacement() }
+    func finishRebuild() throws { try power.use(); try base.finishRebuild() }
+    func confirmReplacement() throws { try power.use(); try base.confirmReplacement() }
 }

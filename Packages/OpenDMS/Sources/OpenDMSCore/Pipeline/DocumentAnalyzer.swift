@@ -52,11 +52,17 @@ public struct DocumentAnalyzer: Sendable {
     private let recognizer: any TextRecognizer
     private let classifier: any DocumentClassifier
     private let checker: DocumentChecker
+    private let check: @Sendable (CheckInput) async throws -> [ReviewReason]
 
-    public init(recognizer: any TextRecognizer, classifier: any DocumentClassifier, checker: DocumentChecker) {
+    /// - Parameter check: Instead of `DocumentChecker.reasons`, for example with a time limit.
+    public init(
+        recognizer: any TextRecognizer, classifier: any DocumentClassifier, checker: DocumentChecker,
+        check: (@Sendable (CheckInput) async throws -> [ReviewReason])? = nil
+    ) {
         self.recognizer = recognizer
         self.classifier = classifier
         self.checker = checker
+        self.check = check ?? { checker.reasons(for: $0) }
     }
 
     /// Never changes the file.
@@ -106,7 +112,7 @@ public struct DocumentAnalyzer: Sendable {
         let metadata = suggestion.metadata
         let folder = active.first { $0.path == suggestion.folderName }
         let decisions = metadata.sender.map { context.sameSenderAndType($0, metadata.documentType) } ?? .none
-        let reasons = checker.reasons(for: CheckInput(
+        let reasons = try await check(CheckInput(
             suggestion: suggestion, folder: folder, text: text, today: context.today, sameSenderAndType: decisions,
             duplicateOf: context.duplicateOf, hasConflict: context.hasConflict))
         let isConfirmedKind = folder.map { AutomaticFiling.isConfirmed($0.id, by: decisions) } ?? false

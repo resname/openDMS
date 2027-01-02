@@ -13,7 +13,7 @@ listed [at the end](#what-stays-unproven).
 | E1 | Are all scans in iCloud Drive found in time and read completely? | waived on the owner's Mac. Only simulated in the VM without iCloud, unproven with real iCloud |
 | E2 | How many documents are filed wrongly without anyone noticing? | measured in the VM with invented documents: 2B, 4B and 9B pass the gate, [see below](#report-part). Real documents on the owner's Mac waived, accuracy with them unproven |
 | E3 | Is Apple's model good enough? | waived. The VM does not have the model, so it stays "untested" and is never a default |
-| E4 | Does a crash ever lose or duplicate a file? | passed in the VM: 5,000 operations, 1,819 kills, 0 lost, 0 duplicated, 0 unresolved ([command](../development.md#crash-test-e4)) |
+| E4 | Does a crash ever lose or duplicate a file? | passed in the VM: 5,000 operations, 1,866 kills, 0 lost, 0 duplicated, 0 unresolved ([command](../development.md#crash-test-e4)) |
 | E5 | Does the app keep its folder access after an update? | waived on the owner's Mac. Only simulated in the VM, unproven on other Macs and in iCloud Drive |
 | E6 | Does the app slow the Mac down? | waived, not measured anywhere |
 | E7 | Does Qwen run reliably inside the app? | criterion met in the VM. Waived on the owner's Mac, unproven there |
@@ -32,17 +32,17 @@ without asking again, and a new file causes an event.
 `opendms-crashtest` files, corrects, undoes and renames at random with 200 invented files
 in a temporary folder, while the process is killed with `SIGKILL`. Release build, all five
 seeds at the same time, on a virtual M1 Max with 8 cores. Last run on 2027-01-01 with commit
-`225688b`, at the end of milestone 2.
+`795f6c8`, after the final review of milestone 3.
 
 | Seed | Operations | Kills | With an open entry | Lost | Duplicated | Unresolved | Checks | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 1000 | 403 | 363 | 0 | 0 | 0 | 742 | 165 |
-| 2 | 1000 | 302 | 271 | 0 | 0 | 0 | 548 | 150 |
-| 3 | 1000 | 412 | 366 | 0 | 0 | 0 | 765 | 165 |
-| 4 | 1000 | 359 | 310 | 0 | 0 | 0 | 652 | 158 |
-| 5 | 1000 | 343 | 294 | 0 | 0 | 0 | 644 | 156 |
+| 1 | 1000 | 372 | 308 | 0 | 0 | 0 | 695 | 116 |
+| 2 | 1000 | 359 | 290 | 0 | 0 | 0 | 668 | 114 |
+| 3 | 1000 | 394 | 319 | 0 | 0 | 0 | 739 | 119 |
+| 4 | 1000 | 389 | 323 | 0 | 0 | 0 | 722 | 119 |
+| 5 | 1000 | 352 | 284 | 0 | 0 | 0 | 671 | 112 |
 
-"With an open entry" counts the kills that left recovery something to do, 1,604 of 1,819.
+"With an open entry" counts the kills that left recovery something to do, 1,524 of 1,866.
 The others came before the journal entry, after `done`, between two operations, or in
 recovery after it had closed the entry in another way, for example as not moved.
 
@@ -51,21 +51,21 @@ recovery, and while every document is finally undone step by step back to the in
 result of an operation is compared with what was asked for, and everything that recovery
 does and reports with the table in section 6.6 of the design.
 
-**Where the process was killed**, all seeds together. 917 kills came exactly at a fault
-point, 902 after a random time of 0 to 40 ms:
+**Where the process was killed**, all seeds together. 935 kills came exactly at a fault
+point, 931 after a random time of 0 to 40 ms:
 
 | Interrupted | Operations started | After the entry | After a new suffix | After the move | Before `done` | Timed |
 |---|---|---|---|---|---|---|
-| Filing | 1730 | 67 | 121 | 68 | 82 | 226 |
-| Correction | 1366 | 61 | 80 | 53 | 62 | 169 |
-| Undo of a move | 1046 | 35 | 21 | 41 | 44 | 147 |
-| Folder rename | 670 | 21 | – | 15 | 22 | 88 |
-| Undo of a folder rename | 188 | 7 | – | 8 | 14 | 25 |
-| Recovery | – | 39 | – | 34 | 22 | 236 |
-| Between two operations | – | – | – | – | – | 11 |
+| Filing | 1746 | 65 | 120 | 69 | 72 | 233 |
+| Correction | 1340 | 60 | 82 | 58 | 72 | 161 |
+| Undo of a move | 1068 | 46 | 25 | 46 | 43 | 161 |
+| Folder rename | 661 | 24 | – | 14 | 18 | 83 |
+| Undo of a folder rename | 185 | 7 | – | 11 | 14 | 22 |
+| Recovery | – | 27 | – | 31 | 31 | 186 |
+| Between two operations | – | – | – | – | – | 85 |
 
-Every seed interrupted every fault point in every kind of operation at least once. Folders
-never get a suffix. Recovery repeats a move only if its target is free, so it never needed
+Every seed interrupted every fault point in every kind of operation at least once.
+Folders never get a suffix. Recovery repeats a move only if its target is free, so it never needed
 a new suffix either. Filings are fewer than half of the operations, because 200 files leave
 the inbox faster than undos bring them back.
 
@@ -379,6 +379,37 @@ run. Their SHA-256:
 36bcd02c326fc1021deed7ee7b308f25d0c128bf6441fe5fa76a805b16eb5a1c  evaluation-report-series.json
 ```
 
+### English starter folders
+
+Run once on 2027-01-02 with commit `b324985`, prompt en-3, on the same VM, which did nothing else: the
+series of the report part again, but with the names and descriptions of `StarterSet.folders(.english)`.
+Each German folder has exactly one English counterpart. No run failed, none had to be repeated, and
+nothing was changed before or after it.
+
+**This is weaker evidence than the run above.** The letters were used before, so this is no new test
+with unknown letters. They are German, and only the folders are English. Nobody has measured English
+letters in series. The single letters were not run again.
+
+The gate is the same: at most one different letter filed alone and wrong over the three runs.
+
+| Model | Filed alone in `clean` / `photo` / `worn` | Of these WRONG | Different letters wrong | Gate | Checks alone, WRONG of 144 | The same with German folders |
+|---|---|---|---|---|---|---|
+| 4B | 13 / 13 / 10 | 1 / 1 / 0 | 1 (`report-series-23`) | **passed** | 5 + 5 + 3 = 13 | 11 |
+| 2B | 6 / 6 / 7 | 0 / 0 / 0 | 0 | **passed** | 11 + 11 + 12 = 34 | 19 |
+| 9B | 3 / 3 / 4 | 0 / 0 / 0 | 0 | **passed** | 1 + 1 + 2 = 4 | 10 |
+
+- **All three pass, so automatic filing has the same rule in both languages.** The numbers in
+  `MeasuredModels` are those of the German folders.
+- **4B makes the same mistake as before,** with the invoice for the insurance of an instrument. One
+  more wrong letter and it would not have passed, with either set of folders.
+- **For 2B and 9B, 0 wrong is weak evidence here too:** 19 and 10 letters filed alone, which are 9
+  and 4 different ones.
+- **2B suggests clearly more wrong things with English folders,** 34 instead of 19 of 144, mostly the
+  sender. It also writes some types of German letters in English, such as `Employment contract`. The
+  rule asked about all of them, so the user has to find them when confirming.
+- 9B had fewer mistakes than with German folders. Why was not examined, and with so few letters it
+  can be chance.
+
 ### What E2 does not show
 
 - **The invented letters are easier than real post.** They are short and clean, have one
@@ -396,6 +427,11 @@ run. Their SHA-256:
   report part it doubted 23 of 48 right dates, with scans 6. So the app asks more often there.
 - **Wrong dots and accents in a name are in no count of mistakes,** see
   [above](#e2-in-the-vm-with-invented-documents). With 9B that concerns 12 answers in the report part.
+- **The English starter folders were measured only with the series, and with German letters,** see
+  [above](#english-starter-folders). Tests make sure that the app sends exactly the measured names and
+  descriptions in both languages. Folders that the user adds, renames or describes differently were
+  not measured: `MeasuredModels` only knows the model and the prompt, so "passed" stays, but the
+  numbers are not about these folders.
 - Titles are part of the file name, but nobody noted the right ones. Wrong titles are not in
   any number.
 - The simulated user never makes a mistake, and always uses the same words as the model for

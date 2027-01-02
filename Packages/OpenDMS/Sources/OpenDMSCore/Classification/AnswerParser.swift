@@ -38,14 +38,14 @@ public enum AnswerParser {
         "nicht angegeben", "nicht bekannt",
     ]
 
-    /// The configured name, exactly as given, or nil for "no folder".
+    /// The configured name, exactly as given, or nil for "no folder". Names are compared as the model
+    /// sees them, on one line. Also nil if two folders look the same to it.
     private static func folder(named answer: String, in folderNames: [String]) throws -> String? {
-        let wanted = answer.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        let wanted = answer.onOneLine.precomposedStringWithCanonicalMapping
         if wanted == PromptBuilder.noFolder { return nil }
-        guard let name = folderNames.first(where: { $0.precomposedStringWithCanonicalMapping == wanted }) else {
-            throw ClassifierError.invalidAnswer
-        }
-        return name
+        let names = folderNames.filter { $0.onOneLine.precomposedStringWithCanonicalMapping == wanted }
+        guard let name = names.first else { throw ClassifierError.invalidAnswer }
+        return names.allSatisfy { $0 == name } ? name : nil
     }
 
     /// Reads `YYYY-MM-DD`, and what small models copy from the document instead, as long as only

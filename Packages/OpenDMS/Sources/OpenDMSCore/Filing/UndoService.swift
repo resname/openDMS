@@ -16,10 +16,15 @@ public struct UndoService: Sendable {
         finder = FileFinder(files: files, store: store, roots: roots)
     }
 
-    /// The newest move of the document that was not taken back yet.
+    /// The newest move of the document that was not taken back yet. `nil` as well if that was about another file,
+    /// before the user chose the one that the document has now.
     public func undoableEntry(for document: DocumentID) throws -> JournalEntry? {
         var finder = UndoableEntryFinder()
-        return try store.journal(for: document).first { finder.isUndoable($0) }
+        guard let entry = try store.journal(for: document).first(where: { finder.isUndoable($0) }),
+              let document = try store.document(document)
+        else { return nil }
+        let isOfThisFile = entry.fileID == document.fileID || (entry.sha256 != nil && entry.sha256 == document.sha256)
+        return entry.sequence > document.fileChosenAfter ?? 0 || isOfThisFile ? entry : nil
     }
 
     /// Returns the file to the folder and name it had directly before that move, with a
@@ -77,37 +82,16 @@ public struct UndoService: Sendable {
         return roots.location(of: url, folders: usable) ?? location
     }
 
-    // MARK: Files moved by hand
-
-    /// Corrects the index if the file is somewhere else than it says.
+    /// Corrects the index if the file was moved by hand.
     private func followFile(of document: Document) async throws {
-        let folders = try store.folders()
-        let file = try await file(of: document, folders)
-        try document.requireConfirmed(file)
-        guard let location = roots.location(of: file.url, folders: folders) else { throw FilingError.fileNotFound }
+        let (file, location) = try await finder.currentFile(of: document, isConfirmed: false, try store.folders())
         try await filer.requireLocal(file)
         guard location != document.location else { return }
+        try await finder.requireNotOfAnother(file, than: document)
         var found = document
         found.location = location
         found.fileID = file.fileID
         try store.save(found)
-    }
-
-    /// By file ID, then at the indexed place, then by size and checksum among downloaded files.
-    private func file(of document: Document, _ folders: [Folder]) async throws -> FileEntry {
-        if let file = try finder.file(of: document, folders) {
-            // In the inbox, a file with another ID is rather a new scan.
-            if file.fileID == document.fileID || !document.location.isInInbox { return file }
-            try document.requireConfirmed(file)
-        }
-        guard let sha256 = document.sha256 else { throw FilingError.fileNotFound }
-        for file in try finder.allFiles(folders)
-        where file.kind != nil && file.isLocal && !file.isHidden && file.size == document.size {
-            // A file that cannot be read now is not found.
-            guard (try? await files.sha256(of: file.url)) == sha256 else { continue }
-            if try !finder.belongsToAnother(file, than: document.id, folders) { return file }
-        }
-        throw FilingError.fileNotFound
     }
 }
 

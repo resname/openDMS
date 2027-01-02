@@ -73,7 +73,7 @@ private func analyze(
 
 /// The model sees an excerpt, but a fact counts wherever it is in the document.
 @Test func checksTheWholeTextNotTheExcerpt() async throws {
-    let filler = String(repeating: "Allgemeine Bedingungen. ", count: 800)
+    let filler = String(repeating: "Allgemeine Bedingungen.\n", count: 800)
     let classifier = ScriptedClassifier(answers: [answer()])
     let analysis = try await analyze(StubRecognizer("Vertrag", filler, letter, filler), with: classifier)
     #expect(analysis.reasons == [])
@@ -140,7 +140,7 @@ private func analyze(
 }
 
 @Test func halvesTheExcerptIfTheContextIsTooSmall() async throws {
-    let long = letter + String(repeating: " und so weiter", count: 1000)
+    let long = letter + String(repeating: "\nund so weiter", count: 1000)
     let classifier = ScriptedClassifier(answers: [.failure(.contextTooLong), answer()])
     #expect(try await analyze(StubRecognizer(long), with: classifier).reasons == [])
     let lengths = await classifier.requests.map(\.documentText.count)

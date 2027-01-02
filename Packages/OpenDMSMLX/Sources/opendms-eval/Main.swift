@@ -7,7 +7,8 @@ import OpenDMSSamples
 struct Main {
     static let usage = """
         usage: opendms-eval samples --model 2b|4b|9b [--repeat <runs>]
-               opendms-eval invented --part <part> --models <list> [--quality <list>] [--details <file>]
+               opendms-eval invented --part <part> --models <list> [--quality <list>] [--folders <language>]
+                                    [--details <file>]
                opendms-eval run <folder> --models <list> [--details <file>]
 
         samples    classifies the 20 short invented documents that are built into this tool,
@@ -23,6 +24,7 @@ struct Main {
         --part     tuning, or report for the final numbers. tuning-series and report-series have
                    several letters of each sender, to measure the rule for automatic filing
         --quality  one or more of clean, photo, worn and poor, with commas; all if left out
+        --folders  the starter set to file into: german or english; german if left out
         --details  a new file that gets one line for every document. With your own documents
                    it contains personal data. Without it, only counts are shown.
         --models-folder
@@ -37,7 +39,7 @@ struct Main {
             case "samples":
                 try await SamplesCommand(options: Options(arguments, allowed: ["--model", "--repeat"])).run()
             case "invented":
-                let allowed: Set = ["--part", "--models", "--quality", "--details"]
+                let allowed: Set = ["--part", "--models", "--quality", "--folders", "--details"]
                 try await InventedCommand(options: Options(arguments, allowed: allowed)).run()
             case "run":
                 try await RunCommand(options: Options(arguments, allowed: ["--models", "--details"], takesFolder: true)).run()
@@ -120,6 +122,14 @@ struct Options {
             throw UsageError(message: "--quality must be one or more of clean, photo, worn and poor, with commas.")
         }
         return qualities
+    }
+
+    func folderLanguage() throws -> StarterFolders.Language {
+        guard let value = values["--folders"] else { return .german }
+        guard let language = StarterFolders.Language(rawValue: value.lowercased()) else {
+            throw UsageError(message: "--folders must be german or english.")
+        }
+        return language
     }
 
     func part() throws -> EvaluationSet.Part {

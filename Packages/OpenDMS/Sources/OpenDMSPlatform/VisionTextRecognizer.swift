@@ -35,15 +35,20 @@ public struct VisionTextRecognizer: TextRecognizer {
         let data: Data
         do { data = try await read(file) } catch FileStoreError.notLocal { throw TextRecognitionError.notLocal }
         // The content decides, not the name. A PDF may have a few other bytes first.
-        let isPDF = data.prefix(1024).range(of: Data("%PDF-".utf8)) != nil
-        return isPDF ? try await pagesOfPDF(data) : try await pagesOfImage(data)
+        return DocumentContent.isPDF(data) ? try await pagesOfPDF(data) : try await pagesOfImage(data)
+    }
+
+    @concurrent public func pageCount(of file: URL) async throws -> Int? {
+        let data = try await read(file)
+        if DocumentContent.isPDF(data) { return PDFDocument(data: data)?.pageCount }
+        return CGImageSourceCreateWithData(data as CFData, nil).map { max(Self.pages(of: $0).count, 1) }
     }
 
     // MARK: PDF
 
     private func pagesOfPDF(_ data: Data) async throws -> [PageText] {
         // PDFKit opens some files although their end is missing, and their last pages are blank.
-        guard data.suffix(1024).range(of: Data("%%EOF".utf8)) != nil, let document = PDFDocument(data: data)
+        guard !DocumentContent.isCutOff(data), let document = PDFDocument(data: data)
         else { throw TextRecognitionError.damaged }
         if document.isLocked { throw TextRecognitionError.passwordProtected }
         guard document.pageCount > 0 else { throw TextRecognitionError.damaged }
@@ -109,21 +114,23 @@ public struct VisionTextRecognizer: TextRecognizer {
     // MARK: Images
 
     private func pagesOfImage(_ data: Data) async throws -> [PageText] {
-        guard !ImageEnd.isMissing(in: data),
+        guard !DocumentContent.isCutOff(data),
               let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0
         else { throw TextRecognitionError.damaged }
-        // Only TIFF has pages. In other formats, further images are versions of the same photo.
-        let isTIFF = CGImageSourceGetType(source) as String? == UTType.tiff.identifier
-        let indices = isTIFF ? Array(0..<CGImageSourceGetCount(source)) : [CGImageSourceGetPrimaryImageIndex(source)]
-
         var pages: [PageText] = [], brake = MemoryBrake()
-        for index in indices {
+        for index in Self.pages(of: source) {
             try Task.checkCancellation()
             let image = try autoreleasepool { try Self.image(index, in: source) }
             let read = try await text(in: image, &brake)
             pages.append(PageText(page: pages.count + 1, text: read.text, source: .ocr, isComplete: read.isComplete))
         }
         return pages
+    }
+
+    /// Only TIFF has pages. In other formats, further images are versions of the same photo.
+    private static func pages(of source: CGImageSource) -> [Int] {
+        let isTIFF = CGImageSourceGetType(source) as String? == UTType.tiff.identifier
+        return isTIFF ? Array(0..<CGImageSourceGetCount(source)) : [CGImageSourceGetPrimaryImageIndex(source)]
     }
 
     /// Upright.

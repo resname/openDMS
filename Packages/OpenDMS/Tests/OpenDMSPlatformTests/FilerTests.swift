@@ -17,13 +17,15 @@ private func folder(_ path: String, isActive: Bool = true) -> Folder {
         ("/L/_Inbox/x.pdf", .inbox(name: "x.pdf")), ("/L/A/x.pdf", .folder(a.id, path: "x.pdf")),
         ("/L/A/2025/x.pdf", .folder(a.id, path: "2025/x.pdf")), ("/L/A/N/x.pdf", .folder(nested.id, path: "x.pdf")),
         ("/L/AN/x.pdf", .library(path: "AN/x.pdf")), ("/L/x.pdf", .library(path: "x.pdf")),
-        ("/L/_Inbox/deeper/x.pdf", .library(path: "_Inbox/deeper/x.pdf")), ("/L/A/N", .library(path: "A/N")),
+        ("/L/A/N", .library(path: "A/N")),
         ("/L/Beho\u{308}rden/Gebu\u{308}hr #1%20?.pdf", .folder(umlaut.id, path: "Geb\u{FC}hr #1%20?.pdf")),
     ]
     for (path, location) in pairs {
         #expect(roots.location(of: URL(filePath: path), folders: folders) == location)
         #expect(roots.url(for: location, folders: folders)?.path(percentEncoded: false) == path)
     }
+    // Nobody files a document there, and the inbox is without its subfolders.
+    for path in ["/L/_Inbox", "/L/_Inbox/deeper/x.pdf"] { #expect(roots.location(of: URL(filePath: path), folders: folders) == nil) }
     guard case .folder(_, let path) = roots.location(of: URL(filePath: pairs.last!.0), folders: folders) else { Issue.record(); return }
     #expect(path.unicodeScalars.contains("\u{FC}"))
 }
@@ -100,7 +102,9 @@ private func folder(_ path: String, isActive: Bool = true) -> Folder {
 
 @Test func createsAMissingSubfolder() async throws {
     let library = try TestLibrary()
-    let ids = [try await library.addDocument(), try await library.addDocument(at: .inbox(name: "Scan 2.pdf"))]
+    let ids = [
+        try await library.addDocument(state: .pending), try await library.addDocument(at: .inbox(name: "Scan 2.pdf"), state: .pending),
+    ]
     let before = library.checksums(), filer = library.services().filer
     for id in ids {
         _ = try await filer.move(id, to: library.a.id, subfolder: "2025", name: "Name.pdf", kind: .filing, trigger: .automatic)
@@ -269,6 +273,64 @@ func leavesTheFileAfterAFailedMove(error: FileStoreError, reason: ReviewReason) 
     #expect(try library.store.journal(for: id).map(\.state) == [.notMoved])
     #expect(library.files.state.withLock { $0.downloads.count } == 1)
     #expect(library.checksums() == before)
+}
+
+enum SaveTime: CaseIterable, Sendable { case beforeTheJournal, beforeTheMove, afterTheMove }
+
+/// An app saves into the same file with the same size, after the app has read it. Only the date shows it, and
+/// only other content matters.
+@Test(arguments: SaveTime.allCases, [true, false])
+func neverFilesContentThatNobodyHasRead(time: SaveTime, isNew: Bool) async throws {
+    let library = try TestLibrary(), id = try await library.addDocument(content: "12345")
+    try library.store.saveText([PageText(page: 1, text: "12345", source: .ocr)], for: id)
+    @Sendable func save(_ file: URL) throws { try Data((isNew ? "54321" : "12345").utf8).write(to: file) }
+    let files = TestFiles(
+        beforeMove: { source, _ in if time == .beforeTheMove { try save(source) } },
+        afterMove: { _, target in if time == .afterTheMove { try save(target) } })
+    let services = library.services(files: files), scan = library.inbox.appending(path: "Scan 1.pdf")
+    func file() async throws -> Document {
+        try await services.filer.exclusively {
+            try await services.filer.perform(
+                id, to: .folder(library.a.id, path: "x.pdf"), kind: .filing, trigger: .user, undoes: nil
+            ) { if time == .beforeTheJournal { try save(scan) } }
+        }
+    }
+    if time == .beforeTheJournal {
+        await #expect(throws: FilingError.contentChanged) { try await file() }
+        #expect(try library.paths() == ["_Inbox/Scan 1.pdf"] && library.store.journal(for: id).isEmpty)
+        return
+    }
+    if isNew {
+        // As for another size.
+        await #expect(throws: FilingError.fileNotFound) { try await file() }
+        let planned = try #require(try library.store.plannedEntries().first)
+        #expect(try await services.recovery.run() == [.completed(planned.id)])
+    } else {
+        #expect(try await file().state == .filed)
+    }
+    try library.expectConsistentIndex(library.store, [id])
+    let url = library.url.appending(path: "A/x.pdf")
+    #expect(try library.store.document(id)?.modified == files.entry(at: url)?.modified)
+    #expect(try library.store.text(of: id).map(\.text) == (isNew ? [] : ["12345"]))
+}
+
+/// The app that saves it keeps the file. Nobody knows the content then, so the entry waits.
+@Test func waitsIfAFileSavedDuringTheMoveCannotBeRead() async throws {
+    let library = try TestLibrary(), id = try await library.addDocument(content: "12345"), held = Mutex<TestFiles?>(nil)
+    let files = TestFiles(afterMove: { _, target in
+        try Data("54321".utf8).write(to: target)
+        held.withLock { $0 }?.state.withLock { _ = $0.held.insert("x.pdf") }
+    })
+    held.withLock { $0 = files }
+    let services = library.services(files: files)
+    await #expect(throws: FilingError.store(.notLocal)) {
+        try await services.filer.move(id, to: library.a.id, subfolder: nil, name: "x.pdf", kind: .filing, trigger: .user)
+    }
+    #expect(try await services.recovery.run().isEmpty)
+    let planned = try #require(try library.store.plannedEntries().first)
+    files.state.withLock { $0.held = [] }
+    #expect(try await services.recovery.run() == [.completed(planned.id)])
+    try library.expectConsistentIndex(library.store, [id])
 }
 
 /// The entry stays planned and blocks this document until `Recovery` has looked at it.
@@ -619,6 +681,21 @@ private struct TestLibraryWithDeepInbox {
     #expect(library.checksums() == before)
 }
 
+/// The folder from which the document came has no place anymore. Its new one is put on the disk.
+@Test func flushesTheTargetWithoutAPlaceForTheSource() async throws {
+    let library = try TestLibrary()
+    let id = try await library.addDocument(at: .folder(library.a.id, path: "x.pdf"), state: .filed)
+    let entry = try library.plan(id, to: .folder(library.b.id, path: "x.pdf"), kind: .correction)
+    try library.moveByHand("A/x.pdf", to: "B/x.pdf")
+    var lost = library.a
+    lost.path = ""
+    lost.isActive = false
+    try library.store.save(lost)
+    #expect(try await library.services().recovery.run() == [.completed(entry.id)])
+    let flushed = library.files.state.withLock { $0.flushes }.flatMap { $0 }.map(RelativePath.init(absolute:))
+    #expect(flushed == ["B/x.pdf", "", "B"].map { RelativePath(absolute: library.url.appending(path: $0)) })
+}
+
 /// The file has moved. Reporting a failure would be wrong.
 @Test func finishesAMoveThatCannotBeFlushed() async throws {
     let library = try TestLibrary(), services = library.services()
@@ -632,4 +709,19 @@ private struct TestLibraryWithDeepInbox {
     #expect(library.files.state.withLock { $0.flushes.count } == 2)
     try library.expectConsistentIndex(library.store, [id])
     #expect(library.checksums() == before)
+}
+
+/// The same content in another file can be another scan. Only the user may file that.
+@Test func filesAloneOnlyTheFileThatWasRead() async throws {
+    let library = try TestLibrary(), id = try await library.addDocument(content: "the same", state: .pending)
+    let file = library.inbox.appending(path: "Scan 1.pdf"), filer = library.services().filer
+    try Data("the same".utf8).write(to: file, options: .atomic)
+    let before = library.checksums()
+    await #expect(throws: FilingError.contentChanged) {
+        try await filer.move(id, to: library.a.id, subfolder: nil, name: "a.pdf", kind: .filing, trigger: .automatic)
+    }
+    #expect(try library.store.journal(for: id).isEmpty)
+    _ = try await filer.move(id, to: library.a.id, subfolder: nil, name: "a.pdf", kind: .filing, trigger: .user)
+    #expect(library.checksums() == before)
+    try library.expectConsistentIndex(library.store, [id])
 }

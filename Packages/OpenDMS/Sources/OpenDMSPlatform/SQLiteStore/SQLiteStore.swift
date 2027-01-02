@@ -13,6 +13,9 @@ public final class SQLiteStore: Store {
     }
 
     let database: DatabasePool
+    /// Of its own and only for searches, one after the other. However many there are, all others can
+    /// read and write meanwhile.
+    let searches: DatabaseQueue
     private let clock: @Sendable () -> Date
     private let bootSession: String?
 
@@ -34,28 +37,73 @@ public final class SQLiteStore: Store {
             // Without this, INSERT OR REPLACE deletes a row and the trigger of the journal stays silent.
             try db.execute(sql: "PRAGMA recursive_triggers = ON")
         }
-        database = try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration)
         self.clock = clock
         self.bootSession = bootSession
-        // GRDB chooses NORMAL for WAL when it opens the pool. Then a power failure could undo
-        // the entry of a move that happened. Only the one writing connection matters.
-        try database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
-        try Schema.migrator.migrate(database)
+        do {
+            database = try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration)
+            // GRDB chooses NORMAL for WAL when it opens the pool. Then a power failure could undo
+            // the entry of a move that happened. Only the one writing connection matters.
+            try database.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
+            try Schema.migrator.migrate(database)
+            configuration.readonly = true
+            searches = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
+        } catch {
+            throw Self.publicError(error)
+        }
+    }
+
+    /// Before the file is moved or removed: SQLite would go on with it, or remove the log of the new one.
+    /// Everything else fails after that.
+    public func close() throws {
+        // The other one also if this fails.
+        let result = Result { try searches.close() }
+        try database.close()
+        try result.get()
+    }
+
+    // MARK: Access
+
+    func read<Value>(_ work: (Database) throws -> Value) throws -> Value {
+        do { return try database.read(work) } catch { throw Self.publicError(error) }
+    }
+
+    /// One transaction.
+    func write<Value>(_ work: (Database) throws -> Value) throws -> Value {
+        do { return try database.write(work) } catch { throw Self.publicError(error) }
+    }
+
+    /// The errors of SQLite can contain parts of a document, and nobody outside knows them.
+    static func publicError(_ error: any Error) -> any Error {
+        if case Failure.unreadable = error { return StoreError.damaged }
+        if let error = error as? CocoaError {
+            return error.code == .fileWriteOutOfSpace ? StoreError.noSpace : .unavailable(Int32(clamping: error.errorCode))
+        }
+        guard let error = error as? DatabaseError else { return error }
+        return switch error.resultCode {
+        case .SQLITE_CORRUPT, .SQLITE_NOTADB: StoreError.damaged
+        case .SQLITE_FULL: StoreError.noSpace
+        case .SQLITE_BUSY, .SQLITE_LOCKED, .SQLITE_IOERR, .SQLITE_CANTOPEN, .SQLITE_READONLY, .SQLITE_PERM, .SQLITE_NOMEM,
+             .SQLITE_PROTOCOL, .SQLITE_AUTH, .SQLITE_INTERRUPT:
+            StoreError.unavailable(error.resultCode.rawValue)
+        default: StoreError.refused(error.resultCode.rawValue)
+        }
     }
 
     // MARK: Folders
 
-    public func folders() throws -> [Folder] { try database.read(Self.folders) }
+    public func folders() throws -> [Folder] { try read(Self.folders) }
 
-    public func save(_ folder: Folder) throws { try database.write { try Self.save(folder, $0) } }
+    public func save(_ folder: Folder) throws { try write { try Self.save(folder, $0) } }
 
     private static func folders(_ db: Database) throws -> [Folder] {
-        try Row.fetchAll(db, sql: "SELECT * FROM folder ORDER BY number").map { row in
-            Folder(
-                id: FolderID(rawValue: try row.value("id")), path: try row.value("path"), fileID: try row.fileID(),
-                details: try row.value("details"), subfolderPerYear: try row.value("subfolder_per_year"),
-                isActive: try row.value("is_active"))
-        }
+        try Row.fetchAll(db, sql: "SELECT * FROM folder ORDER BY number").map(folder)
+    }
+
+    static func folder(_ row: Row) throws -> Folder {
+        Folder(
+            id: FolderID(rawValue: try row.value("id")), path: try row.value("path"), fileID: try row.fileID(),
+            details: try row.value("details"), subfolderPerYear: try row.value("subfolder_per_year"),
+            isActive: try row.value("is_active"), lostPath: try row.optional("lost_path"))
     }
 
     private static func save(_ folder: Folder, _ db: Database) throws {
@@ -63,6 +111,7 @@ public final class SQLiteStore: Store {
             "id": folder.id.rawValue.uuidString, "path": folder.path.precomposedStringWithCanonicalMapping,
             "file_id": folder.fileID.map(Int64.init(bitPattern:)), "details": folder.details,
             "subfolder_per_year": folder.subfolderPerYear, "is_active": folder.isActive,
+            "lost_path": folder.lostPath?.precomposedStringWithCanonicalMapping,
         ], db)
     }
 
@@ -72,7 +121,7 @@ public final class SQLiteStore: Store {
         try documents("WHERE id = ?", [id.rawValue.uuidString]).first
     }
 
-    public func save(_ document: Document) throws { try database.write { try Self.save(document, $0) } }
+    public func save(_ document: Document) throws { try write { try Self.save(document, $0) } }
 
     public func document(fileID: UInt64) throws -> Document? {
         try documents(
@@ -88,10 +137,10 @@ public final class SQLiteStore: Store {
     }
 
     private func documents(_ condition: String, _ arguments: StatementArguments) throws -> [Document] {
-        try database.read { try Self.documents($0, condition, arguments) }
+        try read { try Self.documents($0, condition, arguments) }
     }
 
-    private static func documents(
+    static func documents(
         _ db: Database, _ condition: String, _ arguments: StatementArguments = []
     ) throws -> [Document] {
         try Row.fetchAll(db, sql: "SELECT * FROM document \(condition)", arguments: arguments).map { row in
@@ -99,38 +148,50 @@ public final class SQLiteStore: Store {
                 id: DocumentID(rawValue: try row.value("id")), state: try row.value("state"),
                 location: try row.location("location"), originalName: try row.value("original_name"),
                 fileID: try row.fileID() ?? 0, size: try row.value("size"), sha256: try row.optional("sha256"),
+                modified: try row.optional("modified_at").map(Date.init(timeIntervalSinceReferenceDate:)),
                 reasons: try row.json("reasons"), metadata: try row.metadata(),
                 folderID: try row.optional("chosen_folder_id").map(FolderID.init(rawValue:)),
                 receivedAt: Date(timeIntervalSinceReferenceDate: try row.value("received_at")),
-                filedAt: try row.optional("filed_at").map(Date.init(timeIntervalSinceReferenceDate:)))
+                filedAt: try row.optional("filed_at").map(Date.init(timeIntervalSinceReferenceDate:)),
+                fileChosenAfter: try row.optional("file_chosen_after"))
         }
     }
 
-    private static func save(_ document: Document, _ db: Database) throws {
+    static func save(_ document: Document, _ db: Database) throws {
         let metadata = document.metadata
         var values: [String: (any DatabaseValueConvertible)?] = [
             "id": document.id.rawValue.uuidString, "state": document.state.rawValue,
             "original_name": document.originalName.precomposedStringWithCanonicalMapping,
             "file_id": Int64(bitPattern: document.fileID), "size": document.size, "sha256": document.sha256,
-            "reasons": try JSON.text(document.reasons), "type": metadata?.documentType, "sender": metadata?.sender,
+            "modified_at": document.modified?.timeIntervalSinceReferenceDate, "reasons": try JSON.text(document.reasons), "type": metadata?.documentType, "sender": metadata?.sender,
             "date": metadata?.date?.iso, "reference_year": metadata?.referenceYear, "title": metadata?.title,
             "tags": try metadata.map { try JSON.text($0.tags) }, "chosen_folder_id": document.folderID?.rawValue.uuidString,
             "received_at": document.receivedAt.timeIntervalSinceReferenceDate,
-            "filed_at": document.filedAt?.timeIntervalSinceReferenceDate,
+            "filed_at": document.filedAt?.timeIntervalSinceReferenceDate, "file_chosen_after": document.fileChosenAfter,
         ]
         values.merge(columns(for: document.location, "location")) { $1 }
+        // Indexing a long text again takes time, and most changes are about the place.
+        let indexed = values.filter { ["id", "type", "sender", "title", "tags"].contains($0.key) }
+        let isUnchanged = try Row.fetchOne(
+            db, sql: "SELECT 1 FROM document WHERE \(indexed.keys.map { "\($0) IS :\($0)" }.joined(separator: " AND "))",
+            arguments: StatementArguments(indexed)) != nil
         try upsert(into: "document", values, db)
+        if document.state != .pending {
+            try db.execute(sql: "DELETE FROM attempt WHERE document_id = ?", arguments: [document.id.rawValue.uuidString])
+        }
+        if !isUnchanged { try index(document.id, db) }
     }
 
     // MARK: Journal
 
     public func append(_ entry: JournalEntry) throws -> JournalEntry {
-        try database.write { db in
+        try write { db in
             var values: [String: (any DatabaseValueConvertible)?] = [
                 "id": entry.id.rawValue.uuidString, "kind": entry.kind.rawValue, "cause": entry.trigger.rawValue,
                 "document_id": entry.documentID?.rawValue.uuidString, "folder_id": entry.folderID?.rawValue.uuidString,
                 "file_id": Int64(bitPattern: entry.fileID), "size": entry.size, "sha256": entry.sha256,
                 "undoes": entry.undoes?.rawValue.uuidString, "state": entry.state.rawValue,
+                "previous_metadata": try entry.previousMetadata.map(JSON.text),
                 "created_at": entry.createdAt.timeIntervalSinceReferenceDate,
                 "finished_at": entry.finishedAt?.timeIntervalSinceReferenceDate,
             ]
@@ -144,11 +205,11 @@ public final class SQLiteStore: Store {
     }
 
     public func retarget(_ id: JournalID, to target: Location) throws {
-        try database.write { try Self.change(id, Self.columns(for: target, "target"), $0) }
+        try write { try Self.change(id, Self.columns(for: target, "target"), $0) }
     }
 
     public func finish(_ id: JournalID, state: JournalEntry.State, document: Document?, folder: Folder?) throws {
-        try database.write { db in
+        try write { db in
             try Self.change(
                 id, ["state": state.rawValue, "finished_at": clock().timeIntervalSinceReferenceDate], db)
             if state == .done {
@@ -170,7 +231,7 @@ public final class SQLiteStore: Store {
     public func finishCheck(
         of entries: [JournalID], notMoved: [JournalID], document: Document?, folders: [Folder]
     ) throws {
-        try database.write { db in
+        try write { db in
             for id in notMoved {
                 try db.execute(
                     sql: """
@@ -178,6 +239,13 @@ public final class SQLiteStore: Store {
                         WHERE id = ? AND state = 'done' AND id IN (SELECT entry_id FROM finished_move)
                         """, arguments: [id.rawValue.uuidString])
                 guard db.changesCount == 1 else { throw Failure.notToCheck }
+                // What the user said after this move was about the document as it was then.
+                try db.execute(
+                    sql: """
+                        UPDATE decision SET is_active = 0 WHERE EXISTS (
+                            SELECT 1 FROM journal WHERE journal.id = ? AND journal.document_id = decision.document_id
+                                AND journal.sequence <= decision.after_sequence)
+                        """, arguments: [id.rawValue.uuidString])
             }
             for id in entries {
                 try db.execute(sql: "DELETE FROM finished_move WHERE entry_id = ?", arguments: [id.rawValue.uuidString])
@@ -188,7 +256,12 @@ public final class SQLiteStore: Store {
     }
 
     private static func save(_ document: Document?, _ folders: [Folder], _ db: Database) throws {
-        if let document { try save(document, db) }
+        if let document {
+            let known = try documents(db, "WHERE id = ?", [document.id.rawValue.uuidString]).first?.sha256
+            try save(document, db)
+            // The user has edited it before the move, and nobody has read it since.
+            if let known, known != document.sha256 { try saveText([], for: document.id, db) }
+        }
         guard !folders.isEmpty else { return }
         // All of them start from the old paths. One after the other, a folder could take along
         // what is in another one that had its new path.
@@ -216,8 +289,8 @@ public final class SQLiteStore: Store {
         try entries("WHERE sequence < ? ORDER BY sequence DESC LIMIT ?", [sequence ?? .max, limit])
     }
 
-    private func entries(_ condition: String, _ arguments: StatementArguments = []) throws -> [JournalEntry] {
-        try database.read { db in
+    func entries(_ condition: String, _ arguments: StatementArguments = []) throws -> [JournalEntry] {
+        try read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM journal \(condition)", arguments: arguments).map { row in
                 JournalEntry(
                     id: JournalID(rawValue: try row.value("id")), sequence: try row.value("sequence"),
@@ -226,7 +299,8 @@ public final class SQLiteStore: Store {
                     folderID: try row.optional("folder_id").map(FolderID.init(rawValue:)),
                     source: try row.location("source"), target: try row.location("target"),
                     fileID: try row.fileID() ?? 0, size: try row.value("size"), sha256: try row.optional("sha256"),
-                    undoes: try row.optional("undoes").map(JournalID.init(rawValue:)), state: try row.value("state"),
+                    undoes: try row.optional("undoes").map(JournalID.init(rawValue:)),
+                    previousMetadata: try row.optionalJSON("previous_metadata"), state: try row.value("state"),
                     createdAt: Date(timeIntervalSinceReferenceDate: try row.value("created_at")),
                     finishedAt: try row.optional("finished_at").map(Date.init(timeIntervalSinceReferenceDate:)))
             }
@@ -256,7 +330,7 @@ public final class SQLiteStore: Store {
         ]
     }
 
-    private static func insert(
+    static func insert(
         into table: String, _ values: [String: (any DatabaseValueConvertible)?], _ db: Database, orElse conflict: String = ""
     ) throws {
         let names = values.keys.joined(separator: ", "), places = values.keys.map { ":" + $0 }.joined(separator: ", ")
@@ -273,12 +347,12 @@ public final class SQLiteStore: Store {
     }
 }
 
-private enum JSON {
+enum JSON {
     static func text(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
 }
 
 /// Reading a damaged row throws. The accessors of GRDB would end the app instead.
-private extension Row {
+extension Row {
     func optional<Value: DatabaseValueConvertible>(_ column: String) throws -> Value? {
         guard let value: DatabaseValue = self[column], !value.isNull else { return nil }
         guard let result = Value.fromDatabaseValue(value) else { throw SQLiteStore.Failure.unreadable(column: column) }
@@ -306,7 +380,15 @@ private extension Row {
     }
 
     func json<Value: Decodable>(_ column: String) throws -> Value {
-        try JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        // The error of the decoder can contain parts of the text.
+        guard let value = try? JSONDecoder().decode(Value.self, from: Data((try value(column) as String).utf8))
+        else { throw SQLiteStore.Failure.unreadable(column: column) }
+        return value
+    }
+
+    func optionalJSON<Value: Decodable>(_ column: String) throws -> Value? {
+        let text: String? = try optional(column)
+        return try text == nil ? nil : json(column)
     }
 
     func fileID() throws -> UInt64? { (try optional("file_id") as Int64?).map(UInt64.init(bitPattern:)) }

@@ -7,11 +7,11 @@ public enum PromptBuilder {
     /// most likely word would only repeat itself, and the usual cause is an answer that never ends.
     static let secondTry = "\n\nYour last answer could not be used. Fill in every field, and keep every value short."
 
-    private static let maxExamples = 3
+    static let maxExamples = 3
 
     public static func instructions(folders: [FolderChoice], examples: [FilingExample]) -> String {
         let folderLines = folders
-            .map { "- \($0.name): \($0.details.onOneLine)" }
+            .map { "- \($0.name.onOneLine): \($0.details.onOneLine)" }
             .joined(separator: "\n")
         // Every change can spoil other answers. Measure it with `opendms-eval invented`.
         var instructions = """
@@ -33,7 +33,7 @@ public enum PromptBuilder {
             instructions += "\n\nEarlier decisions by the user. The same sender can also write about a subject of another folder:"
             for example in examples.prefix(maxExamples) {
                 instructions += "\n\(example.sender.onOneLine) | \(example.documentType.onOneLine)"
-                    + " | \(example.title.onOneLine) -> \(example.folder)"
+                    + " | \(example.title.onOneLine) -> \(example.folder.onOneLine)"
             }
         }
         return instructions

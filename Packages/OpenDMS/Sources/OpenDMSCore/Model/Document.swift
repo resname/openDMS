@@ -12,16 +12,22 @@ public struct Document: Codable, Equatable, Sendable {
     public var fileID: UInt64
     public var size: Int64
     public var sha256: String?
+    /// When the file was last changed, as it was when its checksum was computed. Another date only means
+    /// that somebody has to look again. To be set together with the checksum, `nil` if it is not known.
+    public var modified: Date?
     public var reasons: [ReviewReason]
     public var metadata: DocumentMetadata?
     public var folderID: FolderID?
     public var receivedAt: Date
     public var filedAt: Date?
+    /// The last entry of the journal when the user chose another file with other content for this document. Every
+    /// move until then was about the file before it, see `UndoService.undoableEntry`.
+    public var fileChosenAfter: Int64?
 
     public init(
         id: DocumentID, state: DocumentState, location: Location, originalName: String, fileID: UInt64, size: Int64,
-        sha256: String?, reasons: [ReviewReason], metadata: DocumentMetadata?, folderID: FolderID?,
-        receivedAt: Date, filedAt: Date?
+        sha256: String?, modified: Date? = nil, reasons: [ReviewReason], metadata: DocumentMetadata?, folderID: FolderID?,
+        receivedAt: Date, filedAt: Date?, fileChosenAfter: Int64? = nil
     ) {
         self.id = id
         self.state = state
@@ -30,10 +36,12 @@ public struct Document: Codable, Equatable, Sendable {
         self.fileID = fileID
         self.size = size
         self.sha256 = sha256
+        self.modified = modified
         self.reasons = reasons
         self.metadata = metadata
         self.folderID = folderID
         self.receivedAt = receivedAt
         self.filedAt = filedAt
+        self.fileChosenAfter = fileChosenAfter
     }
 }

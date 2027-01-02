@@ -64,7 +64,7 @@ private struct Layout: CustomTestStringConvertible {
 }
 
 /// Such as bank statements, small print and receipts. Vision alone finds 0 to 80 percent.
-@Test(arguments: [
+@Test(.usesVision, arguments: [
     Layout(columns: 1, rows: 110, type: 24), Layout(columns: 3, rows: 80, type: 28),
     Layout(columns: 2, rows: 80, type: 32), Layout(columns: 2, rows: 80, type: 28, degrees: 1.5),
     Layout(size: CGSize(width: 1333, height: 8000), columns: 1, rows: 155, type: 40),
@@ -91,7 +91,7 @@ private func readsSmallType(layout: Layout) async throws {
 }
 
 /// The long lines of a tilted page reach across the edges of the parts.
-@Test func joinsPartsOfATiltedPage() async throws {
+@Test(.usesVision) func joinsPartsOfATiltedPage() async throws {
     let lines = (1...90).map { row in
         "Posten \(row * 10 + 1000) kostet im Januar \(row * 10 + 2001) Euro und im Februar \(row * 10 + 3002) Euro, "
             + "danach im ganzen Jahr \(row * 10 + 4003) Euro und später noch \(row * 10 + 5004) Euro oder \(row * 10 + 6005) Euro"
@@ -105,7 +105,7 @@ private func readsSmallType(layout: Layout) async throws {
 }
 
 /// The usual bank statement: what it is on the left, the amount on the right.
-@Test(arguments: [0, 1.5])
+@Test(.usesVision, arguments: [0, 1.5])
 func keepsTheRowsOfATable(degrees: Double) async throws {
     let image = try page(degrees: degrees) { sheet in
         for row in 1...60 {
@@ -122,7 +122,7 @@ func keepsTheRowsOfATable(degrees: Double) async throws {
 
 /// At this size, Vision misses only some lines at first. The rest of the table is read again
 /// with them, or its rows fall apart.
-@Test(arguments: [0, 1.2])
+@Test(.usesVision, arguments: [0, 1.2])
 func readsAWholeTableAgain(degrees: Double) async throws {
     let image = try page(degrees: degrees) { sheet in
         for row in 0..<50 {
@@ -138,7 +138,7 @@ func readsAWholeTableAgain(degrees: Double) async throws {
 }
 
 /// The points and commas of large amounts look like a broken line.
-@Test func readsALongReceiptInRows() async throws {
+@Test(.usesVision) func readsALongReceiptInRows() async throws {
     let image = try page(CGSize(width: 2000, height: 8000)) { sheet in
         for row in 0..<79 {
             let y = 100 + Double(row) * 96
@@ -160,7 +160,7 @@ private final class Parts: Sendable {
 
 private let letter = (1...30).map { "Dies ist die Zeile \($0) eines ganz gewöhnlichen Briefes." }
 
-@Test func readsAnOrdinaryPageOnlyOnce() async throws {
+@Test(.usesVision) func readsAnOrdinaryPageOnlyOnce() async throws {
     let parts = Parts()
     let image = try page { sheet in
         for (row, line) in letter.enumerated() { sheet.write(line, size: 46, x: 250, y: 300 + Double(row) * 70) }
@@ -173,7 +173,7 @@ private let letter = (1...30).map { "Dies ist die Zeile \($0) eines ganz gewöhn
 }
 
 /// The rest of the page stays as it was read at first.
-@Test func readsOnlySmallPrintAgain() async throws {
+@Test(.usesVision) func readsOnlySmallPrintAgain() async throws {
     let parts = Parts()
     let image = try page { sheet in
         for (row, line) in letter.enumerated() { sheet.write(line, size: 46, x: 250, y: 300 + Double(row) * 70) }
@@ -212,7 +212,7 @@ private func prose(points: Double, font: String = "Helvetica") throws -> (image:
 }
 
 /// This type is at the limit: Vision reads some of its lines right and garbles others.
-@Test(arguments: [(9, "Helvetica"), (9, "Times New Roman"), (9.36, "Times New Roman")])
+@Test(.usesVision, arguments: [(9, "Helvetica"), (9, "Times New Roman"), (9.36, "Times New Roman")])
 func leavesNoGarbledLinesInABlock(points: Double, font: String) async throws {
     let (image, lines) = try prose(points: points, font: font)
     let read = try await PageReader().read(image)
@@ -222,7 +222,7 @@ func leavesNoGarbledLinesInABlock(points: Double, font: String) async throws {
     #expect(right * 10 >= lines.count * 9, "\(right) of \(lines.count)")
 }
 
-@Test(arguments: [10, 11, 12], ["Helvetica", "Verdana"])
+@Test(.usesVision, arguments: [10, 11, 12], ["Helvetica", "Verdana"])
 func readsAFullPageOfNormalTypeOnlyOnce(points: Double, font: String) async throws {
     let parts = Parts()
     let (image, _) = try prose(points: points, font: font)
@@ -231,7 +231,7 @@ func readsAFullPageOfNormalTypeOnlyOnce(points: Double, font: String) async thro
 }
 
 /// Amounts can be as narrow as a single word.
-@Test(arguments: [(32, 1), (32, 2), (36, 1)], [0, 13, 26])
+@Test(.usesVision, arguments: [(32, 1), (32, 2), (36, 1)], [0, 13, 26])
 func readsColumnsOfShortAmounts(type: (size: Double, digits: Int), offset: Double) async throws {
     let amounts = (0..<55).map { row in
         "\(type.digits == 1 ? row % 9 + 1 : (row * 7) % 90 + 10),\(10 + (row * 29) % 90)"
@@ -249,7 +249,7 @@ func readsColumnsOfShortAmounts(type: (size: Double, digits: Int), offset: Doubl
 }
 
 /// Amounts such as "11,11" are only strokes, but they belong to the others.
-@Test func readsAmountsOfStrokes() async throws {
+@Test(.usesVision) func readsAmountsOfStrokes() async throws {
     let amounts = (0..<65).map { row in "\((row * 7) % 90 + 10),\(String(format: "%02d", (row * 29 + 7) % 100))" }
     let image = try page(CGSize(width: 3024, height: 4032)) { sheet in
         for (row, amount) in amounts.enumerated() {
@@ -264,7 +264,7 @@ func readsColumnsOfShortAmounts(type: (size: Double, digits: Int), offset: Doubl
 }
 
 /// The cells of a row are so close that they look like one line, but Vision returns each of them.
-@Test(arguments: [(39, 45), (46, 35), (46, 45), (50, 35)])
+@Test(.usesVision, arguments: [(39, 45), (46, 35), (46, 45), (50, 35)])
 func readsTablesWithNarrowGaps(type: Double, gap: Double) async throws {
     let parts = Parts()
     var words: [String] = []
@@ -286,7 +286,7 @@ func readsTablesWithNarrowGaps(type: Double, gap: Double) async throws {
 }
 
 /// Otherwise, nobody can tell which of the two dates is the day of the invoice.
-@Test(arguments: [42, 46], [0, 1.2])
+@Test(.usesVision, arguments: [42, 46], [0, 1.2])
 func keepsLabelsWithTheirValues(type: Double, degrees: Double) async throws {
     let image = try page(degrees: degrees) { sheet in
         sheet.write("Stadtwerke Beispielstadt GmbH", size: 64, x: 200, y: 180)
@@ -306,7 +306,7 @@ func keepsLabelsWithTheirValues(type: Double, degrees: Double) async throws {
 }
 
 /// The general terms beside a letter must not run into its sentences.
-@Test func keepsSmallPrintBesideALetterTogether() async throws {
+@Test(.usesVision) func keepsSmallPrintBesideALetterTogether() async throws {
     let image = try page { sheet in
         for row in 0..<13 { sheet.write("Zeile \(100 + row) des Briefes an Sie", size: 44, x: 200, y: 400 + Double(row) * 75) }
         for row in 0..<30 { sheet.write("Absatz \(200 + row) der allgemeinen Bedingungen", size: 22, x: 1560, y: 400 + Double(row) * 30) }
@@ -319,7 +319,7 @@ func keepsLabelsWithTheirValues(type: Double, degrees: Double) async throws {
 
 // MARK: What cannot be read
 
-@Test func saysThatAnEmptyPageIsComplete() async throws {
+@Test(.usesVision) func saysThatAnEmptyPageIsComplete() async throws {
     let read = try await PageReader().read(page { _ in })
     #expect(read.text.isEmpty && read.isComplete)
 }
@@ -336,7 +336,7 @@ private func drawUnreadable(_ sheet: Sheet, lines: Int, x: Double = 300, y: Doub
     }
 }
 
-@Test(arguments: [1, 2, 20])
+@Test(.usesVision, arguments: [1, 2, 20])
 func saysThatWritingWasNotRead(lines: Int) async throws {
     let image = try page { drawUnreadable($0, lines: lines) }
     #expect(WrittenLines.find(in: image).count == lines)
@@ -348,7 +348,7 @@ private func drawLetter(_ sheet: Sheet, lines: Int = 13) {
 }
 
 /// Neither two unread lines nor a small share of a page make it unreadable, but a whole block does.
-@Test(arguments: [(6, 2, true), (26, 3, true), (13, 10, false)])
+@Test(.usesVision, arguments: [(6, 2, true), (26, 3, true), (13, 10, false)])
 func reportsAnUnreadBlock(read: Int, unread: Int, isComplete: Bool) async throws {
     let image = try page { sheet in
         drawLetter(sheet, lines: read)
@@ -358,7 +358,7 @@ func reportsAnUnreadBlock(read: Int, unread: Int, isComplete: Bool) async throws
 }
 
 /// Reading takes time, so not every speck is worth another look.
-@Test func ignoresDirt() async throws {
+@Test(.usesVision) func ignoresDirt() async throws {
     let parts = Parts()
     let image = try page { sheet in
         drawLetter(sheet)
@@ -370,7 +370,7 @@ func reportsAnUnreadBlock(read: Int, unread: Int, isComplete: Bool) async throws
 }
 
 /// What else is on letters, and looks a little like writing.
-@Test(arguments: ["signature and stamp", "boxes for letters", "comb fields", "picture", "QR code", "checkered paper"])
+@Test(.usesVision, arguments: ["signature and stamp", "boxes for letters", "comb fields", "picture", "QR code", "checkered paper"])
 func givesNoAlarmFor(name: String) async throws {
     var number: UInt32 = 7
     func random(_ range: ClosedRange<Double>) -> Double {

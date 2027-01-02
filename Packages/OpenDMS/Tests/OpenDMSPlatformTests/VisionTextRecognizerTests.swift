@@ -57,7 +57,7 @@ private func wordRecall(of pages: [PageText], in text: String) -> Double {
 }
 
 /// Photos of an iPhone usually have orientation 6.
-@Test(arguments: 1...8)
+@Test(.usesVision, arguments: 1...8)
 func readsRotatedPhoto(orientation: Int) async throws {
     let text = try sample("hausrat").text
     let pages = try await recognize(renderer.jpeg(text, quality: .photo, exifOrientation: orientation), "photo.jpg")
@@ -79,7 +79,7 @@ private func image(_ type: UTType, _ texts: [String], exifOrientation: Int = 1) 
     return data as Data
 }
 
-@Test(arguments: [(UTType.heic, "a.heic"), (.png, "a.png"), (.tiff, "a.tiff"), (.jpeg, "a.jpg")])
+@Test(.usesVision, arguments: [(UTType.heic, "a.heic"), (.png, "a.png"), (.tiff, "a.tiff"), (.jpeg, "a.jpg")])
 func readsEveryImageFormat(type: UTType, name: String) async throws {
     let text = try sample("arzt").text
     let pages = try await recognize(image(type, [text]), name)
@@ -88,7 +88,7 @@ func readsEveryImageFormat(type: UTType, name: String) async throws {
 }
 
 /// The usual format of an iPhone.
-@Test(arguments: [3, 6, 8])
+@Test(.usesVision, arguments: [3, 6, 8])
 func readsRotatedHEIC(orientation: Int) async throws {
     let text = try sample("arzt").text
     let data = try image(.heic, [text], exifOrientation: orientation)
@@ -108,7 +108,7 @@ func limitsAreaAndLength(size: CGSize, scale: Double) {
     #expect(VisionTextRecognizer.scale(toLimit: size) == scale)
 }
 
-@Test(arguments: [
+@Test(.usesVision, arguments: [
     (UTType.jpeg, 6000, 4757), (.heic, 6000, 4757), (.png, 4900, 4757), (.tiff, 4758, 4757), (.jpeg, 4700, 4700),
 ])
 func limitsTheSizeOfImages(type: UTType, height: Int, limit: Int) async throws {
@@ -134,15 +134,25 @@ func limitsTheSizeOfImages(type: UTType, height: Int, limit: Int) async throws {
     #expect(try await wordRecall(of: recognize(data as Data, "a.jpg"), in: text) >= 0.95)
 }
 
-@Test func readsEveryPageOfATIFF() async throws {
+@Test(.usesVision) func readsEveryPageOfATIFF() async throws {
     let texts = try [sample("arzt").text, sample("strom").text]
     let pages = try await recognize(image(.tiff, texts), "scan.tif")
     try #require(pages.map(\.page) == [1, 2])
     #expect(pages[0].text.contains("Schilddrüsenunterfunktion") && pages[1].text.contains("Jahresabrechnung"))
 }
 
+/// Decides how long the recognition may take, and needs no Vision.
+@Test func countsPages() async throws {
+    let texts = try [sample("arzt").text, sample("strom").text]
+    func count(_ data: Data) async throws -> Int? { try await VisionTextRecognizer { _ in data }.pageCount(of: URL(filePath: "/a")) }
+    #expect(try await count(renderer.pdf(texts, quality: .clean, textLayer: nil)) == 2)
+    #expect(try await count(image(.tiff, texts)) == 2)
+    #expect(try await count(image(.png, [texts[0]])) == 1)
+    #expect(try await count(Data("%PDF-".utf8)) == nil)
+}
+
 /// Without a white page behind it, black text on nothing is black on black.
-@Test func readsAnImageWithoutBackground() async throws {
+@Test(.usesVision) func readsAnImageWithoutBackground() async throws {
     let context = try #require(CGContext(
         data: nil, width: 1200, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -157,7 +167,7 @@ func limitsTheSizeOfImages(type: UTType, height: Int, limit: Int) async throws {
     #expect(try await recognize(data as Data, "a.png").map(\.text) == ["Rechnung"])
 }
 
-@Test(arguments: [
+@Test(.usesVision, arguments: [
     (SampleRenderer.Quality.clean, 0.95...1), (.photo, 0.85...1),
     // Most of it is right, but some letters and digits are not.
     (.worn, 0.85...0.95),
@@ -178,7 +188,7 @@ func readsTheSamples(quality: SampleRenderer.Quality, expected: ClosedRange<Doub
 }
 
 /// Vision misses such lines on a perfectly white page.
-@Test(arguments: [("personalausweis", "26.02.2026"), ("krankenkasse", "23.11.2026")])
+@Test(.usesVision, arguments: [("personalausweis", "26.02.2026"), ("krankenkasse", "23.11.2026")])
 func findsADateThatStandsAlone(id: String, date: String) async throws {
     let text = try "Seite 13\n" + sample(id).text
     let pages = try await recognize(renderer.jpeg(text, quality: .clean, exifOrientation: 1), "scan.jpg")
@@ -204,7 +214,7 @@ private func pdf(
     return data as Data
 }
 
-@Test func usesAGoodTextLayer() async throws {
+@Test(.usesVision) func usesAGoodTextLayer() async throws {
     // The image says something else and more, so the source of the text is certain, and so is
     // that nobody compared the two.
     let layer = try sample("hausrat").text, image = try sample("arzt").text + "\n" + sample("strom").text
@@ -213,7 +223,7 @@ private func pdf(
     #expect(wordRecall(of: pages, in: layer) >= 0.95)
 }
 
-@Test func ignoresGarbageTextLayer() async throws {
+@Test(.usesVision) func ignoresGarbageTextLayer() async throws {
     let garbage = "\u{FFFD}\u{FFFD}#§ ~~ \u{FFFD}|| ··"
     let data = try renderer.pdf([sample("arzt").text], quality: .clean, textLayer: garbage)
     #expect(PDFDocument(data: data)?.page(at: 0)?.string?.contains("#§") == true)
@@ -225,7 +235,7 @@ private func pdf(
 private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store laden"
 
 /// Scan apps put such a line on every page. It is good text, but not that of the document.
-@Test func readsAScanBehindAStamp() async throws {
+@Test(.usesVision) func readsAScanBehindAStamp() async throws {
     #expect(TextLayerJudge.isUsable(stamp))
     let text = try sample("arzt").text
     let pages = try await recognize(renderer.pdf([text], quality: .photo, textLayer: stamp), "a.pdf")
@@ -235,7 +245,7 @@ private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store lad
 }
 
 /// The letterhead is an image behind the text. Its text is new, and that of the page is exact.
-@Test func keepsTheExactTextOnALetterhead() async throws {
+@Test(.usesVision) func keepsTheExactTextOnALetterhead() async throws {
     let head = "Musterbank eG, Beispielplatz 5, 12345 Beispielstadt, Telefon 0123 456789"
     let letter = "Ihre neue IBAN lautet DE00 1234 5678 9012 3456 78.\nKunden-Nr. 0O1l-8B5S/77"
     let scan = try #require(PDFDocument(data: renderer.pdf([head], quality: .clean, textLayer: nil))?.page(at: 0)?.pageRef)
@@ -255,20 +265,20 @@ private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store lad
 }
 
 /// A small scan with a text layer of its own. OCR would only repeat it.
-@Test func addsNothingIfTheScanSaysTheSame() async throws {
+@Test(.usesVision) func addsNothingIfTheScanSaysTheSame() async throws {
     let text = try String(sample("strom").text.prefix(200))
     let pages = try await recognize(renderer.pdf([text], quality: .clean, textLayer: text), "a.pdf")
     #expect(pages.map(\.source) == [.embedded])
     #expect(wordRecall(of: pages, in: text) == 1)
 }
 
-@Test func keepsAShortTextLayerIfTheScanGivesLess() async throws {
+@Test(.usesVision) func keepsAShortTextLayerIfTheScanGivesLess() async throws {
     let pages = try await recognize(renderer.pdf([sample("arzt").text], quality: .poor, textLayer: stamp), "a.pdf")
     #expect(pages.map(\.source) == [.embedded] && pages.map(\.isComplete) == [false])
     #expect(pages.first?.text.contains("Beispiel-App") == true)
 }
 
-@Test func mixesTextPagesAndScannedPages() async throws {
+@Test(.usesVision) func mixesTextPagesAndScannedPages() async throws {
     let text = try sample("hausrat").text
     let document = try #require(PDFDocument(data: renderer.pdf([text], quality: .clean, textLayer: text)))
     let scan = try #require(PDFDocument(data: renderer.pdf([sample("arzt").text], quality: .clean, textLayer: nil)))
@@ -279,7 +289,7 @@ private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store lad
 }
 
 /// The page is stored on its side, and only its upper half is shown.
-@Test func respectsRotationAndCropBox() async throws {
+@Test(.usesVision) func respectsRotationAndCropBox() async throws {
     let text = try sample("hausrat").text
     let jpeg = try renderer.jpeg(text, quality: .clean, exifOrientation: 6)
     let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
@@ -298,7 +308,7 @@ private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store lad
     }
 }
 
-@Test func reportsAPasswordOnlyIfItIsNeeded() async throws {
+@Test(.usesVision) func reportsAPasswordOnlyIfItIsNeeded() async throws {
     let text = try sample("strom").text
     let document = try #require(PDFDocument(data: renderer.pdf([text], quality: .clean, textLayer: text)))
     let locked = try #require(document.dataRepresentation(options: [
@@ -314,7 +324,7 @@ private let stamp = "Gescannt mit der Beispiel-App, jetzt kostenlos im Store lad
 
 /// A linearized PDF has its table of contents at the start and opens although its end is
 /// missing.
-@Test(arguments: [false, true])
+@Test(.usesVision, arguments: [false, true])
 func reportsATruncatedPDF(isLinearized: Bool) async throws {
     let whole = try pdf(pages: 20, CGRect(x: 0, y: 0, width: 595, height: 842), isLinearized: isLinearized) {
         $0.fill([CGRect(x: 0, y: 0, width: $1, height: $1)])
@@ -326,7 +336,7 @@ func reportsATruncatedPDF(isLinearized: Bool) async throws {
     #expect(PDFDocument(data: whole.prefix(whole.count - 10)) != nil || !isLinearized)
 }
 
-@Test(arguments: ["a.jpg", "a.pdf", "a.heic"])
+@Test(.usesVision, arguments: ["a.jpg", "a.pdf", "a.heic"])
 func reportsAFileThatIsSomethingElse(name: String) async throws {
     for content in ["This is a text, not a document.", ""] {
         await #expect(throws: TextRecognitionError.damaged) { try await recognize(Data(content.utf8), name) }
@@ -335,7 +345,7 @@ func reportsAFileThatIsSomethingElse(name: String) async throws {
 
 // MARK: Files
 
-@Test func passesOnErrorsOfTheFileSystem() async throws {
+@Test(.usesVision) func passesOnErrorsOfTheFileSystem() async throws {
     let folder = try Folder()
     let file = try folder.write(Data("content".utf8), "a.pdf")
     await #expect(throws: FileStoreError.notFound) { try await recognizer.recognize(folder.url.appending(path: "b.pdf")) }
@@ -359,7 +369,7 @@ func reportsAFileThatIsSomethingElse(name: String) async throws {
 }
 
 /// Vision notices it by itself, but pages with a text layer never get there.
-@Test(arguments: [true, false])
+@Test(.usesVision, arguments: [true, false])
 func stopsBetweenPagesWhenCancelled(hasTextLayer: Bool) async throws {
     let text = try sample("strom").text
     let data = try renderer.pdf([text, text], quality: .clean, textLayer: hasTextLayer ? text : nil)
@@ -418,7 +428,7 @@ private final class Monitor: Sendable {
 }
 
 /// Reads in a process of its own, because other tests use memory too.
-@Test func keepsNoPageOfALongScanInMemory() async throws {
+@Test(.usesVision) func keepsNoPageOfALongScanInMemory() async throws {
     let folder = try Folder()
     defer { withExtendedLifetime(folder) {} }
     let texts = SampleDocuments.all.filter { $0.id != "unleserlich" }.map(\.text)

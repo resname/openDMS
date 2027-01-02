@@ -44,9 +44,8 @@ struct FinishedMoveCheck: Sendable {
         let renames: [JournalEntry]
         /// This one and all newer ones are lost.
         let number: Int
-        /// With the path and the file ID that it really has.
-        let folder: Folder
-        let wrongPath, path: RelativePath
+        let correction: CorrectedFolder
+        var folder: Folder { correction.folder }
     }
 
     /// Folders come before documents, whose places depend on them.
@@ -114,7 +113,8 @@ struct FinishedMoveCheck: Sendable {
             guard let old = oldPaths[number] else { return .unclear }
             folder.path = old.text
             folder.fileID = item.fileID
-            return .atOldPlace(LostRename(renames: renames, number: number, folder: folder, wrongPath: path, path: old))
+            return .atOldPlace(LostRename(
+                renames: renames, number: number, correction: CorrectedFolder(folder: folder, wrongPath: path, path: old)))
         }
     }
 
@@ -128,58 +128,20 @@ struct FinishedMoveCheck: Sendable {
     ) throws -> Set<JournalID> {
         let folders = try store.folders()
         let outer = lost.filter { inner in
-            !lost.contains { inner.wrongPath.rest(after: $0.wrongPath)?.names.isEmpty == false }
+            !lost.contains { inner.correction.wrongPath.rest(after: $0.correction.wrongPath)?.names.isEmpty == false }
         }
-        let displaced = try displacedFolders(by: outer, folders)
+        let displaced = try finder.otherFolders(than: outer.map(\.correction), folders).displaced
         // Its interrupted rename says where it is.
         if displaced.contains(where: { !$0.isActive && interrupted.contains($0.id.rawValue) }) { return [] }
         guard !outer.isEmpty else { return [] }
 
-        func depth(_ folder: Folder) -> Int {
-            folders.first { $0.id == folder.id }.flatMap { RelativePath($0.path) }?.names.count ?? 0
-        }
         try store.finishCheck(
             of: outer.flatMap { $0.renames.map(\.id) }, notMoved: outer.flatMap { $0.renames[...$0.number].map(\.id) },
-            document: nil, folders: (outer.map(\.folder) + displaced).sorted { depth($0) > depth($1) })
+            document: nil, folders: (outer.map(\.folder) + displaced).innermostFirst(in: folders))
         outcomes += outer.map { .foundAtOldPlace($0.renames[$0.number].id) }
         outcomes += folders.filter { old in old.isActive && displaced.contains { $0.id == old.id && !$0.isActive } }
             .map { .folderNotFound($0.id, path: $0.path) }
         return Set(outer.map { $0.renames[0].id })
-    }
-
-    /// The disk shows whose directory is at a path. Other folders that the index has there, or
-    /// inside, get the path at which their own directory is. Without one, they leave the list and
-    /// have no path, because two folders with one path would mix up their documents.
-    ///
-    /// - Throws: If the search is not complete.
-    private func displacedFolders(by lost: [LostRename], _ folders: [Folder]) throws -> [Folder] {
-        var certain = Dictionary(uniqueKeysWithValues: lost.map { ($0.folder.id, $0.path) }), displaced: [Folder] = []
-        // Where they would be, and the folder that takes them along.
-        var others = folders.compactMap { folder -> (folder: Folder, path: RelativePath, outer: FolderID?)? in
-            guard certain[folder.id] == nil, let path = RelativePath(folder.path) else { return nil }
-            for rename in lost {
-                guard let rest = path.rest(after: rename.wrongPath) else { continue }
-                return (folder, rename.path.appending(rest), rename.folder.id)
-            }
-            return (folder, path, nil)
-        }
-        func isDisplaced(_ path: RelativePath, _ outer: FolderID?) -> Bool {
-            lost.contains { $0.folder.id != outer && path.lowercased.rest(after: $0.path.lowercased) != nil }
-                || certain.contains { $0.key != outer && $0.value.lowercased == path.lowercased }
-        }
-        while let index = others.firstIndex(where: { isDisplaced($0.path, $0.outer) }) {
-            var folder = others.remove(at: index).folder
-            if folder.isActive, let id = folder.fileID, let path = try finder.path(ofFolderWithID: id),
-               !certain.values.contains(path) {
-                folder.path = path.text
-                certain[folder.id] = path
-            } else {
-                folder.path = ""
-                folder.isActive = false
-            }
-            displaced.append(folder)
-        }
-        return displaced
     }
 
     // MARK: Documents
@@ -206,11 +168,16 @@ struct FinishedMoveCheck: Sendable {
 
     /// Corrects a document that is at an old place.
     ///
-    /// - Parameter moves: Of one document, newest first.
+    /// - Parameter all: Moves of one document, newest first.
     private func checkDocument(
-        _ moves: [JournalEntry], _ renames: [JournalEntry], _ outcomes: inout [RecoveryOutcome]
+        _ all: [JournalEntry], _ renames: [JournalEntry], _ outcomes: inout [RecoveryOutcome]
     ) async throws -> Finding {
-        guard let id = moves[0].documentID, let location = try store.document(id)?.location else { return .unclear }
+        guard let id = all[0].documentID, let document = try store.document(id) else { return .unclear }
+        // The others were about the file before, which is not the one of the document anymore, wherever it is.
+        // They are settled together with these.
+        let moves = all.filter { $0.sequence > document.fileChosenAfter ?? 0 }
+        guard !moves.isEmpty else { return .atNewPlace }
+        let location = document.location
         // Until that is settled, nobody knows where the document should be.
         try await filer.requireNothingUnfinished(for: id)
         // A later move started where these ended.
@@ -225,20 +192,22 @@ struct FinishedMoveCheck: Sendable {
             moves, at: oldPlaces.map { roots.url(for: $0, folders: folders) },
             orAt: roots.url(for: location, folders: folders))
         guard case .atOldPlace(let number, let file, let other) = finding else { return finding }
+        // This document has another file since, and the first one came back as a new document. After a power failure,
+        // nobody makes a new one: the file is still the one of this document.
+        if let owner = try store.document(fileID: file.fileID), owner.id != id { return .atNewPlace }
         // The file of another document could only come here because this one had left.
         var hasStranger = false
         if let other { hasStranger = try store.document(fileID: other.fileID).map { $0.id == id } ?? true }
-        let sha256 = try await finder.currentChecksum(of: file, moves[number])
+        let (sha256, modified) = try await finder.currentChecksum(of: file, moves[number])
         // That took time, and something else may have been saved.
         guard var document = try store.document(id) else { return .unclear }
         document.place(at: roots.location(of: file.url, folders: folders) ?? oldPlaces[number])
-        document.sha256 = sha256
-        document.fileID = file.fileID
-        document.size = file.size
+        document.takeBackMetadata(of: moves[number])
+        document.take(file, sha256: sha256, modified: modified)
         document.state = .review
         document.reasons = hasStranger ? [.foundAtOldPlace, .bothCopiesFound] : [.foundAtOldPlace]
         try store.finishCheck(
-            of: moves.map(\.id), notMoved: moves[...number].map(\.id), document: document, folders: [])
+            of: all.map(\.id), notMoved: moves[...number].map(\.id), document: document, folders: [])
         outcomes.append(.foundAtOldPlace(moves[number].id))
         return finding
     }
@@ -330,7 +299,7 @@ extension JournalEntry {
 
 extension Location {
     /// `nil` if it is not in the library, or not plainly.
-    fileprivate var lastName: String? {
+    var lastName: String? {
         guard case .library(let path) = self else { return nil }
         return RelativePath(path)?.names.last
     }
